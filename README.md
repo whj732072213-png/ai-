@@ -35,7 +35,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## 验证
 
 ```bash
-cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 3400 passed
+cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 472 passed
 cd ../frontend && npm run build
 ```
 
@@ -46,12 +46,12 @@ cd ../frontend && npm run build
 | `AGENTS.md` | AI 协作硬约束与代码地图（改代码前必读） |
 | `docs/00-AI开发工程规范.md` | 最高行为规范（用户指定，冲突时优先） |
 | `docs/10-产品需求全景-现状版.md` | **现状全景（推荐评审入口）**：功能矩阵/主链路/数据模型/API/不变量/结构健康度 |
+| `docs/11-核心处理链路架构审计与可信度优化方案.md` | 核心链路可信度升级方案（A1/A2/A3/B2/C1/C2 已实施，含实施进展） |
+| `docs/12-核心处理链路可信度升级-人工验证手册.md` | **人工验证与边验证边修复手册**（明天验证直接读它） |
 | `docs/01-产品需求总框架.md` | 产品愿景与路线 |
 | `docs/02-V1.0产品需求与范围说明书.md` | V1.0 需求与验收标准 |
-| `docs/03-Phase1-需求中心实施计划-v1.1.md` | Phase 1 实施蓝图（已实施） |
 | `docs/04-程序员交接文档.md` | 架构/文件索引/不变量/开发任务导航 |
 | `docs/05-平台使用说明.md` | 使用手册（业务+运维） |
 | `docs/06-迭代记录.md` | 迭代历史（每次迭代必须追加） |
-| `docs/07-Phase2-执行中心实施计划.md` | Phase 2 蓝图（已实施） |
 | `docs/08-新对话启动上下文.md` | 压缩快照：新对话窗口直接复制/让 AI 读它 |
-| `docs/archive/` | 历史文档与审计快照 |
+| `docs/archive/` | 历史文档：已实施的阶段计划（03/07/09）、审计快照与补丁 |
