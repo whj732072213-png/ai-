@@ -195,6 +195,7 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { getJob } from "@/api/jobs";
+import { runQualityCheck } from "@/api/quality";
 import { listProjects, type Project } from "@/api/projects";
 import { listRequirements, type Requirement } from "@/api/requirements";
 import {
@@ -414,6 +415,13 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
           ElMessage.error(`用例生成失败：${job.error || "未知错误"}`);
           return;
         }
+        // P0 质量校验自动触发：功能用例生成完成后执行一次用例校验（幂等：同 job 只留一条记录）
+        runQualityCheck({
+          project_id: projectId.value || null,
+          scope: "test_case",
+          job_id: jobId,
+          trigger: "auto",
+        }).catch(() => {});
         if (job.status === "partial_succeeded") {
           showCaseStats(stats, true);
           try {

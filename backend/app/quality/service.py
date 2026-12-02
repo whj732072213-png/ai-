@@ -1,0 +1,229 @@
+"""质量校验编排：取数（每类资产 1~2 次聚合查询）→ 校验器 → 汇总 → 落库 QualityCheck。"""
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from app.models import (
+    BusinessRule,
+    Evidence,
+    QualityCheck,
+    Requirement,
+    RequirementTestPoint,
+    TestCase,
+    TestPoint,
+)
+from app.quality import relationship_validator, requirement_validator, test_case_validator, test_point_validator
+from app.quality.base import aggregate_status, cap_issues
+
+SCOPES = ("requirement", "test_point", "test_case", "all")
+
+ISSUE_CAP = 1000
+
+
+def _collect(db: Session, project_id: int | None) -> dict:
+    """一次性收集需求链资产与映射（每类资产 1~2 次查询，无逐条查询）。"""
+    data: dict = {}
+
+    requirement_query = db.query(Requirement).filter(Requirement.deleted_at.is_(None))
+    if project_id:
+        requirement_query = requirement_query.filter(Requirement.project_id == project_id)
+    requirements = requirement_query.all()
+    stale_requirements = [item for item in requirements if item.stale]
+    requirements = [item for item in requirements if not item.stale]
+    data["requirements"] = requirements
+    data["stale_requirements_count"] = len(stale_requirements)
+
+    point_query = db.query(TestPoint).filter(TestPoint.deleted_at.is_(None))
+    if project_id:
+        point_query = point_query.filter(TestPoint.project_id == project_id)
+    all_points = point_query.all()
+    requirement_points = [p for p in all_points if p.requirement_id is not None]
+    stale_points = [p for p in requirement_points if p.stale]
+    requirement_points = [p for p in requirement_points if not p.stale]
+    api_chain_points_excluded = sum(1 for p in all_points if p.requirement_id is None and p.api_spec_id is not None)
+    data["points"] = requirement_points
+    data["stale_points_count"] = len(stale_points)
+    data["api_chain_points_excluded"] = api_chain_points_excluded
+
+    case_query = db.query(TestCase).filter(
+        TestCase.deleted_at.is_(None), TestCase.case_type == "functional"
+    )
+    if project_id:
+        case_query = case_query.filter(TestCase.project_id == project_id)
+    functional_cases = case_query.all()
+    stale_cases = [c for c in functional_cases if c.stale]
+    functional_cases = [c for c in functional_cases if not c.stale]
+    data["cases"] = functional_cases
+    data["stale_cases_count"] = len(stale_cases)
+    api_case_query = db.query(TestCase).filter(
+        TestCase.deleted_at.is_(None), TestCase.case_type == "api"
+    )
+    if project_id:
+        api_case_query = api_case_query.filter(TestCase.project_id == project_id)
+    data["api_chain_cases_excluded"] = api_case_query.count()
+
+    requirement_ids = {item.id for item in requirements}
+    data["req_title_by_id"] = {item.id: item.title for item in requirements}
+
+    # 证据（需求级来源追溯）
+    evidence_rows = (
+        db.query(Evidence.target_id)
+        .filter(Evidence.target_type == "requirement", Evidence.target_id.in_(requirement_ids or [0]))
+        .distinct()
+        .all()
+    )
+    data["evidence_requirement_ids"] = {row[0] for row in evidence_rows}
+
+    # 业务规则（排除失效与待确认——与平台既有「待确认规则豁免」语义一致）
+    rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id.in_(requirement_ids or [0]))
+        .all()
+    )
+    rule_ids_by_requirement: dict[int, set] = {}
+    for rule in rules:
+        if rule.stale or rule.needs_confirmation:
+            continue
+        rule_ids_by_requirement.setdefault(rule.requirement_id, set()).add(rule.id)
+    data["rule_ids_by_requirement"] = rule_ids_by_requirement
+
+    # 测试点
+    point_to_requirement = {p.id: p.requirement_id for p in requirement_points}
+    data["point_to_requirement"] = point_to_requirement
+    valid_requirement_ids = requirement_ids
+    data["valid_requirement_ids"] = valid_requirement_ids
+    data["valid_point_ids"] = {p.id for p in requirement_points}
+
+    point_count_by_requirement: dict[int, int] = {}
+    category_by_requirement: dict[int, set] = {}
+    covered_rule_ids_by_requirement: dict[int, set] = {}
+    for point in requirement_points:
+        point_count_by_requirement[point.requirement_id] = point_count_by_requirement.get(point.requirement_id, 0) + 1
+        category_by_requirement.setdefault(point.requirement_id, set()).add(point.category or "")
+        for ref in point.rule_refs or []:
+            rule_id = ref.get("rule_id") if isinstance(ref, dict) else None
+            if isinstance(rule_id, int):
+                covered_rule_ids_by_requirement.setdefault(point.requirement_id, set()).add(rule_id)
+    data["point_count_by_requirement"] = point_count_by_requirement
+    data["category_by_requirement"] = category_by_requirement
+    data["covered_rule_ids_by_requirement"] = covered_rule_ids_by_requirement
+
+    # 用例
+    case_count_by_point: dict[int, int] = {}
+    for case in functional_cases:
+        case_count_by_point[case.test_point_id] = case_count_by_point.get(case.test_point_id, 0) + 1
+    data["case_count_by_point"] = case_count_by_point
+
+    # 关联审计表行集（一致性对比用，不参与关联率）
+    link_rows = (
+        db.query(RequirementTestPoint)
+        .filter(RequirementTestPoint.requirement_id.in_(requirement_ids or [0]))
+        .all()
+    )
+    data["link_pairs"] = {(row.requirement_id, row.test_point_id) for row in link_rows}
+    return data
+
+
+def run_quality_check(
+    db: Session,
+    *,
+    project_id: int | None,
+    scope: str = "all",
+    job_id: int | None = None,
+    trigger: str = "manual",
+) -> dict:
+    if scope not in SCOPES:
+        raise ValueError(f"scope 仅支持：{', '.join(SCOPES)}")
+    # 自动触发幂等：同一生成任务只产生一条检查记录
+    if job_id is not None:
+        existing = db.query(QualityCheck).filter(QualityCheck.job_id == job_id).first()
+        if existing is not None:
+            return {"check_id": existing.id, "reused": True}
+
+    data = _collect(db, project_id)
+    issues: list[dict] = []
+    sections: dict = {}
+    scores: dict = {}
+
+    if scope in ("requirement", "all"):
+        section_issues, stats = requirement_validator.validate_requirements(
+            data["requirements"],
+            evidence_requirement_ids=data["evidence_requirement_ids"],
+            rule_ids_by_requirement=data["rule_ids_by_requirement"],
+            covered_rule_ids_by_requirement=data["covered_rule_ids_by_requirement"],
+            point_count_by_requirement=data["point_count_by_requirement"],
+            category_by_requirement=data["category_by_requirement"],
+            req_title_by_id=data["req_title_by_id"],
+        )
+        issues.extend(section_issues)
+        sections["requirement"] = stats
+        scores["requirement"] = stats["score"]
+
+    if scope in ("test_point", "all"):
+        section_issues, stats = test_point_validator.validate_test_points(
+            data["points"],
+            valid_requirement_ids=data["valid_requirement_ids"],
+            case_count_by_point=data["case_count_by_point"],
+            req_title_by_id=data["req_title_by_id"],
+            point_to_requirement=data["point_to_requirement"],
+        )
+        issues.extend(section_issues)
+        sections["test_point"] = stats
+        scores["test_point"] = stats["score"]
+
+    if scope in ("test_case", "all"):
+        section_issues, stats = test_case_validator.validate_test_cases(
+            data["cases"],
+            valid_point_ids=data["valid_point_ids"],
+            valid_requirement_ids=data["valid_requirement_ids"],
+            point_to_requirement=data["point_to_requirement"],
+            req_title_by_id=data["req_title_by_id"],
+        )
+        issues.extend(section_issues)
+        sections["test_case"] = stats
+        scores["test_case"] = stats["score"]
+
+    link_issues = relationship_validator.validate_link_table_consistency(
+        link_pairs=data["link_pairs"],
+        point_to_requirement=data["point_to_requirement"],
+        req_title_by_id=data["req_title_by_id"],
+    )
+    issues.extend(link_issues)
+
+    link_stats = relationship_validator.build_link_stats(
+        requirement_ids={item.id for item in data["requirements"]},
+        point_to_requirement=data["point_to_requirement"],
+        case_count_by_point=data["case_count_by_point"],
+        total_requirement_chain_points=len(data["points"]),
+        api_chain_points_excluded=data["api_chain_points_excluded"],
+        api_chain_cases_excluded=data["api_chain_cases_excluded"],
+    )
+
+    issues, truncated = cap_issues(issues, ISSUE_CAP)
+    status = aggregate_status(issues)
+
+    total_objects = sum(section.get("total", 0) for section in sections.values())
+    failed_count = sum(section.get("failed", 0) for section in sections.values())
+    warning_count = sum(section.get("warning", 0) for section in sections.values())
+    passed_count = max(0, total_objects - failed_count - warning_count)
+
+    check = QualityCheck(
+        project_id=project_id,
+        scope=scope,
+        trigger=trigger,
+        job_id=job_id,
+        total_count=total_objects,
+        passed_count=passed_count,
+        warning_count=warning_count,
+        failed_count=failed_count,
+        scores=scores,
+        status=status,
+        sections=sections,
+        issues=issues,
+        link_stats=link_stats,
+        created_at=datetime.utcnow(),
+    )
+    db.add(check)
+    db.commit()
+    db.refresh(check)
+    return {"check_id": check.id, "reused": False, "truncated": truncated}

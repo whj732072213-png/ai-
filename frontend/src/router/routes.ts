@@ -65,6 +65,12 @@ export const menuRoutes: RouteRecordRaw[] = [
     meta: { title: "执行中心", group: "测试执行" },
   },
   {
+    path: "/quality",
+    name: "quality",
+    component: () => import("@/views/QualityView.vue"),
+    meta: { title: "质量检查", group: "测试执行" },
+  },
+  {
     path: "/ai-config",
     name: "ai-config",
     component: () => import("@/views/AiConfigView.vue"),

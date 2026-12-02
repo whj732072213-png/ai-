@@ -258,6 +258,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import { listProjectDocuments, type DocumentItem } from "@/api/documents";
 import { getJob } from "@/api/jobs";
+import { runQualityCheck } from "@/api/quality";
 import { listProjects, type Project } from "@/api/projects";
 import {
   analyzeDocument,
@@ -397,6 +398,13 @@ async function generatePointsForRequirement(row: Requirement) {
     let stats: Record<string, any> = result.stats || {};
     if (result.job_id) {
       stats = await pollTestpointJob(result.job_id);
+      // P0 质量校验自动触发：测试点生成完成后执行一次测试点校验（幂等）
+      runQualityCheck({
+        project_id: row.project_id ?? projectId.value ?? null,
+        scope: "test_point",
+        job_id: result.job_id,
+        trigger: "auto",
+      }).catch(() => {});
     }
     ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
     try {
@@ -504,6 +512,13 @@ async function bulkGeneratePoints() {
       return;
     }
     const result = await pollTestpointJob(fired.job_id);
+    // P0 质量校验自动触发：批量测试点生成完成后执行一次测试点校验（幂等）
+    runQualityCheck({
+      project_id: projectId.value || null,
+      scope: "test_point",
+      job_id: fired.job_id,
+      trigger: "auto",
+    }).catch(() => {});
     await handleBulkResult(result, ids);
   } catch (error: any) {
     ElMessage.error(error?.message || "批量生成失败");
@@ -752,6 +767,13 @@ function startPolling() {
           if (result.errors_count) ElMessage.warning(result.last_error || "");
         }
         await loadRequirements();
+        // P0 质量校验自动触发：需求分析任务完成后执行一次需求校验（幂等：同 job 只留一条记录）
+        runQualityCheck({
+          project_id: projectId.value || null,
+          scope: "requirement",
+          job_id: jobId.value,
+          trigger: "auto",
+        }).catch(() => {});
       }
     } catch {
       // 连续失败达到阈值才停止轮询并提示，避免任务状态永远卡在“进行中”

@@ -40,6 +40,7 @@ from app.models import (
     LlmCallLog,
     Project,
     PromptTemplate,
+    QualityCheck,
     ReviewRecord,
     TestCase,
     TestCaseVersion,
@@ -48,6 +49,7 @@ from app.models import (
 from app.ingest import service as ingest_service
 from app.ingest.service import ingest_document
 from app.parsers.openapi import parse_document
+from app.quality import service as quality_service
 from app.requirement import service as requirement_service
 from app.testpoint import requirement_rules
 from app.runner import service as runner_service
@@ -2656,6 +2658,103 @@ def list_ai_call_logs(
     page, size = _paginate(page, size)
     items, total = ai_config.list_call_logs(db, task_type=task_type, status=status, page=page, size=size)
     return {"items": [_log_brief(row) for row in items], "total": total, "page": page, "size": size}
+
+
+class QualityCheckIn(BaseModel):
+    project_id: int | None = None
+    scope: str = "all"
+    job_id: int | None = None
+    trigger: str = "manual"
+
+
+def _quality_check_brief(check: QualityCheck) -> dict:
+    return {
+        "id": check.id,
+        "project_id": check.project_id,
+        "scope": check.scope,
+        "trigger": check.trigger,
+        "status": check.status,
+        "total_count": check.total_count,
+        "passed_count": check.passed_count,
+        "warning_count": check.warning_count,
+        "failed_count": check.failed_count,
+        "scores": check.scores or {},
+        "created_at": check.created_at,
+    }
+
+
+@router.post("/quality/check")
+def run_quality_check_endpoint(payload: QualityCheckIn, db: Session = Depends(get_db)):
+    """执行质量检查（scope: requirement/test_point/test_case/all）。
+
+    自动触发（trigger=auto）必须携带 job_id：同一生成任务幂等，不重复建检查记录。
+    手动触发（trigger=manual）每次独立新建历史记录。
+    """
+    if payload.scope not in quality_service.SCOPES:
+        raise HTTPException(status_code=400, detail=f"scope 仅支持：{', '.join(quality_service.SCOPES)}")
+    if payload.project_id:
+        project = db.get(Project, payload.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="project not found")
+    try:
+        result = quality_service.run_quality_check(
+            db,
+            project_id=payload.project_id,
+            scope=payload.scope,
+            job_id=payload.job_id,
+            trigger=payload.trigger,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    check = db.get(QualityCheck, result["check_id"])
+    brief = _quality_check_brief(check)
+    brief.update(
+        {
+            "sections": check.sections or {},
+            "issues": check.issues or [],
+            "link_stats": check.link_stats or {},
+            "reused": result["reused"],
+            "truncated": result.get("truncated", False),
+        }
+    )
+    return brief
+
+
+@router.get("/quality/reports")
+def list_quality_reports(
+    project_id: int | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    page, size = _paginate(page, size)
+    query = db.query(QualityCheck)
+    if project_id:
+        query = query.filter(QualityCheck.project_id == project_id)
+    total = query.count()
+    items = query.order_by(QualityCheck.id.desc()).offset((page - 1) * size).limit(size).all()
+    return {
+        "items": [_quality_check_brief(item) for item in items],
+        "total": total,
+        "page": page,
+        "size": size,
+    }
+
+
+@router.get("/quality/reports/{check_id}")
+def get_quality_report(check_id: int, db: Session = Depends(get_db)):
+    check = db.get(QualityCheck, check_id)
+    if check is None:
+        raise HTTPException(status_code=404, detail="quality report not found")
+    brief = _quality_check_brief(check)
+    brief.update(
+        {
+            "sections": check.sections or {},
+            "issues": check.issues or [],
+            "link_stats": check.link_stats or {},
+        }
+    )
+    return brief
 
 
 class ProjectIn(BaseModel):
