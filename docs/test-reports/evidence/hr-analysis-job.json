@@ -1,0 +1,46 @@
+{
+ "document_id": 9,
+ "requirements": 644,
+ "job": {
+  "id": 20,
+  "type": "requirement_analysis",
+  "status": "succeeded",
+  "progress": 100,
+  "params": {
+   "document_id": 9,
+   "retry_chunk_indexes": null
+  },
+  "result": {
+   "chunks": 17,
+   "chunks_succeeded": 17,
+   "chunks_failed": 0,
+   "failed_chunks": [],
+   "requirements_inserted": 644,
+   "requirements_updated": 1,
+   "skipped_protected": 0,
+   "needs_review": 9,
+   "rules": 820,
+   "evidence": 829,
+   "clarifications": 11,
+   "errors": [],
+   "quality_warnings": [],
+   "fine_retried": 0,
+   "job_id": 20,
+   "stage": "done",
+   "chunks_total": 17,
+   "chunks_done": 17,
+   "errors_count": 0,
+   "last_error": "",
+   "quality_warnings_count": 0,
+   "elapsed_ms": 692003,
+   "avg_chunk_ms": 40706,
+   "eta_ms": 0
+  },
+  "prompt_version": "v1",
+  "error": "",
+  "created_at": "2026-12-02T12:30:07.828705",
+  "updated_at": "2026-12-02T12:41:39.846816",
+  "is_stalled": false,
+  "finished_at": "2026-12-02T12:41:39.846339"
+ }
+}
