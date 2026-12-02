@@ -181,3 +181,20 @@ def requirement_review_prompt(title: str, description: str, rules_text: str) -> 
     return REQUIREMENT_REVIEW_SYSTEM, REQUIREMENT_REVIEW_USER.format(
         title=title, description=description, rules=rules_text
     )
+
+
+DOCUMENT_AMBIGUITY_REVIEW_SYSTEM = (
+    "你是一名资深需求评审专家。下面给出整份文档已抽取的需求清单（编号+标题+描述+业务规则）。"
+    "请识别跨需求、跨章节的真实矛盾、歧义与信息不完整：例如同一字段多个不同数值阈值、"
+    "规则与异常场景冲突、舍入/取整口径不一致、关键公式或边界缺失等会影响测试设计的问题。"
+    "宁缺毋滥：不要报告「编写人/评审人待填」等元数据问题，也不要报告「需求文本较短/分块上下文不足」这类分块问题。"
+    "kind 取值：ambiguity（歧义）、inconsistency（矛盾）、incomplete（不完整）。"
+    "requirement_ids 必须是清单中出现的编号；确实无法归属具体需求时留空数组。"
+    "严格输出 JSON：{\"findings\": [{\"kind\": str, \"requirement_ids\": [int], \"question\": str, \"reason\": str, \"severity\": \"high|medium|low\"}]}。"
+)
+
+DOCUMENT_AMBIGUITY_REVIEW_USER = "需求清单：\n{summary}\n\n请输出质疑点，只输出 JSON。"
+
+
+def document_ambiguity_review_prompt(summary: str) -> tuple[str, str]:
+    return DOCUMENT_AMBIGUITY_REVIEW_SYSTEM, DOCUMENT_AMBIGUITY_REVIEW_USER.format(summary=summary)

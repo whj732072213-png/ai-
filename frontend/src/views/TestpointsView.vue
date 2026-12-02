@@ -233,6 +233,10 @@ const selection = ref<TestPoint[]>([]);
 const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
+// 路由状态初始化完成标记：首屏 hydration 期间禁止把默认项目/空 requirement_ids 写回 URL，
+// 否则深链（?project_id=3&requirement_ids=2842）会被默认值覆盖丢失参数（DEF-014）。
+const hydrated = ref(false);
+
 const detailVisible = ref(false);
 const sampleVisible = ref(false);
 
@@ -626,6 +630,7 @@ watch(reviewStatus, () => {
 });
 
 watch([projectId, requirementIds, reviewStatus], () => {
+  if (!hydrated.value) return;
   const query: Record<string, string> = {};
   if (projectId.value !== null) {
     query.project_id = String(projectId.value);
@@ -687,6 +692,8 @@ onMounted(async () => {
   await loadProjects();
   await loadRequirements();
   await loadPoints();
+  // hydration 完成后才允许 state→URL 回写，避免深链参数被默认值覆盖
+  hydrated.value = true;
 });
 
 onUnmounted(() => {

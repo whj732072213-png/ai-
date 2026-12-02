@@ -390,6 +390,10 @@ const etaText = computed(() => {
 });
 
 
+// 路由状态初始化完成标记：首屏 hydration 期间禁止把「query 未读到的默认值」写回 URL，
+// 否则深链（?project_id=4&document_id=10）会在 projectId 默认值先于 documentId 解析时被 replace 丢参（DEF-010）。
+const hydrated = ref(false);
+
 const detailVisible = ref(false);
 const sampleVisible = ref(false);
 
@@ -642,8 +646,28 @@ async function loadAnalyzeStatus() {
     if (status.is_stalled && status.job && status.job.status === "running") {
       interruptedJob.value = status.job;
       interruptedCheckpoints.value = status.checkpoints;
-    } else {
-      interruptedJob.value = null;
+      return;
+    }
+    interruptedJob.value = null;
+    // DEF-010：刷新/重进时运行中的分析任务仍在后台跑，恢复进度展示与轮询，
+    // 避免用户只看到「暂无需求」误以为分析失败。
+    if (status.job && status.job.status === "running") {
+      const job = status.job;
+      const result = job.result || {};
+      jobId.value = job.id;
+      jobStatus.value = "running";
+      jobProgress.value = job.progress ?? 0;
+      jobStage.value = result.stage || "";
+      jobDone.value = result.chunks_done ?? 0;
+      jobTotal.value = result.chunks_total ?? 0;
+      jobOutput.value = result.requirements_inserted ?? 0;
+      jobErrors.value = result.errors_count ?? 0;
+      jobElapsedMs.value = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
+      jobEtaMs.value = typeof result.eta_ms === "number" ? result.eta_ms : null;
+      syncClockBaseline(jobElapsedMs.value, jobEtaMs.value);
+      analyzing.value = true;
+      analyzeMessage.value = "检测到后台分析任务进行中，已恢复进度…";
+      startPolling();
     }
   } catch {
     interruptedJob.value = null;
@@ -1124,6 +1148,7 @@ watch(staleFilter, () => {
 });
 
 watch([projectId, documentId, reviewStatus], () => {
+  if (!hydrated.value) return;
   const query: Record<string, string> = {};
   if (projectId.value !== null) {
     query.project_id = String(projectId.value);
@@ -1176,6 +1201,8 @@ onMounted(async () => {
     await loadDocuments();
     await loadRequirements();
   }
+  // hydration 完成后才允许 state→URL 回写，避免深链参数被默认值覆盖
+  hydrated.value = true;
 });
 
 onUnmounted(() => {

@@ -50,6 +50,7 @@ from app.ingest import service as ingest_service
 from app.ingest.service import ingest_document
 from app.parsers.openapi import parse_document
 from app.quality import service as quality_service
+from app.requirement import ambiguity as ambiguity_detector
 from app.requirement import service as requirement_service
 from app.testpoint import requirement_rules
 from app.runner import service as runner_service
@@ -212,13 +213,19 @@ def _document_brief(document: Document, cache_hit: bool) -> dict:
 
 @router.post("/documents")
 def create_document(payload: DocumentIn, db: Session = Depends(get_db)):
-    document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    try:
+        document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _document_brief(document, hit)
 
 
 @router.post("/documents/raw")
 def create_document_raw(payload: RawDocumentIn, db: Session = Depends(get_db)):
-    document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    try:
+        document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _document_brief(document, hit)
 
 
@@ -255,6 +262,8 @@ def upload_document(
             status_code=413,
             detail=f"文件过大：单个文件不得超过 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB",
         )
+    if not data or not data.strip():
+        raise HTTPException(status_code=400, detail="文件为空或无可解析内容")
     try:
         document, hit = ingest_document(db, filename, data, project_id=project_id, doc_type_hint=doc_type_hint)
     except (RuntimeError, ValueError) as exc:
@@ -1912,6 +1921,13 @@ def merge_requirement_endpoint(requirement_id: int, payload: MergeIn, db: Sessio
 @router.post("/requirements/{requirement_id}/review")
 def review_requirement_endpoint(requirement_id: int, db: Session = Depends(get_db)):
     return requirement_service.review_requirement(db, requirement_id)
+
+
+@router.post("/documents/{document_id}/ambiguity-review")
+def review_document_ambiguity_endpoint(document_id: int, db: Session = Depends(get_db)):
+    """DEF-004：文档级歧义/冲突评审（确定性规则 + 文档级 LLM），产出 kind 化 Clarification。"""
+    document = _document_or_404(db, document_id)
+    return ambiguity_detector.review_document_ambiguities(db, document)
 
 
 @router.get("/requirements/{requirement_id}")

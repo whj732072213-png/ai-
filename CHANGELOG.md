@@ -4,6 +4,21 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-02（晚六）· 缺陷清单批次三（DEF-004 + 刷新/深链 + 空/损坏文件）
+
+**修复**
+- **P1 DEF-004 真实歧义识别**：新增 `app/requirement/ambiguity.py`——① 确定性冲突规则（同字段多数值阈值、舍入/取整口径不一致、未明确/待确认表述）在需求分析结束时自动执行，产出 `kind=ambiguity/inconsistency/incomplete` 的 Clarification 并按需求归属；② 文档级 LLM 评审 `POST /api/documents/{id}/ambiguity-review`（跨需求矛盾/歧义/不完整，模型不可用降级并显式提示），缓存键含内容指纹、幂等去重。
+- **P2 DEF-010/014 刷新/深链**：`RequirementsView/TestpointsView` 增加 hydration 门控，首屏初始化期间不再把默认项目/空筛选写回 URL，深链（`project_id`/`document_id`/`requirement_ids`）不再丢参；需求页刷新/重进时自动恢复运行中分析任务的进度与轮询。
+- **P2 DEF-015/016 空文件/损坏 docx**：上传空文件/纯空白文件返回 400「文件为空或无可解析内容」；损坏或非有效 docx 解析异常统一转 400「文件损坏或不是有效的 docx」；分析 0 分块明确报「文档无有效内容」而非静默成功。
+
+**兼容性说明**：新增端点 `POST /api/documents/{id}/ambiguity-review`；文档上传对空/损坏文件从「接受/500」改为 400；确定性歧义检测随需求分析自动执行（无 LLM 依赖，测试环境零网络调用）；无数据库迁移。
+
+**基线**：pytest 427 passed；前端 `npm run build`（含 vue-tsc）通过。
+
+**遗留（按用户指示暂缓，不影响主流程）**：DEF-011/012/013/017/018/019（需求粒度/编号追溯/用例预期指标/质量误报/批量上限/分类统一）留待后续批次。
+
+---
+
 ## 2026-12-02（晚五）· 启动日志可观测性
 
 **修复**

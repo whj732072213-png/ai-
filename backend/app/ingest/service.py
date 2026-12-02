@@ -22,14 +22,39 @@ def _to_bytes(data) -> bytes:
     return str(data).encode("utf-8")
 
 
+def _extract_docx_checked(data: bytes) -> dict:
+    """解析 docx，并把「损坏/非 zip/结构非法」等异常统一转为 ValueError（上传层转 400）。
+
+    python-docx 对非 zip 抛 PackageNotFoundError、对损坏 zip 抛 BadZipFile/KeyError 等，
+    全部属于「不是有效 docx」这一用户可理解的失败，而不是服务器内部错误。
+    """
+    try:
+        return extractors.extract_docx(data)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("文件损坏或不是有效的 docx，请重新导出后上传") from exc
+
+
+def _ensure_has_content(doc_type: str, parsed: dict, text: str) -> None:
+    """DEF-015：文本类文档无有效内容时拒绝，避免 0 分块静默成功。"""
+    if doc_type in {"markdown", "text", "doc"}:
+        if not (text or "").strip():
+            raise ValueError("文件为空或无可解析内容")
+        return
+    if doc_type == "docx":
+        if not (parsed.get("text") or "").strip() and not parsed.get("tables"):
+            raise ValueError("文件为空或无可解析内容")
+        return
+
+
 def _extract(doc_type: str, filename: str, data, text: str):
     if doc_type == "pdf":
         parsed = extractors.extract_pdf(_to_bytes(data))
         diagnosis = {"page_count": parsed["page_count"], "empty": not parsed["text"].strip()}
         return parsed, diagnosis, {"page_count": parsed["page_count"]}, parsed["text"]
     if doc_type == "docx":
-        parsed = extractors.extract_docx(_to_bytes(data))
+        parsed = _extract_docx_checked(_to_bytes(data))
         diagnosis = {"paragraphs": len(parsed["paragraphs"]), "tables": len(parsed["tables"])}
+        _ensure_has_content(doc_type, parsed, parsed["text"])
         return parsed, diagnosis, diagnosis, parsed["text"]
     if doc_type == "spreadsheet":
         parsed = extractors.extract_xlsx(_to_bytes(data))
@@ -66,13 +91,16 @@ def _extract(doc_type: str, filename: str, data, text: str):
     if doc_type == "doc":
         parsed = extractors.extract_legacy_doc(_to_bytes(data))
         diagnosis = {"legacy_doc": True, "line_count": parsed["line_count"]}
+        _ensure_has_content(doc_type, parsed, parsed["text"])
         return parsed, diagnosis, diagnosis, parsed["text"]
     if doc_type == "markdown":
         parsed = extractors.extract_markdown(text)
         diagnosis = {"line_count": parsed["line_count"], "section_count": len(parsed["sections"])}
+        _ensure_has_content(doc_type, parsed, text)
         return parsed, diagnosis, diagnosis, text
     parsed = extractors.extract_text(text)
     diagnosis = {"line_count": parsed["line_count"]}
+    _ensure_has_content(doc_type, parsed, text)
     return parsed, diagnosis, diagnosis, text
 
 
@@ -90,7 +118,7 @@ def ingest_document(
         return parse_document(db, filename, text, project_id=project_id)
     if doc_type == "docx":
         # Word 接口文档：显式选择接口类型，或按“请求方式/请求路径/总览表”自动识别。
-        parsed_docx = extractors.extract_docx(_to_bytes(data))
+        parsed_docx = _extract_docx_checked(_to_bytes(data))
         if doc_type_hint == "api" or looks_like_interface(parsed_docx):
             return parse_docx_interface(
                 db, filename, _to_bytes(data), project_id=project_id, parsed=parsed_docx

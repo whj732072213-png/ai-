@@ -80,6 +80,43 @@ def test_upload_rejects_unsupported_extension():
     assert "不支持的文件格式" in response.json()["detail"]
 
 
+def test_upload_empty_file_400():
+    client = _client()
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("empty.txt", b"", "text/plain")},
+        data={"project_id": "1"},
+    )
+    assert response.status_code == 400
+    assert "为空" in response.json()["detail"]
+    # 纯空白内容同样拒绝（strip 后为空）
+    whitespace = client.post(
+        "/api/documents/upload",
+        files={"file": ("blank.txt", b"  \n\t ", "text/plain")},
+        data={"project_id": "1"},
+    )
+    assert whitespace.status_code == 400
+
+
+def test_upload_corrupt_docx_400():
+    client = _client()
+    # 15 字节伪造 docx（非 zip），python-docx 解析失败应转 400 而非 500
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("corrupt.docx", b"this is not a zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+        data={"project_id": "1"},
+    )
+    assert response.status_code == 400
+    assert "docx" in response.json()["detail"]
+
+
+def test_raw_empty_document_400():
+    client = _client()
+    response = client.post("/api/documents/raw", json={"name": "empty.md", "raw": ""})
+    assert response.status_code == 400
+    assert "为空" in response.json()["detail"]
+
+
 def test_upload_accepts_supported_extension():
     client = _client()
     response = client.post(

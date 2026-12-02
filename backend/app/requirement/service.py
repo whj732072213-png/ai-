@@ -30,6 +30,7 @@ from app.models import (
     TestCase,
     TestPoint,
 )
+from app.requirement import ambiguity as ambiguity_detector
 from app.requirement.chunker import chunk_document
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 
@@ -254,10 +255,12 @@ def analyze_document(
         chunks = [chunk for chunk in chunks if chunk.index in retry_set]
     stats["chunks"] = len(chunks)
     if not chunks:
+        stats["errors"].append("文档无有效内容，无可分析分块")
         if not dry_run and job_id is not None:
             job = db.get(AiJob, job_id)
             if job is not None:
-                job.status = "succeeded"
+                job.status = "failed"
+                job.error = "文档无有效内容，无可分析分块"
                 job.progress = 100
                 job.result = _final_result(stats, 0)
                 job.finished_at = datetime.utcnow()
@@ -560,6 +563,13 @@ def analyze_document(
         _expire_stale_rules(db, requirement_id, version.version)
     if not dry_run:
         _detect_duplicates(db, touched_ids)
+        # DEF-004：文档级确定性歧义/冲突检测（无 LLM，安全幂等），产出 kind 化 Clarification
+        doc_requirements = (
+            db.query(Requirement)
+            .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
+            .all()
+        )
+        stats["ambiguity"] = ambiguity_detector.detect_document_ambiguities(db, document, doc_requirements)
 
     final_elapsed_ms = prior_elapsed_ms + int((time.monotonic() - started) * 1000)
     final_avg_chunk_ms = int(final_elapsed_ms / total) if total > 0 else None
