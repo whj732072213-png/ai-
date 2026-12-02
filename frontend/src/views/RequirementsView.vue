@@ -112,13 +112,21 @@
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
             link
-            type="primary"
+            :type="(row.testpoint_count ?? 0) > 0 ? 'warning' : 'primary'"
             :disabled="row.stale || row.review_status === 'needs_review'"
             :loading="generatingPointId === row.id"
-            :title="row.stale ? '已失效需求不能再生成测试点' : row.review_status === 'needs_review' ? '待复核需求请先确认后再生成' : '按该需求生成测试点'"
+            :title="
+              row.stale
+                ? '已失效需求不能再生成测试点'
+                : row.review_status === 'needs_review'
+                  ? '待复核需求请先确认后再生成'
+                  : (row.testpoint_count ?? 0) > 0
+                    ? `已生成 ${row.testpoint_count} 条测试点；重新生成会更新未锁定/未人工编辑的测试点`
+                    : '按该需求生成测试点'
+            "
             @click="generatePointsForRequirement(row)"
           >
-            生成测试点
+            {{ (row.testpoint_count ?? 0) > 0 ? "重新生成" : "生成测试点" }}
           </el-button>
           <el-button
             link
@@ -410,6 +418,18 @@ const generatingPointId = ref<number | null>(null);
 
 async function generatePointsForRequirement(row: Requirement) {
   if (row.stale || row.review_status === "needs_review" || generatingPointId.value !== null) return;
+  if ((row.testpoint_count ?? 0) > 0) {
+    // 已有测试点时不再直接重跑：二次确认，避免重复点击无感覆盖/重复消耗 LLM
+    try {
+      await ElMessageBox.confirm(
+        `该需求已有 ${row.testpoint_count} 条测试点。重新生成会更新未锁定、未人工编辑的测试点（已通过/已驳回/人工编辑的资产受保护），是否继续？`,
+        "重新生成测试点",
+        { type: "warning", confirmButtonText: "重新生成", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   generatingPointId.value = row.id;
   try {
     // 后台生成（wait:false）：单需求一次 LLM 调用，慢模型同样可能超前端 120s 超时
@@ -534,6 +554,19 @@ async function bulkGeneratePoints() {
   if (selection.value.length > BULK_POINTS_LIMIT) {
     ElMessage.warning(`一次最多生成 ${BULK_POINTS_LIMIT} 个需求的测试点，请减少选择`);
     return;
+  }
+  const withPoints = selection.value.filter((item) => (item.testpoint_count ?? 0) > 0);
+  if (withPoints.length > 0) {
+    // 与单条一致：已有测试点时二次确认，避免重复点击无感覆盖/重复消耗 LLM
+    try {
+      await ElMessageBox.confirm(
+        `所选 ${selection.value.length} 个需求中 ${withPoints.length} 个已有测试点。重新生成会更新未锁定、未人工编辑的测试点（已通过/已驳回/人工编辑的资产受保护），是否继续？`,
+        "重新生成测试点",
+        { type: "warning", confirmButtonText: "重新生成", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
   }
   const ids = selection.value.map((item) => item.id);
   bulkGeneratingPoints.value = true;
