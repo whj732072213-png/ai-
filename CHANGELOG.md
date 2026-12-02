@@ -4,6 +4,25 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · 核心处理链路可信度升级 Phase A（方向一：业务规则标准化与追溯）
+
+> 定位：**平台核心处理链路可信度升级**（非底层重构）。依据 `docs/11` 方案二轮修订；原则：最小改动、局部增强、可验证、可回滚；不重构、不破坏性迁移、不改 Prompt 体系/分节评分算法。
+
+**新增**
+- **A1 编号/章节追溯（DEF-012）**：`app/requirement/trace_refs.py`——确定性提取分块内 `R-/E-/S-` 规则编号与「第N章/表N/N.N.N」章节引用，按表格行映射到规则名（归一化包含 + 二元组 Dice 兜底，容忍 LLM 轻微改写）；分析落库合并进 `Requirement.meta`（`rule_codes/sections/rule_trace`）；需求列表/详情响应新增 `trace` 字段。
+- **A3 证据语义支持度观测**：`app/quality/evidence_support.py`——规则文本与需求证据引文的确定性共现分档；写入 `QualityCheck.sections.evidence_support`，**仅观测**（不生成 issues、不阻断生成、不改变资产状态、不参与总数聚合），阈值 0.35/0.15 为试运行值。
+
+**修改**
+- **A2 覆盖口径统一（DEF-005/017 残留）**：`app/testpoint/rule_refs.py` 统一解析——`rule_refs` 权威键 `BusinessRule.id`，历史行只有 `name` 时按**需求范围**兜底映射；质量检查 `REQ_RULE_NOT_COVERED` 覆盖统计改走统一解析；功能用例 `rule_refs` 只写实际覆盖的规则（LLM 未输出 covered_rules 时兜底全量关联），生成统计 `uncovered_rules` 条目新增 `rule_ids`（保留 `rules` 名称）。
+
+**兼容性说明**：需求响应 `trace` 为纯新增字段；`uncovered_rules` 条目为新增 `rule_ids` 键；无数据库迁移、无接口破坏；前端零改动（质量页按固定分节渲染，自动忽略新观测分节）。
+
+**基线**：pytest **451 passed**（427 + 24 新增）；前端 `npm run build` 通过。
+
+**遗留**：A1/A3 数值目标待真实基准校准（试运行值，未验收）；方向二 B2（生成前覆盖规划）、方向三 C1/C2（断言白名单+错误码结构化、条件式预期门禁+prompt_version 回填）为后续批次。
+
+---
+
 ## 2026-12-02（晚六）· 缺陷清单批次三（DEF-004 + 刷新/深链 + 空/损坏文件）
 
 **修复**

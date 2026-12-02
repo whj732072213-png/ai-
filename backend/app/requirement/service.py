@@ -33,6 +33,7 @@ from app.models import (
 from app.requirement import ambiguity as ambiguity_detector
 from app.requirement.chunker import chunk_document
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
+from app.requirement.trace_refs import build_trace_meta
 
 PROTECTED_STATUSES = {"approved", "rejected"}
 
@@ -1098,6 +1099,19 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             rule_row.stale = False
         stats["rules"] += 1
     stats.setdefault("_touched_requirement_ids", []).append(row.id)
+
+    # A1 编号/章节追溯：确定性提取块内编号与章节引用，合并进 Requirement.meta（不覆盖既有键）
+    trace_meta = build_trace_meta(getattr(chunk, "text", "") or "", data.rules)
+    if trace_meta:
+        merged_meta = dict(row.meta or {})
+        for key, value in trace_meta.items():
+            if key in ("rule_codes", "sections"):
+                merged = list(dict.fromkeys([*list(merged_meta.get(key) or []), *list(value)]))
+                if merged:
+                    merged_meta[key] = merged
+            else:
+                merged_meta[key] = value
+        row.meta = merged_meta
 
     if needs_review:
         questions = list(data.clarifications or [])

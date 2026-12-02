@@ -6,7 +6,7 @@ import app.models  # noqa: F401
 from app.casegen.functional import FunctionalCase, FunctionalCaseResult, generate_cases_for_points
 from app.core.db import Base
 from app.core.llm_client import LLMGenerationError
-from app.models import Requirement, TestCase, TestCaseVersion, TestPoint
+from app.models import BusinessRule, Requirement, TestCase, TestCaseVersion, TestPoint
 
 
 def _session():
@@ -166,3 +166,57 @@ def test_generation_failure_does_not_persist(monkeypatch):
     stats = generate_cases_for_points(db, [point.id])
     assert stats["failed"] == 1
     assert db.query(TestCase).count() == 0
+
+
+def test_a2_covered_rule_refs_subset_and_uncovered_rule_ids(monkeypatch):
+    """A2：用例 rule_refs 与 covered_rules 同源（只写实际覆盖的 rule_id）；未覆盖清单带 rule_ids。"""
+    def fake_call(system, user, schema, **kwargs):
+        return FunctionalCaseResult(
+            cases=[
+                FunctionalCase(
+                    title="请假提前一天提交成功",
+                    steps=["填写请假单", "提前一天提交", "检查结果"],
+                    expected_result="提交成功进入待审批",
+                    covered_rules=["请假需提前一天"],
+                )
+            ]
+        ), False
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", fake_call)
+    db = _session()
+    requirement = Requirement(document_id=1, module_name="考勤", title="请假管理", fingerprint="req-a2")
+    db.add(requirement)
+    db.flush()
+    rule_a = BusinessRule(
+        requirement_id=requirement.id, name="请假需提前一天", description="提前一天提交",
+        is_explicit=True, fingerprint="fp-a",
+    )
+    rule_b = BusinessRule(
+        requirement_id=requirement.id, name="请假上限五天", description="每年最多五天",
+        is_explicit=True, fingerprint="fp-b",
+    )
+    db.add_all([rule_a, rule_b])
+    db.flush()
+    point = TestPoint(
+        requirement_id=requirement.id, module_name="考勤", title="请假申请",
+        source="requirement", category="positive", priority="P1",
+        rule_refs=[
+            {"rule_id": rule_a.id, "name": rule_a.name, "explicit": True},
+            {"rule_id": rule_b.id, "name": rule_b.name, "explicit": True},
+        ],
+        fingerprint="point-a2",
+    )
+    db.add(point)
+    db.commit()
+
+    stats = generate_cases_for_points(db, [point.id])
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    assert case is not None
+    ref_ids = {ref["rule_id"] for ref in (case.rule_refs or [])}
+    assert ref_ids == {rule_a.id}, "用例 rule_refs 应只包含实际覆盖的规则（A2 同源口径）"
+    assert stats["rules_total"] == 2 and stats["rules_covered"] == 1
+    assert len(stats["uncovered_rules"]) == 1
+    uncovered = stats["uncovered_rules"][0]
+    assert uncovered["point_id"] == point.id
+    assert uncovered["rule_ids"] == [rule_b.id]
+    assert uncovered["rules"] == ["请假上限五天"]

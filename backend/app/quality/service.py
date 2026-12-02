@@ -12,8 +12,15 @@ from app.models import (
     TestCase,
     TestPoint,
 )
-from app.quality import relationship_validator, requirement_validator, test_case_validator, test_point_validator
+from app.quality import (
+    evidence_support,
+    relationship_validator,
+    requirement_validator,
+    test_case_validator,
+    test_point_validator,
+)
 from app.quality.base import aggregate_status, cap_issues
+from app.testpoint import rule_refs
 
 SCOPES = ("requirement", "test_point", "test_case", "all")
 
@@ -65,14 +72,17 @@ def _collect(db: Session, project_id: int | None) -> dict:
     requirement_ids = {item.id for item in requirements}
     data["req_title_by_id"] = {item.id: item.title for item in requirements}
 
-    # 证据（需求级来源追溯）
+    # 证据（需求级来源追溯）：target_id + quote，quote 供证据支持度观测（A3）使用
     evidence_rows = (
-        db.query(Evidence.target_id)
+        db.query(Evidence.target_id, Evidence.quote)
         .filter(Evidence.target_type == "requirement", Evidence.target_id.in_(requirement_ids or [0]))
-        .distinct()
         .all()
     )
     data["evidence_requirement_ids"] = {row[0] for row in evidence_rows}
+    evidence_quotes_by_requirement: dict[int, list[str]] = {}
+    for target_id, quote in evidence_rows:
+        evidence_quotes_by_requirement.setdefault(target_id, []).append(quote or "")
+    data["evidence_quotes_by_requirement"] = evidence_quotes_by_requirement
 
     # 业务规则（排除失效与待确认——与平台既有「待确认规则豁免」语义一致）
     rules = (
@@ -80,12 +90,16 @@ def _collect(db: Session, project_id: int | None) -> dict:
         .filter(BusinessRule.requirement_id.in_(requirement_ids or [0]))
         .all()
     )
+    valid_rules: list[BusinessRule] = []
     rule_ids_by_requirement: dict[int, set] = {}
     for rule in rules:
         if rule.stale or rule.needs_confirmation:
             continue
+        valid_rules.append(rule)
         rule_ids_by_requirement.setdefault(rule.requirement_id, set()).add(rule.id)
+    data["valid_rules"] = valid_rules
     data["rule_ids_by_requirement"] = rule_ids_by_requirement
+    data["rule_name_to_ids_by_requirement"] = rule_refs.name_to_ids_by_requirement(valid_rules)
 
     # 测试点
     point_to_requirement = {p.id: p.requirement_id for p in requirement_points}
@@ -100,10 +114,13 @@ def _collect(db: Session, project_id: int | None) -> dict:
     for point in requirement_points:
         point_count_by_requirement[point.requirement_id] = point_count_by_requirement.get(point.requirement_id, 0) + 1
         category_by_requirement.setdefault(point.requirement_id, set()).add(point.category or "")
-        for ref in point.rule_refs or []:
-            rule_id = ref.get("rule_id") if isinstance(ref, dict) else None
-            if isinstance(rule_id, int):
-                covered_rule_ids_by_requirement.setdefault(point.requirement_id, set()).add(rule_id)
+        # A2：覆盖统计统一走 rule_id（name 兜底映射限定 requirement_id），与 rule_refs 同口径
+        covered = rule_refs.rule_ids_from_refs(
+            point.rule_refs,
+            requirement_id=point.requirement_id,
+            name_to_ids=data["rule_name_to_ids_by_requirement"],
+        )
+        covered_rule_ids_by_requirement.setdefault(point.requirement_id, set()).update(covered)
     data["point_count_by_requirement"] = point_count_by_requirement
     data["category_by_requirement"] = category_by_requirement
     data["covered_rule_ids_by_requirement"] = covered_rule_ids_by_requirement
@@ -158,6 +175,10 @@ def run_quality_check(
         issues.extend(section_issues)
         sections["requirement"] = stats
         scores["requirement"] = stats["score"]
+        # A3 证据语义支持度：观测指标，不生成 issues、不改变资产状态
+        sections["evidence_support"] = evidence_support.evaluate_rules(
+            data["valid_rules"], data["evidence_quotes_by_requirement"]
+        )
 
     if scope in ("test_point", "all"):
         section_issues, stats = test_point_validator.validate_test_points(
@@ -202,9 +223,11 @@ def run_quality_check(
     issues, truncated = cap_issues(issues, ISSUE_CAP)
     status = aggregate_status(issues)
 
-    total_objects = sum(section.get("total", 0) for section in sections.values())
-    failed_count = sum(section.get("failed", 0) for section in sections.values())
-    warning_count = sum(section.get("warning", 0) for section in sections.values())
+    # 总数聚合只统计三个校验分节（evidence_support 为观测指标，不参与对象计数）
+    score_sections = {key: sections[key] for key in ("requirement", "test_point", "test_case") if key in sections}
+    total_objects = sum(section.get("total", 0) for section in score_sections.values())
+    failed_count = sum(section.get("failed", 0) for section in score_sections.values())
+    warning_count = sum(section.get("warning", 0) for section in score_sections.values())
     passed_count = max(0, total_objects - failed_count - warning_count)
 
     check = QualityCheck(

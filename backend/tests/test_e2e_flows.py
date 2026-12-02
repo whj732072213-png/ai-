@@ -302,6 +302,46 @@ def test_full_golden_flow(client, tmp_path):
     assert stats["testcases"] == len(case_ids)
 
 
+TRACE_PRD = """# 员工入职管理
+
+## 需求说明
+员工提交入职申请，填写姓名、工号、入职日期，提交后由 HR 审批。
+审批通过后才能创建员工账号。审批驳回则流程结束。
+
+## 业务规则清单
+| 编号 | 规则内容 | 关联章节 |
+| --- | --- | --- |
+| R-01 | 审批通过后才能创建员工账号 | 第2章 2.4 |
+| E-03 | 审批超时自动驳回 | 2.4 |
+"""
+
+
+def test_traceability_codes_flow(client):
+    """A1：编号/章节确定性提取 → Requirement.meta → API trace 字段全链路。"""
+    pid = _project(client)["id"]
+    document = _upload(client, pid, name="trace-prd.md", content=TRACE_PRD)
+    did = document["document_id"]
+
+    analyzed = _analyze(client, did)
+    assert analyzed["stats"]["errors"] == []
+    assert analyzed["stats"]["requirements_inserted"] == 1
+
+    requirements = _requirements(client, pid)
+    assert requirements["total"] == 1
+    item = requirements["items"][0]
+    trace = item["trace"]
+    assert "R-01" in trace["rule_codes"], trace
+    assert "E-03" in trace["rule_codes"], trace
+    assert any("第2章" in section for section in trace["sections"]), trace
+    assert any("2.4" in section for section in trace["sections"]), trace
+    rule_trace = {entry["name"]: entry for entry in trace["rule_trace"]}
+    assert rule_trace["审批通过后才能创建账号"]["code"] == "R-01"
+    assert "第2章" in rule_trace["审批通过后才能创建账号"]["section_ref"]
+
+    detail = client.get(f"/api/requirements/{item['id']}").json()
+    assert detail["requirement"]["trace"]["rule_codes"] == trace["rule_codes"]
+
+
 def test_upload_delete_reupload(client):
     pid = _project(client)["id"]
 

@@ -1563,6 +1563,12 @@ def _requirement_brief(requirement: Requirement) -> dict:
         "manual_edited": bool(requirement.manual_edited),
         "stale": bool(requirement.stale),
         "superseded_by": meta.get("superseded_by"),
+        # A1 编号/章节追溯：meta 承载，历史行无键时为「待回溯」
+        "trace": {
+            "rule_codes": meta.get("rule_codes") or [],
+            "sections": meta.get("sections") or [],
+            "rule_trace": meta.get("rule_trace") or [],
+        },
         "created_at": requirement.created_at,
         "updated_at": requirement.updated_at,
     }

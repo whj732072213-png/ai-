@@ -223,3 +223,75 @@ def test_quality_check_scope_validation(env):
     assert bad.status_code == 400
     missing_project = client.post("/api/quality/check", json={"project_id": 9999, "scope": "all"})
     assert missing_project.status_code == 404
+
+
+# ---------------------------------------------------------------- A2 口径统一 / A3 证据支持度
+
+def test_a2_name_only_rule_refs_fallback(env):
+    """历史行 rule_refs 只有 name 无 rule_id 时，按需求范围兜底解析，不误报未覆盖。"""
+    client, session_factory = env
+    with session_factory() as db:
+        db.add(Project(id=2, name="A2 口径测试"))
+        requirement = Requirement(
+            project_id=2, document_id=1, title="请假审批", description="请假需审批。",
+            module_name="考勤", reasoning_type="explicit", fingerprint="fp-a2",
+        )
+        db.add(requirement)
+        db.flush()
+        rule = BusinessRule(
+            requirement_id=requirement.id, name="请假需提前一天", description="规则",
+            is_explicit=True, fingerprint="fp-a2-r1",
+        )
+        db.add(rule)
+        db.flush()
+        # 只有 name、无 rule_id 的历史行
+        point = TestPoint(
+            project_id=2, requirement_id=requirement.id, title="请假点",
+            source="requirement", category="positive", priority="P1",
+            rule_refs=[{"name": "请假需提前一天"}], fingerprint="fp-a2-t1",
+        )
+        db.add(point)
+        db.commit()
+
+        result = quality_service.run_quality_check(db, project_id=2, scope="requirement")
+        check = db.get(QualityCheck, result["check_id"])
+
+    codes = {item["code"] for item in check.issues}
+    assert "REQ_RULE_NOT_COVERED" not in codes, "name 兜底映射应识别为已覆盖"
+
+
+def test_a3_evidence_support_observation_only(env):
+    """证据支持度为观测指标：进入 sections、不生成 issues、不改变状态与计数。"""
+    client, session_factory = env
+    with session_factory() as db:
+        db.add(Project(id=3, name="A3 观测测试"))
+        requirement = Requirement(
+            project_id=3, document_id=1, title="请假提交", description="请假必须提前一天提交。",
+            module_name="考勤", reasoning_type="explicit", fingerprint="fp-a3",
+        )
+        db.add(requirement)
+        db.flush()
+        db.add(Evidence(
+            project_id=3, document_id=1, target_type="requirement", target_id=requirement.id,
+            quote="请假必须提前一天提交，否则无法保存", section="考勤",
+        ))
+        db.add(BusinessRule(
+            requirement_id=requirement.id, name="请假需提前一天提交", description="请假必须提前一天提交",
+            is_explicit=True, fingerprint="fp-a3-r1",
+        ))
+        db.add(BusinessRule(
+            requirement_id=requirement.id, name="加班需审批", description="加班必须经过审批",
+            is_explicit=True, fingerprint="fp-a3-r2",
+        ))
+        db.commit()
+
+        result = quality_service.run_quality_check(db, project_id=3, scope="requirement")
+        check = db.get(QualityCheck, result["check_id"])
+
+    support = check.sections["evidence_support"]
+    assert support["rules_total"] == 2
+    assert support["supported"] == 1 and support["unsupported"] == 1
+    # 观测指标不产出 issues
+    assert not any(item["code"] == "EVIDENCE_SUPPORT" for item in check.issues)
+    # 不参与总数聚合：total_count 只来自三个校验分节
+    assert check.total_count == check.sections["requirement"]["total"]

@@ -204,11 +204,21 @@ def _case_row(
     *,
     batch_id: int = 0,
     requirement_text: str = "",
+    covered_rule_ids: set[int] | None = None,
 ) -> dict:
-    refs = [
-        {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
-        for rule in rules
-    ]
+    # A2：rule_refs 与 covered_rules 同源——用例覆盖了哪些规则就写哪些 rule_id；
+    # LLM 未给出 covered_rules（空）时兜底保留全部关联规则，保证可追溯不降级。
+    if covered_rule_ids:
+        refs = [
+            {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
+            for rule in rules
+            if rule.id in covered_rule_ids
+        ]
+    else:
+        refs = [
+            {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
+            for rule in rules
+        ]
     reasoning = "explicit" if refs and not case.needs_confirmation else "inferred" if not case.needs_confirmation else "unknown"
     quality_issues = _validate_case(case)
     domain = _detect_domain(requirement_text, point.title, point.module_name or "")
@@ -305,7 +315,22 @@ def _llm_generate_for_point(
     covered_all: list[str] = []
     has_unconfirmed_rule = any(rule.needs_confirmation for rule in rules)
     for case in result.cases:
-        row = _case_row(point, case, rules, evidence, batch_id=batch_id, requirement_text=requirement_text)
+        # covered_rules（LLM 名称列表）→ rule_id 集合（A2：与 rule_refs 同源，精确名称匹配）
+        covered_ids: set[int] = set()
+        for name in case.covered_rules or []:
+            normalized = (name or "").strip()
+            for rule in rules:
+                if (rule.name or "").strip() == normalized:
+                    covered_ids.add(rule.id)
+        row = _case_row(
+            point,
+            case,
+            rules,
+            evidence,
+            batch_id=batch_id,
+            requirement_text=requirement_text,
+            covered_rule_ids=covered_ids,
+        )
         if not case.steps or not (case.expected_result or "").strip():
             row["status"] = "needs_review"
             row["review_reason"] = "incomplete"
@@ -456,14 +481,20 @@ def generate_cases_for_points(
             continue
         rows, covered = entry
         rules: list[BusinessRule] = context[5]
-        names = {rule.name for rule in rules if not rule.needs_confirmation}
-        valid_covered = {name for name in covered if name in names}
-        uncovered = names - valid_covered
-        stats["rules_total"] += len(names)
-        stats["rules_covered"] += len(valid_covered)
-        if uncovered:
-            stats["uncovered_rules"].append({"point_id": point.id, "rules": sorted(uncovered)})
-            issue_text = "规则未覆盖：" + "、".join(sorted(uncovered))
+        valid_rules = [rule for rule in rules if not rule.needs_confirmation]
+        # A2：覆盖口径统一为 rule_id（covered_rules 名称→id 解析），未覆盖清单同时带 id 与名称
+        covered_names = {(name or "").strip() for name in covered}
+        covered_ids = {rule.id for rule in rules if (rule.name or "").strip() in covered_names}
+        valid_ids = {rule.id for rule in valid_rules}
+        uncovered_ids = valid_ids - covered_ids
+        uncovered_names = sorted({rule.name for rule in valid_rules if rule.id in uncovered_ids})
+        stats["rules_total"] += len(valid_ids)
+        stats["rules_covered"] += len(covered_ids & valid_ids)
+        if uncovered_ids:
+            stats["uncovered_rules"].append(
+                {"point_id": point.id, "rules": uncovered_names, "rule_ids": sorted(uncovered_ids)}
+            )
+            issue_text = "规则未覆盖：" + "、".join(uncovered_names)
             for row in rows:
                 row["status"] = "needs_review"
                 # 具体质量问题（quality_issues 等）优先展示；覆盖不足仅在无其他原因时标注，
