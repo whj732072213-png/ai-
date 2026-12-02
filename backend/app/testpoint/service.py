@@ -20,6 +20,10 @@ def _merge(points: list[dict]) -> list[dict]:
     merged: list[dict] = []
     seen: dict[str, dict] = {}
     for point in points:
+        # C1：业务错误码点请求与正向点相同但断言业务码不同，必须保留为独立点，不得被请求签名合并吞掉
+        if point.get("category") == "business_error":
+            merged.append(point)
+            continue
         request = (point.get("extra") or {}).get("request")
         if request is None:
             merged.append(point)

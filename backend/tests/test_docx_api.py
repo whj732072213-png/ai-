@@ -191,3 +191,13 @@ def test_docx_business_error_codes_structured():
     business = [point for point in points if point["category"] == "business_error"]
     assert len(business) == 2
     assert all(point["extra"]["assertions"] for point in business)
+
+    # 回归：真实编排路径（generate_and_store 含 _merge）不得把业务错误码点合并吞掉
+    stats = generate_and_store(db, document, use_schemathesis=False, use_llm=False)
+    assert stats["to_insert"] > 0
+    stored_business = (
+        db.query(TestPoint)
+        .filter(TestPoint.api_spec_id == spec.id, TestPoint.category == "business_error", TestPoint.deleted_at.is_(None))
+        .count()
+    )
+    assert stored_business == 2
