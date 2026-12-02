@@ -108,6 +108,22 @@ def test_regenerate_defers_needs_review_points():
         assert reloaded.review_reason == "human_review"
 
 
+def test_generate_does_not_change_requirement_review_status():
+    """生成测试点是下游动作，不改变需求的人工审核状态（需求 #38 现象回归）。"""
+    db = _session()
+    requirement = _seed(db)
+    requirement.review_status = "approved"
+    requirement.locked = True
+    db.commit()
+
+    regenerate_for_requirement(db, requirement.id, use_llm=False)
+
+    db.expire_all()
+    reloaded = db.get(Requirement, requirement.id)
+    assert reloaded.review_status == "approved"
+    assert reloaded.locked is True
+
+
 def _fake_llm_result(content: str):
     return SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content=content))],

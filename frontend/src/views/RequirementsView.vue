@@ -13,7 +13,6 @@
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
         <el-option label="已驳回" value="rejected" />
-        <el-option label="已生成" value="generated" />
       </el-select>
       <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
         <el-option label="仅已失效" :value="1" />
@@ -98,6 +97,11 @@
         </template>
       </el-table-column>
       <el-table-column label="下游" width="150">
+        <template #header>
+          <el-tooltip content="下游资产计数；生成测试点/用例不会改变需求的审核状态" placement="top">
+            <span>下游</span>
+          </el-tooltip>
+        </template>
         <template #default="{ row }">
           <span class="muted">测试点 {{ row.testpoint_count ?? 0 }} · 用例 {{ row.case_count ?? 0 }}</span>
         </template>
@@ -422,6 +426,8 @@ async function generatePointsForRequirement(row: Requirement) {
       }).catch(() => {});
     }
     ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
+    // 生成只写下游测试点，需求审核状态不变；刷新列表让「下游：测试点 N」立即反映结果
+    await loadRequirements();
     // B2 覆盖规划：生成前缺口清单的生成后对照（仍有未解决缺口时提示，不阻断）
     const plan = stats.coverage_plan || {};
     const unresolved = plan.unresolved || [];
@@ -505,6 +511,8 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
   }
   selection.value = [];
   if (succeeded > 0) {
+    // 生成只写下游测试点，需求审核状态不变；刷新列表让「下游：测试点 N」立即反映结果
+    await loadRequirements();
     try {
       await ElMessageBox.confirm("测试点已生成，是否前往「测试点管理」查看？", "生成完成", {
         type: "success",
