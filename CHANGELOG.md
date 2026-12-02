@@ -1,0 +1,38 @@
+# CHANGELOG
+
+> 记录每次迭代的功能新增、修改、修复及兼容性变化。
+> 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
+> 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
+
+## 2026-12-02 · v1.4.0-dev（当日迭代合并档）
+
+**新增**
+- 接口测试点/用例、单·批量需求测试点、执行中心全部支持 `wait:false` 后台执行 + 进度/ETA 轮询（长任务全后台化）。
+- 执行详情回传脱敏快照（request/response_snapshot）；执行超时按用例数动态放大（2h 封顶）。
+- LLM 缓存键全面内容指纹化（user prompt + system prompt）；坏缓存主动作废、upsert 可修复。
+- 批量文档摘要接口 `POST /api/projects/documents-summary`；`GET /review-records` 全局最近列表（工作台「最近操作」卡片）。
+- 备份/恢复 CLI：`python -m app.cli backup` / `restore --source <文件>`。
+- 用例版本回滚前端入口；文档版本抽屉诊断报告展示。
+- 前端 vendor 分包（业务主包 1.07MB→7KB）；全局渲染错误兜底；一键打包审查脚本「打包审查.command」。
+
+**修复（审查驱动）**
+- 审计 22 项全清：软删除资产写保护、快照 body 脱敏、待复核资产保护、LLM Base URL 元数据拦截加固、幽灵待办、embedding_model 字段丢失、轮询泄漏、僵尸任务、深链、删除预演等。
+- 用户审查报告 P0/P1 全清：fuzz 指纹碰撞（内容寻址）、stale 重新生成可复活、干净检出测试、重复 content_hash 500、路径参数 URL 编码、上传阻塞事件循环、OpenAPI 非法结构降级、深嵌套 schema 截断、allOf 丢字段、mysqldump SQL、断言边界、returncode 检查、评测全关拒绝、Excel 公式注入、LLM 空 choices、导出 json_schema 断言、422 中文化等。
+- 需求合并补 ReviewRecord 审计与影响面计数。
+
+**兼容性说明**
+- 生成/执行类端点新增 `wait` 参数（默认 true 保持同步语义）；既有调用方不受影响。
+- fuzz 测试点指纹方案升级为内容寻址：重新生成后旧指纹行将按 stale 逻辑收敛，历史数据保留。
+- `GET /review-records` 过滤参数改为可选（新增 `limit`），旧调用兼容。
+
+**基线**：pytest 394 passed；前端 `npm run build`（含 vue-tsc）通过；迁移 0014。
+
+---
+
+## 历史版本（2026-11-25 ~ 2026-12-01 摘要）
+
+- **V1.0 需求中心**：项目/文档/需求分析/测试点/功能用例/审核/Excel 导出闭环（含软删除、人工资产保护、证据逐字校验、LLM 优雅降级）。
+- **V1.1 OpenAPI**：接口测试点/用例生成、pytest 导出。
+- **V1.2 执行中心**：环境管理、执行、结果快照、Allure。
+- **增量**：需求分析异步+断点续跑+进度 ETA；表格进 chunk；抽取并发化；功能用例生成并发化+后台化；规则覆盖检测；批量操作；审核流转轻量化；AI 评测中心 P0（M01–M05）。
+- **迁移**：0001–0014。
