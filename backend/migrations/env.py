@@ -16,7 +16,9 @@ config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers 默认 True 会关闭 uvicorn 的 logger，
+    # 导致“Application startup complete / Uvicorn running”日志消失，看起来像启动卡住。
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

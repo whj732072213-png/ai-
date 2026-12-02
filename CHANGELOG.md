@@ -4,6 +4,17 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-02（晚五）· 启动日志可观测性
+
+**修复**
+- `migrations/env.py` 调用 `fileConfig(..., disable_existing_loggers=False)`，避免 Alembic 配置关闭 uvicorn logger；迁移完成后可正常看到 `Application startup complete` 与 `Uvicorn running on ...`，后台任务面板不再看起来“卡在迁移”。
+
+**兼容性说明**：仅日志配置；无接口、数据库、业务逻辑变更。
+
+**基线**：pytest 415 passed。
+
+---
+
 ## 2026-12-02（晚四）· 缺陷清单批次一/二
 
 **修复**
