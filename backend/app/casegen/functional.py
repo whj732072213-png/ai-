@@ -13,7 +13,7 @@ from app.core.cache import sha256
 from app.core.config import settings
 from app.core.eta import estimate_eta
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
-from app.core.prompt import functional_case_prompt
+from app.core.prompt import functional_case_prompt, get_prompt_version
 from app.models import AiJob, BusinessRule, Evidence, GenerationBatch, Project, Requirement, TestCase, TestCaseVersion, TestPoint
 
 PROTECTED_STATUSES = {"approved", "rejected"}
@@ -25,6 +25,9 @@ SCENARIO_TYPES = {
 
 GENERIC_TITLE_PATTERNS = ("测试", "用例", "功能测试", "验证功能")
 GENERIC_EXPECTED_PATTERNS = ("成功", "正常", "完成", "通过")
+
+# C2：条件式预期标记（DEF-013）——“若A则X若B则Y”类预期不可作为唯一可观察结果
+CONDITIONAL_EXPECTED_MARKERS = ("若", "如果", "或", "可能", "待确认", "需确认", "视", "取决于", "二者", "二选一", "择一", "反之")
 
 HR_DOMAIN_TERMS = ("人资", "人力资源", "员工", "组织", "考勤", "请假", "加班", "年假", "薪酬", "薪资", "社保", "公积金", "个税", "编制")
 PAY_DOMAIN_TERMS = ("支付", "收银台", "退款", "订单", "渠道", "对账", "商户", "优惠", "交易", "结算")
@@ -121,6 +124,13 @@ def _validate_case(case: FunctionalCase) -> list[str]:
         issues.append("预期结果仅「成功/正常」类描述，需可观察的具体结果")
     if case.scenario_type not in SCENARIO_TYPES:
         issues.append(f"未知场景类型：{case.scenario_type}")
+    # C2：条件式预期门禁——预期含条件分支必须待复核（DEF-013）
+    conditional_marker = next(
+        (marker for marker in CONDITIONAL_EXPECTED_MARKERS if marker in expected),
+        None,
+    )
+    if conditional_marker:
+        issues.append(f"预期结果含条件分支（命中「{conditional_marker}」），需改写为唯一可观察的结果")
     if case.needs_confirmation:
         issues.append("用例存在待确认内容，需人工复核")
     return issues
@@ -244,7 +254,7 @@ def _case_row(
         "level": case.priority if case.priority in {"P0", "P1", "P2", "P3"} else "P1",
         "status": "needs_review" if quality_issues else "draft",
         "review_reason": "quality_issues" if quality_issues else None,
-        "prompt_version": "",
+        "prompt_version": get_prompt_version() or "",
         "source_ref": "functional",
         "case_type": "functional",
         "project_id": point.project_id,

@@ -9,6 +9,7 @@ from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_st
 from app.core.prompt import requirement_testpoint_prompt
 from app.models import AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
 from app.schemas import RequirementPointList
+from app.testpoint import coverage_plan
 
 PROTECTED_STATUSES = {"approved", "rejected"}
 
@@ -201,10 +202,10 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
     return points, clarifications
 
 
-def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[list[dict], dict]:
+def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hint: str = "") -> tuple[list[dict], dict]:
     requirement_text = f"{requirement.title}\n{requirement.description or ''}"
     rules_text = "\n".join(f"- {rule.name}: {rule.description}" for rule in rules) or "无"
-    system, user = requirement_testpoint_prompt(requirement_text, rules_text)
+    system, user = requirement_testpoint_prompt(requirement_text, rules_text, coverage_hint=coverage_hint)
     # 缓存键必须含 prompt 内容指纹：需求/规则内容更新（同 id）后不得命中旧缓存
     content_fp = sha256(user)[:12]
     try:
@@ -336,12 +337,28 @@ def regenerate_for_requirement(
     )
     stats["rules_total"] = len(rules)
 
+    # B2 生成前覆盖规划：以当前有效测试点为基线计算「规则×维度」缺口，
+    # 注入 LLM 生成提示，生成后同算法回算对照（不落新表、不阻断生成）。
+    valid_rules = [rule for rule in rules if not rule.needs_confirmation]
+    existing_points = (
+        db.query(TestPoint)
+        .filter(
+            TestPoint.requirement_id == requirement.id,
+            TestPoint.deleted_at.is_(None),
+            TestPoint.stale.is_(False),
+        )
+        .all()
+    )
+    plan = coverage_plan.build_coverage_plan(requirement, valid_rules, existing_points)
+    stats["coverage_plan"] = {"gap_count": plan["gap_count"], "rules_total": plan["rules_total"]}
+
     candidates, clarifications = _template_points(db, requirement, rules)
     stats["clarifications"] = clarifications
 
     llm_status = {"called": False, "status": "skipped", "error": ""}
     if use_llm:
-        llm_points, llm_status = _llm_points(requirement, rules)
+        coverage_hint = coverage_plan.coverage_hint_text(plan)
+        llm_points, llm_status = _llm_points(requirement, rules, coverage_hint=coverage_hint)
         llm_status["called"] = True
         candidates = candidates + llm_points
     stats["llm"] = llm_status
@@ -368,6 +385,16 @@ def regenerate_for_requirement(
         unique.append(candidate)
     candidates = unique
     _apply_conflict_boundary(candidates, rules)
+
+    # B2 生成后对照：缺口在候选点中的解决情况（同算法、同口径）
+    unresolved = coverage_plan.unresolved_after_generation(plan, valid_rules, candidates)
+    stats["coverage_plan"].update(
+        {
+            "resolved_count": max(0, plan["gap_count"] - len(unresolved)),
+            "unresolved_count": len(unresolved),
+            "unresolved": unresolved,
+        }
+    )
 
     for candidate in candidates:
         existing = (

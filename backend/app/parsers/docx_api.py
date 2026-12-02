@@ -23,6 +23,7 @@ FIELD_HEADERS = {"字段", "参数", "参数名", "名称", "field", "name"}
 TYPE_HEADERS = {"类型", "参数类型", "type"}
 REQUIRED_HEADERS = {"必填", "是否必填", "required"}
 DESC_HEADERS = {"说明", "描述", "备注", "description"}
+ERROR_CODE_HEADERS = {"错误码", "错误编码", "异常码", "返回码", "业务码", "code"}
 
 
 def _norm(value: Any) -> str:
@@ -300,7 +301,46 @@ def _error_codes(parsed: dict) -> list[str]:
     blocks = parsed.get("ordered_blocks") or []
     text = "\n".join(_norm(block.get("text")) for block in blocks if block.get("type") == "paragraph")
     codes = re.findall(r"\b(?:SYS|HR|PAY)_\d{4}\b", text)
+    # C1：错误码表行也计入 error_codes（保持与历史口径兼容）
+    codes.extend(item["code"] for item in _business_error_codes(parsed))
     return list(dict.fromkeys(codes))
+
+
+def _business_error_codes(parsed: dict) -> list[dict]:
+    """从错误码表提取结构化业务错误码：{code, message}（C1：JSON 承载，不加列）。
+
+    识别口径：表头含「错误码/错误编码/…」列；code 形如 PAY_2002 / SYS_1001 / 纯数字。
+    """
+    code_pattern = re.compile(r"^(?:[A-Z]{2,8}_\d{2,5}|\d{3,6})$")
+    codes: list[dict] = []
+    seen: set[str] = set()
+    for block in parsed.get("ordered_blocks") or []:
+        if block.get("type") != "table":
+            continue
+        rows = block.get("rows") or []
+        if not rows:
+            continue
+        header = _row_cells(rows[0])
+        code_idx = next(
+            (index for index, cell in enumerate(header) if cell.lower() in {name.lower() for name in ERROR_CODE_HEADERS}),
+            None,
+        )
+        if code_idx is None:
+            continue
+        msg_idx = _find_header(rows, DESC_HEADERS)
+        if msg_idx is None and code_idx + 1 < len(header):
+            msg_idx = code_idx + 1
+        for row in rows[1:]:
+            cells = _row_cells(row)
+            if code_idx >= len(cells):
+                continue
+            code = cells[code_idx].strip()
+            if not code_pattern.match(code) or code in seen:
+                continue
+            seen.add(code)
+            message = cells[msg_idx] if msg_idx is not None and msg_idx < len(cells) else ""
+            codes.append({"code": code, "message": message})
+    return codes
 
 
 def _raw_text(parsed: dict) -> str:
@@ -361,6 +401,8 @@ def parse_docx_interface(
     db.add(document)
     db.flush()
 
+    all_codes = _error_codes(parsed)
+    business_codes = _business_error_codes(parsed)
     for operation in operations:
         method = operation["method"]
         path = operation["path"]
@@ -398,9 +440,11 @@ def parse_docx_interface(
                     "required": auth_required,
                     "mode": auth_mode,
                     "schemes": {"bearer": {}} if auth_required else ({"channel_signature": {}} if auth_mode == "channel_signature" else {}),
-                    "error_codes": _error_codes(parsed),
-                    "common_error_code": "SYS_1001" if "SYS_1001" in _error_codes(parsed) else "",
-                    "auth_error_code": "PAY_2002" if "PAY_2002" in _error_codes(parsed) else "",
+                    "error_codes": all_codes,
+                    "business_error_codes": business_codes,
+                    "business_code_field": "code" if business_codes else "",
+                    "common_error_code": "SYS_1001" if "SYS_1001" in all_codes else "",
+                    "auth_error_code": "PAY_2002" if "PAY_2002" in all_codes else "",
                     "source": "docx_interface",
                 },
                 request_content_types=["application/json"] if operation["body"] else [],

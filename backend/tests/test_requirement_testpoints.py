@@ -275,3 +275,35 @@ def test_conflict_boundary_reviews_negative_and_rejects_success():
     assert success["review_status"] == "rejected"
     assert "不允许修改成功" in success["review_reason"]
     assert keep["review_status"] == "draft"
+
+
+# ---------------------------------------------------------------- B2 生成前覆盖规划
+
+def test_b2_coverage_plan_before_and_after(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=False)
+    plan = stats["coverage_plan"]
+    assert plan["rules_total"] == 1
+    assert plan["gap_count"] == 1, "生成前应有 1 条规则缺口（positive+state）"
+    # 模板点补齐正向+状态维度后缺口应全部解决
+    assert plan["unresolved_count"] == 0
+    assert plan["resolved_count"] == plan["gap_count"]
+    assert plan["unresolved"] == []
+
+
+def test_b2_coverage_hint_injected_into_prompt(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    captured = {}
+
+    def fake_call(system, user, schema, **kwargs):
+        captured["user"] = user
+        return schema.model_validate_json('{"points": []}'), False
+
+    monkeypatch.setattr(requirement_rules, "call_structured", fake_call)
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=True)
+    assert captured.get("user"), "LLM 应被调用"
+    assert "覆盖规划缺口" in captured["user"], "缺口清单应注入生成提示"
+    assert "审批通过后才能创建账号" in captured["user"]
+    assert stats["coverage_plan"]["gap_count"] == 1

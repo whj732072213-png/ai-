@@ -10,6 +10,7 @@ from app.casegen.service import generate_cases_and_store
 from app.core.db import Base
 from app.ingest.service import ingest_document
 from app.models import ApiSpec, Project, TestCase, TestPoint
+from app.parsers.docx_api import parse_docx_interface
 from app.testpoint.service import generate_and_store
 
 
@@ -145,3 +146,48 @@ def test_docx_explicit_api_hint_rejects_non_interface_docx():
     db = _session()
     with pytest.raises(ValueError, match="未识别到接口定义"):
         ingest_document(db, "prd.docx", _docx_bytes(build), doc_type_hint="api")
+
+
+def _interface_doc_with_error_codes():
+    def build(document):
+        document.add_heading("接口文档", level=1)
+        document.add_heading("3.1 查询员工", level=3)
+        document.add_paragraph(
+            "请求方式：GET　　请求路径：/v1/employees　　鉴权：是　　幂等：是　　限流：50 QPS"
+        )
+        _add_table(
+            document,
+            ["字段", "类型", "必填", "说明"],
+            [["name", "String", "否", "姓名"]],
+        )
+        document.add_heading("错误码", level=3)
+        _add_table(
+            document,
+            ["错误码", "说明"],
+            [["HR_1001", "员工不存在"], ["SYS_1001", "参数校验失败"]],
+        )
+
+    return _docx_bytes(build)
+
+
+def test_docx_business_error_codes_structured():
+    """C1：错误码表结构化进 security.business_error_codes（JSON 承载，无迁移）。"""
+    db = _session()
+    project = Project(name="接口项目")
+    db.add(project)
+    db.commit()
+    document, _ = parse_docx_interface(db, "api.docx", _interface_doc_with_error_codes(), project_id=project.id)
+    spec = db.query(ApiSpec).filter(ApiSpec.document_id == document.id).first()
+    codes = spec.security["business_error_codes"]
+    assert {"code": "HR_1001", "message": "员工不存在"} in codes
+    assert {"code": "SYS_1001", "message": "参数校验失败"} in codes
+    assert "HR_1001" in spec.security["error_codes"]
+    assert spec.security["business_code_field"] == "code"
+    assert spec.security["common_error_code"] == "SYS_1001"
+
+    from app.testpoint import rules as testpoint_rules
+
+    points = testpoint_rules.generate_points(spec)
+    business = [point for point in points if point["category"] == "business_error"]
+    assert len(business) == 2
+    assert all(point["extra"]["assertions"] for point in business)

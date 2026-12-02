@@ -2,6 +2,7 @@ import json
 
 from pydantic import ValidationError
 
+from app.casegen import assertion_guard
 from app.core import fingerprint
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
@@ -107,7 +108,14 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
             model = TestCaseModel.model_validate(case.model_dump())
         except ValidationError:
             continue
-        rows.append(_to_row(point, model, "draft"))
+        row = _to_row(point, model, "draft")
+        # C1 断言字段白名单：未声明字段 → needs_review + 质量问题（不静默丢弃）
+        field_issues = assertion_guard.validate_assertions(api, row.get("assertions"))
+        if field_issues:
+            row["status"] = "needs_review"
+            row["review_reason"] = "assertion_field_unverified"
+            row["quality_issues"] = field_issues
+        rows.append(row)
     if rows:
         return rows
     return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]

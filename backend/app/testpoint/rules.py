@@ -6,6 +6,8 @@ from app.models import ApiSpec
 
 AUTH_PREFERRED = [401, 403]
 NEGATIVE_PREFERRED = [400, 409, 422]
+# C1：单接口业务错误码断言点上限（防错误码表过长导致点数爆炸）
+MAX_BUSINESS_CODE_POINTS = 10
 
 
 def _sample(schema: dict):
@@ -533,6 +535,29 @@ def generate_points(api: ApiSpec) -> list[dict]:
                     {"target": name, "type": "boundary", "original": original, "mutated": value, "removed": False},
                 )
             )
+
+    # C1：文档声明的业务错误码 → 每条一个「HTTP 200 + $.code=业务码」断言点（JSON 承载，无需迁移）
+    business_codes = (api.security or {}).get("business_error_codes") or []
+    for item in business_codes[:MAX_BUSINESS_CODE_POINTS]:
+        code = str(item.get("code") or "").strip() if isinstance(item, dict) else str(item or "").strip()
+        if not code:
+            continue
+        message = item.get("message") or "" if isinstance(item, dict) else ""
+        assertions = _business_assertions(api, code)
+        points.append(
+            _point(
+                api,
+                f"{label} 业务错误码 {code}",
+                f"触发文档声明的业务错误码 {code}"
+                f"{'（' + message + '）' if message else ''}并断言业务码一致；触发该码的请求参数组合需在执行前确认。",
+                "business_error",
+                deepcopy(base),
+                assertions,
+                rule_key(owner=owner, category="business_error", field_loc="", field_name="", mutation=f"code:{code}"),
+                "draft",
+                None,
+            )
+        )
 
     # Word 接口文档：没有可断言错误码的负向点不落库，避免生成空断言/空壳用例
     if (api.security or {}).get("source") == "docx_interface":

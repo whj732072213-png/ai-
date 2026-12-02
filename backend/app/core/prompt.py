@@ -159,10 +159,12 @@ REQUIREMENT_TESTPOINT_SYSTEM = (
 REQUIREMENT_TESTPOINT_USER = "需求：\n{requirement}\n\n业务规则：\n{rules}\n\n请生成业务测试点，只输出 JSON。"
 
 
-def requirement_testpoint_prompt(requirement_text: str, rules_text: str) -> tuple[str, str]:
-    return REQUIREMENT_TESTPOINT_SYSTEM, REQUIREMENT_TESTPOINT_USER.format(
-        requirement=requirement_text, rules=rules_text
-    )
+def requirement_testpoint_prompt(requirement_text: str, rules_text: str, coverage_hint: str = "") -> tuple[str, str]:
+    """coverage_hint（可选）：生成前覆盖规划缺口清单（B2），注入用户提示尾段。"""
+    user = REQUIREMENT_TESTPOINT_USER.format(requirement=requirement_text, rules=rules_text)
+    if coverage_hint:
+        user = f"{user}\n\n{coverage_hint}"
+    return REQUIREMENT_TESTPOINT_SYSTEM, user
 
 
 REQUIREMENT_REVIEW_SYSTEM = (

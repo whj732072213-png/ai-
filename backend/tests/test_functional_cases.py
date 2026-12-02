@@ -220,3 +220,51 @@ def test_a2_covered_rule_refs_subset_and_uncovered_rule_ids(monkeypatch):
     assert uncovered["point_id"] == point.id
     assert uncovered["rule_ids"] == [rule_b.id]
     assert uncovered["rules"] == ["请假上限五天"]
+
+
+def test_c2_conditional_expected_marks_needs_review(monkeypatch):
+    """C2：条件式预期（若A则X若B则Y）必须待复核，不得以 draft 落库。"""
+    def fake_call(system, user, schema, **kwargs):
+        return FunctionalCaseResult(
+            cases=[
+                FunctionalCase(
+                    title="请假申请提交处理",
+                    steps=["提交请假申请", "检查结果"],
+                    expected_result="若审批通过则创建账号，若驳回则流程结束",
+                )
+            ]
+        ), False
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", fake_call)
+    db = _session()
+    point = _seed_point(db)
+    stats = generate_cases_for_points(db, [point.id])
+    assert stats["inserted"] == 1
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    assert case.status == "needs_review"
+    assert case.review_reason == "quality_issues"
+    assert any("条件分支" in item for item in (case.quality_issues or []))
+
+
+def test_c2_prompt_version_backfilled(monkeypatch):
+    """C2：功能用例 prompt_version 回填（修复版本回归追踪断裂）。"""
+    def fake_call(system, user, schema, **kwargs):
+        return FunctionalCaseResult(
+            cases=[
+                FunctionalCase(
+                    title="请假提前一天提交成功",
+                    steps=["填写请假单", "提前一天提交"],
+                    expected_result="提交成功进入待审批",
+                )
+            ]
+        ), False
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", fake_call)
+    db = _session()
+    point = _seed_point(db)
+    generate_cases_for_points(db, [point.id])
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    from app.core.prompt import get_prompt_version
+
+    assert case.prompt_version == get_prompt_version()
+    assert case.prompt_version != ""

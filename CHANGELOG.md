@@ -4,6 +4,24 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · 核心处理链路可信度升级 Phase B/C（方向二覆盖规划 + 方向三可执行性校验）
+
+**新增**
+- **B2 生成前覆盖规划**：`app/testpoint/coverage_plan.py`——生成前按「规则×维度（正/反/边界/状态/权限/幂等）」计算缺口清单（确定性关键字 + 已有覆盖回填；LLM 中文分类与模板英文分类读取期归一映射），注入生成提示，生成后同算法回算未解决缺口写入 `stats.coverage_plan`；不落库、不阻断。
+- **C1 断言字段白名单**：`app/casegen/assertion_guard.py`——LLM 接口用例 jsonpath 断言字段必须来自响应 schema / 业务码字段约定；未声明字段标 needs_review（`assertion_field_unverified`）+ 质量问题，不静默丢弃。
+
+**修改**
+- **C1 Word 接口错误码结构化**：`parsers/docx_api.py` 从错误码表提取 `security.business_error_codes` / `business_code_field`（纯 JSON 承载，无迁移；`error_codes` 口径合并兼容）；`testpoint/rules.py` 每条业务错误码生成一个「HTTP 200 + `$.code`=业务码」断言点（上限 10）。
+- **C2 条件式预期门禁 + prompt_version 回填**：功能用例预期含条件分支（若/如果/或/可能/待确认等）→ needs_review + 质量问题；新生成功能用例 `prompt_version` 回填 `get_prompt_version()`。
+
+**兼容性说明**：需求测试点生成响应新增 `stats.coverage_plan`（纯新增键）；接口用例新增 needs_review 触发条件与 `quality_issues` 键；docx 接口解析 security 新增 JSON 键；无数据库迁移、无接口破坏；前端仅需求页新增 1 行缺口提示。
+
+**基线**：pytest **469 passed**（451 + 18 新增）；前端 `npm run build` 通过。
+
+**遗留**：B2 维度定义与白名单放行规则待真实基准校准（试运行值）；Phase D 评测闭环为后续批次。
+
+---
+
 ## 2026-12-03 · 核心处理链路可信度升级 Phase A（方向一：业务规则标准化与追溯）
 
 > 定位：**平台核心处理链路可信度升级**（非底层重构）。依据 `docs/11` 方案二轮修订；原则：最小改动、局部增强、可验证、可回滚；不重构、不破坏性迁移、不改 Prompt 体系/分节评分算法。

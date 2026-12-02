@@ -422,6 +422,16 @@ async function generatePointsForRequirement(row: Requirement) {
       }).catch(() => {});
     }
     ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
+    // B2 覆盖规划：生成前缺口清单的生成后对照（仍有未解决缺口时提示，不阻断）
+    const plan = stats.coverage_plan || {};
+    const unresolved = plan.unresolved || [];
+    if (unresolved.length) {
+      const detail = unresolved
+        .slice(0, 5)
+        .map((item: any) => `规则「${item.rule_name}」缺维度：${(item.missing_dimensions || []).join("、")}`)
+        .join("；");
+      ElMessage.warning(`覆盖规划缺口未解决 ${unresolved.length} 项：${detail}`);
+    }
     try {
       await ElMessageBox.confirm("测试点已生成，是否前往「测试点管理」查看？", "生成完成", {
         type: "success",
