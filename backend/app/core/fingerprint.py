@@ -6,6 +6,11 @@ def _canonical(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
+def canonical(obj) -> str:
+    """规范化的 JSON 序列化（公开别名）：内容比较用，避免各模块各自实现。"""
+    return _canonical(obj)
+
+
 def build(parts: dict) -> str:
     return hashlib.sha256(_canonical(parts).encode("utf-8")).hexdigest()
 

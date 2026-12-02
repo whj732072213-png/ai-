@@ -7,14 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.casegen.generator import generate_for_point
 from app.core import fingerprint
+from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
 from app.models import AiJob, Document, TestCase, TestCaseVersion, TestPoint
 
 PROTECTED_STATUSES = {"approved", "rejected"}
-
-
-def _canonical(obj) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
 def _is_protected(case: TestCase) -> bool:

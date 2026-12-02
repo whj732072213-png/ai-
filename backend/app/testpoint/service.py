@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import fingerprint
 from app.core.eta import estimate_eta
+from app.core.fingerprint import canonical as _canonical
 from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
 from app.parsers.openapi import load_spec
 from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
@@ -33,10 +34,6 @@ def _merge(points: list[dict]) -> list[dict]:
         seen[signature] = point
         merged.append(point)
     return merged
-
-
-def _canonical(obj) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
 def _is_protected(point: TestPoint) -> bool:
