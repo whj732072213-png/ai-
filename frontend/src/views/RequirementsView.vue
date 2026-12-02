@@ -98,12 +98,33 @@
       </el-table-column>
       <el-table-column label="下游" width="150">
         <template #header>
-          <el-tooltip content="下游资产计数；生成测试点/用例不会改变需求的审核状态" placement="top">
+          <el-tooltip content="下游资产计数；点击数量可跳转查看，生成不会改变需求的审核状态" placement="top">
             <span>下游</span>
           </el-tooltip>
         </template>
         <template #default="{ row }">
-          <span class="muted">测试点 {{ row.testpoint_count ?? 0 }} · 用例 {{ row.case_count ?? 0 }}</span>
+          <span class="muted">测试点</span>
+          <el-link
+            class="downstream-link"
+            type="primary"
+            :underline="false"
+            :disabled="(row.testpoint_count ?? 0) === 0"
+            :title="(row.testpoint_count ?? 0) > 0 ? '查看该需求的测试点' : '该需求尚未生成测试点'"
+            @click="goTestpoints(row)"
+          >
+            {{ row.testpoint_count ?? 0 }}
+          </el-link>
+          <span class="muted"> · 用例</span>
+          <el-link
+            class="downstream-link"
+            type="primary"
+            :underline="false"
+            :disabled="(row.case_count ?? 0) === 0"
+            :title="(row.case_count ?? 0) > 0 ? '查看该需求的测试用例' : '该需求尚未生成测试用例'"
+            @click="goTestcases(row)"
+          >
+            {{ row.case_count ?? 0 }}
+          </el-link>
         </template>
       </el-table-column>
       <el-table-column prop="priority" label="优先级" width="80" />
@@ -176,6 +197,20 @@
             跳转到现行需求 #{{ detail.requirement.superseded_by }}
           </el-button>
           <el-button size="small" type="primary" :loading="reviewing" @click="reviewRequirementNow">AI 评审需求</el-button>
+          <el-button
+            size="small"
+            :disabled="(detail.requirement.testpoint_count ?? 0) === 0"
+            @click="goTestpoints(detail.requirement)"
+          >
+            查看测试点（{{ detail.requirement.testpoint_count ?? 0 }}）
+          </el-button>
+          <el-button
+            size="small"
+            :disabled="(detail.requirement.case_count ?? 0) === 0"
+            @click="goTestcases(detail.requirement)"
+          >
+            查看用例（{{ detail.requirement.case_count ?? 0 }}）
+          </el-button>
         </div>
         <el-descriptions :column="3" size="small" border style="margin-bottom: 12px">
           <el-descriptions-item label="来源文档">{{ detail.requirement.document_name || "-" }}</el-descriptions-item>
@@ -415,6 +450,24 @@ function onSampleOpen(row: any) {
 }
 
 const generatingPointId = ref<number | null>(null);
+
+/** 下游列表深链：带项目 + 需求，目标页按需求过滤；project_id 缺失时用 0（全部项目）。 */
+function downstreamQuery(row: Requirement): Record<string, string> {
+  return {
+    project_id: String(row.project_id ?? 0),
+    requirement_id: String(row.id),
+  };
+}
+
+function goTestpoints(row: Requirement) {
+  if ((row.testpoint_count ?? 0) === 0) return;
+  router.push({ path: "/testpoints", query: downstreamQuery(row) });
+}
+
+function goTestcases(row: Requirement) {
+  if ((row.case_count ?? 0) === 0) return;
+  router.push({ path: "/testcases", query: downstreamQuery(row) });
+}
 
 async function generatePointsForRequirement(row: Requirement) {
   if (row.stale || row.review_status === "needs_review" || generatingPointId.value !== null) return;
@@ -1265,5 +1318,10 @@ onUnmounted(() => {
 <style scoped>
 .smooth-progress :deep(.el-progress-bar__inner) {
   transition: width 0.6s ease;
+}
+
+.downstream-link {
+  font-size: 12px;
+  vertical-align: baseline;
 }
 </style>

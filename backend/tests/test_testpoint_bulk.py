@@ -64,6 +64,15 @@ def test_list_testpoints_by_requirement_ids():
     app.dependency_overrides.clear()
 
 
+def test_list_testpoints_by_single_requirement_id():
+    """需求页「下游：测试点」跳转使用 requirement_id 单值参数。"""
+    client, (r1, _r2, _r3) = _setup()
+    body = client.get("/api/testpoints", params={"requirement_id": r1, "size": 50}).json()
+    assert body["total"] == 1
+    assert body["items"][0]["requirement_id"] == r1
+    app.dependency_overrides.clear()
+
+
 def test_bulk_generate_requires_selection_and_limit():
     client, _ids = _setup()
     assert client.post("/api/requirements/testpoints/generate-bulk", json={"requirement_ids": []}).status_code == 400

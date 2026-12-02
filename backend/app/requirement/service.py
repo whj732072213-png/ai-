@@ -1143,6 +1143,7 @@ def list_requirements(
     page: int = 1,
     size: int = 20,
     stale: bool | None = None,
+    ids: list[int] | None = None,
 ) -> tuple[list[Requirement], int]:
     query = db.query(Requirement).filter(Requirement.deleted_at.is_(None))
     if project_id:
@@ -1153,6 +1154,9 @@ def list_requirements(
         query = query.filter(Requirement.review_status == review_status)
     if stale is not None:
         query = query.filter(Requirement.stale == stale)
+    if ids:
+        # 深链兜底：按 ID 批量取需求（项目需求超过 500 条时，下拉选项未必包含目标需求）
+        query = query.filter(Requirement.id.in_(ids))
     total = query.count()
     # 未通过（待复核/草稿）优先，其次已通过、已驳回；同档按优先级 P0→P3、再按最新
     status_rank = case(

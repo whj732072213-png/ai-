@@ -313,7 +313,19 @@ async function loadRequirements() {
     const page = await listRequirements({ project_id: projectId.value, page: 1, size: 500 });
     requirements.value = page.items;
     if (requirementIds.value.length) {
-      requirementIds.value = requirementIds.value.filter((id) => page.items.some((item) => item.id === id));
+      // 深链兜底：目标需求可能不在项目前 500 条下拉选项里，按 ids 单独补齐，避免筛选被清空
+      const known = new Set(page.items.map((item) => item.id));
+      const missing = requirementIds.value.filter((id) => !known.has(id));
+      if (missing.length) {
+        try {
+          const extra = await listRequirements({ ids: missing.join(","), page: 1, size: 500 });
+          requirements.value = [...page.items, ...extra.items];
+        } catch {
+          /* 补齐失败时保留已加载选项，不阻断列表 */
+        }
+      }
+      const available = new Set(requirements.value.map((item) => item.id));
+      requirementIds.value = requirementIds.value.filter((id) => available.has(id));
     }
   } catch {
     /* 已由全局 axios 拦截器提示 */

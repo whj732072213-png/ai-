@@ -228,6 +228,8 @@ def test_full_golden_flow(client, tmp_path):
 
     points = _points(client, pid, rid)
     assert points["total"] == stats["inserted"]
+    # 需求页「下游」计数：生成后应能立即反映，供跳转测试点列表使用
+    assert _requirements(client, pid)["items"][0]["testpoint_count"] == stats["inserted"]
     point_ids = [item["id"] for item in points["items"]]
     sources = {item["source"] for item in points["items"]}
     assert sources == {"requirement", "llm"}, sources
@@ -255,6 +257,8 @@ def test_full_golden_flow(client, tmp_path):
 
     cases = _cases(client, pid)
     assert cases["total"] >= len(point_ids)
+    # 需求页「下游」计数：用例生成后同样应能反映，供跳转用例列表使用
+    assert _requirements(client, pid)["items"][0]["case_count"] >= len(point_ids)
     case = cases["items"][0]
     assert case["steps"] or case["expected_result"]
 

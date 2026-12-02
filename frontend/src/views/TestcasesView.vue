@@ -293,7 +293,17 @@ async function loadRequirements() {
     const page = await listRequirements({ project_id: projectId.value, page: 1, size: 500 });
     requirements.value = page.items;
     if (requirementId.value && !page.items.some((item) => item.id === requirementId.value)) {
-      requirementId.value = null;
+      // 深链兜底：目标需求可能不在项目前 500 条下拉选项里，按 ids 单独补齐
+      try {
+        const extra = await listRequirements({ ids: String(requirementId.value), page: 1, size: 500 });
+        if (extra.items.length) {
+          requirements.value = [...page.items, ...extra.items];
+        } else {
+          requirementId.value = null;
+        }
+      } catch {
+        /* 补齐失败时保留 requirement_id，筛选仍然生效 */
+      }
     }
   } catch {
     /* 已由全局 axios 拦截器提示 */

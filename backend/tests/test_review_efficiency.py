@@ -75,6 +75,18 @@ def test_requirements_unreviewed_first():
     app.dependency_overrides.clear()
 
 
+def test_requirements_ids_filter_supports_deep_links():
+    """深链兜底：按 ids 批量取需求，避免项目需求超过 500 条时选项里没有目标需求。"""
+    client = _setup()
+    all_items = client.get("/api/requirements", params={"size": 20}).json()["items"]
+    wanted = [all_items[0]["id"], all_items[3]["id"]]
+    body = client.get("/api/requirements", params={"ids": ",".join(str(i) for i in wanted), "size": 20}).json()
+    assert body["total"] == 2
+    assert {item["id"] for item in body["items"]} == set(wanted)
+    assert client.get("/api/requirements", params={"ids": "1,x"}).status_code == 400
+    app.dependency_overrides.clear()
+
+
 def test_inferred_before_explicit_within_draft():
     client = _setup()
     items = client.get("/api/requirements", params={"size": 50}).json()["items"]

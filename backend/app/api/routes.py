@@ -1891,17 +1891,25 @@ def list_requirements(
     document_id: int | None = None,
     review_status: str | None = None,
     stale: bool | None = None,
+    ids: str | None = None,
     page: int = 1,
     size: int = 20,
     db: Session = Depends(get_db),
 ):
     page, size = _paginate(page, size)
+    id_list: list[int] | None = None
+    if ids:
+        try:
+            id_list = [int(part) for part in ids.split(",") if part.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="ids 格式错误，应为逗号分隔的整数")
     items, total = requirement_service.list_requirements(
         db,
         project_id=project_id,
         document_id=document_id,
         review_status=review_status,
         stale=stale,
+        ids=id_list,
         page=page,
         size=size,
     )
