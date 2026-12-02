@@ -98,7 +98,19 @@ def test_analyze_creates_requirements_rules_evidence(monkeypatch):
 
     unknown = [item for item in requirements if item.reasoning_type == "unknown"][0]
     assert unknown.review_status == "needs_review"
-    assert db.query(Clarification).filter(Clarification.requirement_id == unknown.id).count() >= 1
+    clarifications = db.query(Clarification).filter(Clarification.requirement_id == unknown.id).all()
+    assert clarifications
+    assert "reasoning_type" not in (clarifications[0].reason or "")
+    assert clarifications[0].reason
+
+
+def test_clarification_reason_text_is_user_facing():
+    from app.requirement.service import clarification_reason_text
+
+    assert "reasoning_type" not in clarification_reason_text("reasoning_type=unknown 或缺少需求证据")
+    assert "原文未给出明确依据" in clarification_reason_text("reasoning_type=unknown 或缺少需求证据")
+    assert clarification_reason_text("duplicate_of=12") == "与需求 #12 内容可能重复，可确认后合并"
+    assert clarification_reason_text("") == "需要人工确认"
 
 
 def test_invalid_evidence_downgrades(monkeypatch):

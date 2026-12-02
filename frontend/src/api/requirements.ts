@@ -25,6 +25,7 @@ export interface Clarification {
   id: number;
   question: string;
   reason: string;
+  reason_text?: string;
   kind: string;
   status: string;
 }

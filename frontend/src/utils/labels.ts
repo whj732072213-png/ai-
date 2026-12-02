@@ -487,3 +487,31 @@ export const DOC_TYPE_MAP: Record<string, string> = {
 export function docTypeLabel(value: string): string {
   return DOC_TYPE_MAP[value] || value || "-";
 }
+
+/** 清理后端内部枚举/字段名，避免 reasoning_type=unknown 等直出到界面。 */
+export function sanitizeUserText(value: string | null | undefined): string {
+  if (!value) return "";
+  let text = String(value);
+  text = text.replace(/reasoning_type\s*=\s*unknown/gi, "依据不足");
+  text = text.replace(/reasoning_type\s*=\s*inferred/gi, "AI 推断");
+  text = text.replace(/reasoning_type\s*=\s*explicit/gi, "原文明确");
+  text = text.replace(/reasoning_type\s*=\s*[a-z_]+/gi, "依据说明");
+  text = text.replace(/insufficient_info/gi, "信息不足");
+  text = text.replace(/point_unknown/gi, "测试点依据不足");
+  return text.replace(/\s{2,}/g, " ").trim();
+}
+
+/** 澄清/质疑点“为什么质疑”的用户可读文案；兼容历史数据中的机器码。 */
+export function clarificationReasonText(reason: string | null | undefined, kind?: string): string {
+  const raw = (reason || "").trim();
+  if (raw.startsWith("duplicate_of=")) {
+    const target = raw.slice("duplicate_of=".length).trim();
+    return target ? `与需求 #${target} 内容可能重复，可确认后合并` : "疑似与其他需求重复，可确认后合并";
+  }
+  if (!raw) return kind === "duplicate" ? "疑似与其他需求重复" : "需要人工确认";
+  if (raw.includes("reasoning_type=unknown") || raw.includes("缺少需求证据")) {
+    return "原文未给出明确依据，需人工补充确认";
+  }
+  const cleaned = sanitizeUserText(raw);
+  return cleaned || (kind === "duplicate" ? "疑似与其他需求重复" : "需要人工确认");
+}

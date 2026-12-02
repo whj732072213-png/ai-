@@ -35,6 +35,32 @@ from app.requirement.extractor import RequirementExtractionResult, extract_from_
 
 PROTECTED_STATUSES = {"approved", "rejected"}
 
+INSUFFICIENT_EVIDENCE_REASON = "原文未给出明确依据，需人工补充确认"
+
+
+def clarification_reason_text(reason: str | None, kind: str | None = None) -> str:
+    """把内部机器码/历史文案转换为用户可读文案。
+
+    数据库中的 reason 仍保留机器可读格式（如 duplicate_of=12）供前端判断；
+    对外展示统一走本函数，避免 reasoning_type=unknown 等内部术语直接出现在界面。
+    """
+    raw = (reason or "").strip()
+    if raw.startswith("duplicate_of="):
+        target = raw.split("=", 1)[1].strip()
+        if target:
+            return f"与需求 #{target} 内容可能重复，可确认后合并"
+        return "疑似与其他需求重复，可确认后合并"
+    if "reasoning_type=unknown" in raw or "缺少需求证据" in raw:
+        return INSUFFICIENT_EVIDENCE_REASON
+    if "reasoning_type=inferred" in raw:
+        return "该结论由 AI 推断，建议人工确认"
+    cleaned = re.sub(r"reasoning_type\s*=\s*[A-Za-z_]+", "", raw).strip()
+    cleaned = cleaned.replace("insufficient_info", "信息不足").replace("point_unknown", "测试点依据不足")
+    if cleaned:
+        return cleaned
+    return "疑似与其他需求重复" if kind == "duplicate" else "需要人工确认"
+
+
 # 进程内活跃分析线程注册表：用于区分「真僵尸（进程重启）」与「慢块仍在跑」，
 # 避免心跳阈值小于单块 LLM 最坏耗时时把正在运行的任务误判为中断而重复起线程。
 _ACTIVE_THREADS: dict[int, threading.Thread] = {}
@@ -1078,7 +1104,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                 Clarification(
                     requirement_id=row.id,
                     question=question,
-                    reason="reasoning_type=unknown 或缺少需求证据",
+                    reason=INSUFFICIENT_EVIDENCE_REASON,
                 )
             )
             stats["clarifications"] += 1

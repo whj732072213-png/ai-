@@ -1635,7 +1635,15 @@ def _evidence_brief(item: Evidence) -> dict:
 
 
 def _clarification_brief(item: Clarification) -> dict:
-    return {"id": item.id, "question": item.question, "reason": item.reason, "kind": item.kind or "general", "status": item.status}
+    kind = item.kind or "general"
+    return {
+        "id": item.id,
+        "question": item.question,
+        "reason": item.reason,
+        "reason_text": requirement_service.clarification_reason_text(item.reason, kind),
+        "kind": kind,
+        "status": item.status,
+    }
 
 
 _ANALYSIS_LOCK = threading.Lock()

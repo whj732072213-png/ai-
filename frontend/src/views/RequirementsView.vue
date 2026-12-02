@@ -222,10 +222,12 @@
               <el-tag size="small" :type="clarificationTagType(row.kind)">{{ clarificationLabel(row.kind) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="question" label="问题" min-width="220" />
+          <el-table-column label="问题" min-width="220">
+            <template #default="{ row }">{{ sanitizeUserText(row.question) }}</template>
+          </el-table-column>
           <el-table-column label="为什么质疑" min-width="180">
             <template #default="{ row }">
-              <span class="muted">{{ row.reason || "-" }}</span>
+              <span class="muted">{{ clarificationReasonText(row.reason_text || row.reason, row.kind) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="90">
@@ -275,7 +277,16 @@ import {
   updateRequirement,
   type Requirement,
 } from "@/api/requirements";
-import { reasoningHint, reasoningLabel, reasoningTagType, reviewLabel, reviewTagType, ruleTypeLabel } from "@/utils/labels";
+import {
+  clarificationReasonText,
+  reasoningHint,
+  reasoningLabel,
+  reasoningTagType,
+  reviewLabel,
+  reviewTagType,
+  ruleTypeLabel,
+  sanitizeUserText,
+} from "@/utils/labels";
 import SampleReviewDialog from "@/components/SampleReviewDialog.vue";
 import { generateBulkTestpoints, generateRequirementTestpoints } from "@/api/testpoints";
 

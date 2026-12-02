@@ -218,3 +218,27 @@ def test_clarification_summary_excludes_general(env):
     assert summary["by_kind"].get("general", 0) == 0
     assert summary["by_kind"].get("incomplete") == 1
     assert summary["by_kind"].get("duplicate") == 1
+
+
+def test_clarification_api_returns_user_facing_reason(env):
+    from app.models import Clarification
+
+    client, session_factory = env
+    _, rows = _make_requirement_chain(session_factory, 1)
+    requirement_id = rows[0]["requirement_id"]
+    with session_factory() as db:
+        db.add(
+            Clarification(
+                requirement_id=requirement_id,
+                kind="general",
+                question="规则未明确",
+                reason="reasoning_type=unknown 或缺少需求证据",
+            )
+        )
+        db.commit()
+
+    body = client.get(f"/api/requirements/{requirement_id}/clarifications").json()
+    assert body
+    assert "reasoning_type" not in body[0]["reason_text"]
+    assert body[0]["reason_text"] == "原文未给出明确依据，需人工补充确认"
+    assert body[0]["reason"] == "reasoning_type=unknown 或缺少需求证据"  # 机器可读字段保留
