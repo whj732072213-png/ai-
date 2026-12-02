@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -12,7 +14,7 @@ from app.core.config import settings
 from app.core.eta import estimate_eta
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import functional_case_prompt
-from app.models import AiJob, BusinessRule, Evidence, GenerationBatch, Requirement, TestCase, TestCaseVersion, TestPoint
+from app.models import AiJob, BusinessRule, Evidence, GenerationBatch, Project, Requirement, TestCase, TestCaseVersion, TestPoint
 
 PROTECTED_STATUSES = {"approved", "rejected"}
 
@@ -23,6 +25,40 @@ SCENARIO_TYPES = {
 
 GENERIC_TITLE_PATTERNS = ("测试", "用例", "功能测试", "验证功能")
 GENERIC_EXPECTED_PATTERNS = ("成功", "正常", "完成", "通过")
+
+HR_DOMAIN_TERMS = ("人资", "人力资源", "员工", "组织", "考勤", "请假", "加班", "年假", "薪酬", "薪资", "社保", "公积金", "个税", "编制")
+PAY_DOMAIN_TERMS = ("支付", "收银台", "退款", "订单", "渠道", "对账", "商户", "优惠", "交易", "结算")
+DOMAIN_FORBIDDEN = {
+    "hr": ("订单", "商品", "商户", "优惠券", "库存", "物流", "会员", "SKU", "支付单"),
+    "pay": ("员工档案", "组织架构", "考勤", "请假", "年假", "薪资核算", "社保", "公积金", "个税"),
+}
+
+
+def _detect_domain(*parts: str) -> str:
+    text = " ".join(part for part in parts if part)
+    hr_hits = sum(1 for term in HR_DOMAIN_TERMS if term in text)
+    pay_hits = sum(1 for term in PAY_DOMAIN_TERMS if term in text)
+    if "人资" in text or "人力资源" in text or (hr_hits >= 3 and hr_hits > pay_hits):
+        return "hr"
+    if "支付" in text or (pay_hits >= 3 and pay_hits > hr_hits):
+        return "pay"
+    return ""
+
+
+def _domain_issues(case: FunctionalCase, domain: str) -> list[str]:
+    if domain not in DOMAIN_FORBIDDEN:
+        return []
+    text = " ".join(
+        [
+            case.title,
+            " ".join(case.steps or []),
+            " ".join(case.preconditions or []),
+            str(case.test_data or {}),
+            case.expected_result or "",
+        ]
+    )
+    hits = [term for term in DOMAIN_FORBIDDEN[domain] if term in text]
+    return [f"领域对象与来源需求不一致：出现「{term}」" for term in hits]
 
 
 class FunctionalCase(BaseModel):
@@ -110,8 +146,14 @@ def _generation_context(
 
     requirement_text = ""
     clarifications_text = ""
+    project_name = ""
+    if point.project_id:
+        project_name = db.query(Project.name).filter(Project.id == point.project_id).scalar() or ""
     if requirement is not None:
-        requirement_parts = [f"标题：{requirement.title}", f"描述：{requirement.description or ''}"]
+        requirement_parts = []
+        if project_name:
+            requirement_parts.append(f"项目：{project_name}")
+        requirement_parts.extend([f"标题：{requirement.title}", f"描述：{requirement.description or ''}"])
         if requirement.preconditions:
             requirement_parts.append("前置条件：" + "；".join(requirement.preconditions))
         if requirement.postconditions:
@@ -161,6 +203,7 @@ def _case_row(
     evidence: list[dict],
     *,
     batch_id: int = 0,
+    requirement_text: str = "",
 ) -> dict:
     refs = [
         {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
@@ -168,6 +211,8 @@ def _case_row(
     ]
     reasoning = "explicit" if refs and not case.needs_confirmation else "inferred" if not case.needs_confirmation else "unknown"
     quality_issues = _validate_case(case)
+    domain = _detect_domain(requirement_text, point.title, point.module_name or "")
+    quality_issues.extend(_domain_issues(case, domain))
     if case.needs_confirmation:
         quality_issues.extend(case.confirmation_notes or ["存在待确认内容"])
     scenario_type = case.scenario_type if case.scenario_type in SCENARIO_TYPES else "positive"
@@ -260,7 +305,7 @@ def _llm_generate_for_point(
     covered_all: list[str] = []
     has_unconfirmed_rule = any(rule.needs_confirmation for rule in rules)
     for case in result.cases:
-        row = _case_row(point, case, rules, evidence, batch_id=batch_id)
+        row = _case_row(point, case, rules, evidence, batch_id=batch_id, requirement_text=requirement_text)
         if not case.steps or not (case.expected_result or "").strip():
             row["status"] = "needs_review"
             row["review_reason"] = "incomplete"

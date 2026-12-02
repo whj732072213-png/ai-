@@ -490,3 +490,71 @@ def test_unconfirmed_rule_forces_needs_review(monkeypatch):
     assert rows
     assert all(row["status"] == "needs_review" for row in rows)
     assert all(row["reasoning_type"] != "explicit" for row in rows)
+
+
+def test_domain_guard_flags_ecommerce_object_in_hr_case():
+    from types import SimpleNamespace
+
+    from app.casegen.functional import _case_row
+
+    point = SimpleNamespace(
+        id=1,
+        title="功能权限与数据范围同时满足才允许操作",
+        priority="P1",
+        module_name="角色与数据权限矩阵",
+        project_id=1,
+        requirement_id=1,
+        reasoning_type="explicit",
+    )
+    case = FunctionalCase(
+        title="普通员工查询他人档案被拒绝",
+        scenario_type="permission",
+        preconditions=["普通员工已登录"],
+        steps=["进入订单查询页面", "输入他人订单号"],
+        test_data={"订单号": "ORD-2024-001"},
+        expected_result="提示权限不足",
+        priority="P1",
+    )
+    row = _case_row(
+        point,
+        case,
+        [],
+        [],
+        requirement_text="项目：E2E验收-人资\n标题：数据权限双重控制\n描述：员工数据只能查看本人范围。",
+    )
+    assert row["status"] == "needs_review"
+    assert any("领域对象与来源需求不一致" in issue for issue in row["quality_issues"])
+
+
+def test_domain_guard_keeps_hr_case_with_hr_objects():
+    from types import SimpleNamespace
+
+    from app.casegen.functional import _case_row
+
+    point = SimpleNamespace(
+        id=2,
+        title="普通员工只能查看本人档案",
+        priority="P1",
+        module_name="员工档案",
+        project_id=1,
+        requirement_id=1,
+        reasoning_type="explicit",
+    )
+    case = FunctionalCase(
+        title="普通员工查看本人档案成功",
+        scenario_type="positive",
+        preconditions=["员工已登录"],
+        steps=["进入员工档案页面", "查看本人档案"],
+        test_data={"员工编号": "E001"},
+        expected_result="展示本人档案，隐藏他人数据",
+        priority="P1",
+    )
+    row = _case_row(
+        point,
+        case,
+        [],
+        [],
+        requirement_text="项目：E2E验收-人资\n标题：员工档案查询\n描述：普通员工只能查看本人档案。",
+    )
+    assert row["status"] == "draft"
+    assert not any("领域对象与来源需求不一致" in issue for issue in row["quality_issues"])

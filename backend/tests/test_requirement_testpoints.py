@@ -202,3 +202,76 @@ def test_llm_unknown_point_marked_needs_review(monkeypatch):
     assert status["status"] == "ok"
     assert points[0]["reasoning_type"] == "unknown"
     assert points[0]["review_status"] == "needs_review"
+
+
+def test_llm_inferred_point_links_rules_and_needs_review(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
+    content = (
+        '{"points": [{"title": "审批通过后创建账号", "priority": "P1", "category": "state", '
+        '"expected_behavior": "账号创建成功", "reasoning_type": "inferred"}]}'
+    )
+    _mock_llm(monkeypatch, content)
+    points, status = _llm_points(requirement, rules)
+    assert status["status"] == "ok"
+    assert points[0]["review_status"] == "needs_review"
+    assert points[0]["rule_refs"]
+    assert points[0]["rule_refs"][0]["name"] == "审批通过后才能创建账号"
+
+
+def test_inferred_template_positive_point_needs_review():
+    db = _session()
+    requirement = Requirement(
+        document_id=1,
+        module_name="员工管理",
+        title="员工入职审批",
+        description="员工入职需要审批。",
+        priority="P1",
+        reasoning_type="inferred",
+        fingerprint="req-fp-inferred",
+    )
+    db.add(requirement)
+    db.flush()
+    rule = BusinessRule(
+        requirement_id=requirement.id,
+        name="入职需审批",
+        description="入职必须审批",
+        rule_type="state",
+        is_explicit=True,
+        fingerprint="rule-fp-inferred",
+    )
+    db.add(rule)
+    db.commit()
+    points, _ = requirement_rules._template_points(db, requirement, [rule])
+    assert points
+    assert points[0]["reasoning_type"] == "inferred"
+    assert points[0]["review_status"] == "needs_review"
+
+
+def test_conflict_boundary_reviews_negative_and_rejects_success():
+    rules = [SimpleNamespace(id=1, name="组织编码不可修改", description="编码创建后不可修改", is_explicit=True, needs_confirmation=False)]
+    negative = {
+        "title": "修改组织编码为重复编码",
+        "expected_behavior": "系统拒绝保存",
+        "review_status": "draft",
+        "review_reason": None,
+    }
+    success = {
+        "title": "修改组织编码成功",
+        "expected_behavior": "保存成功",
+        "review_status": "draft",
+        "review_reason": None,
+    }
+    keep = {
+        "title": "修改组织时保持本组织原组织编码不变并提交",
+        "expected_behavior": "保存成功",
+        "review_status": "draft",
+        "review_reason": None,
+    }
+    requirement_rules._apply_conflict_boundary([negative, success, keep], rules)
+    assert negative["review_status"] == "needs_review"
+    assert "修改入口" in negative["review_reason"]
+    assert success["review_status"] == "rejected"
+    assert "不允许修改成功" in success["review_reason"]
+    assert keep["review_status"] == "draft"

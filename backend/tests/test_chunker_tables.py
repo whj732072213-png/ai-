@@ -140,3 +140,61 @@ def test_extract_docx_merged_cells_placeholder():
     rows = parsed["ordered_blocks"][0]["rows"]
     assert rows[0][0] == "合并"
     assert rows[1][0] == ""
+
+
+def test_docx_front_matter_and_toc_skipped():
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "人力资源数字化平台产品需求文档", "style": "Title"},
+            {"type": "paragraph", "text": "目　　录", "style": "Normal"},
+            {"type": "paragraph", "text": "1　文档说明\t1", "style": "TOC 1"},
+            {"type": "paragraph", "text": "1　文档说明", "style": "Heading 1"},
+            {"type": "paragraph", "text": "正文A：组织结构说明。", "style": "Normal"},
+            {"type": "paragraph", "text": "表4　角色权限矩阵", "style": "TableCaption"},
+            {"type": "table", "rows": [["角色", "范围"], ["普通员工", "本人"]]},
+            {"type": "paragraph", "text": "2　组织架构", "style": "Heading 1"},
+            {"type": "paragraph", "text": "正文B：组织变更说明。", "style": "Normal"},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
+    full = "\n".join(c.text for c in chunks)
+    assert "人力资源数字化平台产品需求文档" not in full
+    assert "目　　录" not in full and "1　文档说明\t1" not in full
+    assert "正文A" in full and "正文B" in full
+    # 表题与表格同块
+    cap_chunks = [c for c in chunks if "表4　角色权限矩阵" in c.text]
+    assert cap_chunks
+    assert all("| 角色 | 范围 |" in c.text for c in cap_chunks)
+    assert cap_chunks[0].section == "1　文档说明"
+
+
+def test_docx_section_change_forces_chunk_boundary():
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "1　组织", "style": "Heading 1"},
+            {"type": "paragraph", "text": "甲" * 500, "style": "Normal"},
+            {"type": "paragraph", "text": "2　员工", "style": "Heading 1"},
+            {"type": "paragraph", "text": "乙" * 500, "style": "Normal"},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
+    assert len(chunks) >= 2
+    assert any(c.section == "1　组织" and "甲" * 50 in c.text for c in chunks)
+    assert any(c.section == "2　员工" and "乙" * 50 in c.text for c in chunks)
+    # 同一块不能跨两个章节
+    assert not any("甲" * 50 in c.text and "乙" * 50 in c.text for c in chunks)
+
+
+def test_docx_long_table_caption_repeated_across_table_chunks():
+    rows = [["编号", "内容"]] + [[f"E-{i:02d}", "场景" * 60] for i in range(1, 61)]
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "1　异常场景", "style": "Heading 1"},
+            {"type": "paragraph", "text": "表16　异常与边界场景处理要求", "style": "TableCaption"},
+            {"type": "table", "rows": rows},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
+    table_chunks = [c for c in chunks if "| 编号 | 内容 |" in c.text]
+    assert len(table_chunks) > 1
+    assert all("表16　异常与边界场景处理要求" in c.text for c in table_chunks)

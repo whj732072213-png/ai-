@@ -175,10 +175,18 @@ def _pdf(parsed: dict, max_chars: int) -> list[Chunk]:
 
 
 def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
-    # 第一步：有序块 → 原子序列（段落文本按 max_chars 预拆；小表格并入流可与相邻段落合并；大表格独立原子）
+    """按正文顺序组装 docx 分块。
+
+    关键约束：
+    - 只分析正文：标题页/目录/封面信息表不进入需求抽取；
+    - 表题（TableCaption）必须与紧随其后的表格同块，避免模型只看到“表X”标题
+      就得出“表内容缺失”的错误结论；
+    - 章节切换时强制分块，避免一个块跨多个章节却只带块首章节的 section。
+    """
     atoms: list[tuple[str, str]] = []  # (text, section)
     section = ""
     text_buf = ""
+    pending_caption = ""
 
     def flush_text() -> None:
         nonlocal text_buf
@@ -187,47 +195,81 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
                 atoms.append((piece, section))
         text_buf = ""
 
+    def append_table(rows: list[list], caption: str) -> None:
+        table_mds = _table_chunks(rows)
+        if not table_mds:
+            if caption:
+                atoms.append((caption, section))
+            return
+        for table_md in table_mds:
+            content = f"{caption}\n\n{table_md}" if caption else table_md
+            atoms.append((content, section))
+
+    has_heading = any(
+        block.get("type") == "paragraph" and (block.get("style") or "").lower().startswith("heading")
+        for block in ordered
+    )
+    started = not has_heading  # 无标题的文档不做“跳过封面”处理，避免误删正文
+
     for block in ordered:
         if block.get("type") == "table":
-            table_mds = _table_chunks(block.get("rows") or [])
+            if not started:
+                continue
             flush_text()
-            if len(table_mds) == 1 and len(table_mds[0]) <= SMALL_TABLE_MERGE_CHARS:
-                atoms.append((table_mds[0], section))
-            else:
-                for table_md in table_mds:
-                    atoms.append((table_md, section))
+            append_table(block.get("rows") or [], pending_caption)
+            pending_caption = ""
             continue
         style = (block.get("style") or "").lower()
         text = (block.get("text") or "").strip()
+        if not text:
+            continue
+        compact = re.sub(r"\s+", "", text)
         if style.startswith("heading"):
+            if compact in {"目录", "目錄"} or compact.lower() in {"toc", "contents"}:
+                continue
+            started = True
             flush_text()
             section = text
+            pending_caption = ""
+            continue
+        if not started:
+            # 首个正文标题前：标题页/副标题/目录/封面信息表一律跳过
+            continue
+        if style.startswith("toc") or compact in {"目录", "目錄"}:
+            continue
+        if style.startswith("tablecaption"):
+            flush_text()
+            pending_caption = text
             continue
         if text:
             text_buf = f"{text_buf}\n{text}".strip() if text_buf else text
     flush_text()
+    if pending_caption:
+        atoms.append((pending_caption, section))
 
-    # 第二步：原子贪婪组装——段落原子与表格原子合并，超 max_chars 即 flush 成块
+    # 原子贪婪组装：超长或章节变化时 flush，保证 section 与内容对应
     chunks: list[Chunk] = []
     current_parts: list[str] = []
     current_section = ""
     current_len = 0
-    for text, atom_section in atoms:
-        if not current_parts:
-            current_parts = [text]
-            current_section = atom_section
-            current_len = len(text)
-            continue
-        if current_len + len(text) + 2 > max_chars:
+
+    def flush_chunk() -> None:
+        nonlocal current_parts, current_section, current_len
+        if current_parts:
             chunks.append(Chunk(len(chunks), current_section, None, None, None, "\n\n".join(current_parts)))
-            current_parts = [text]
+            current_parts = []
+            current_len = 0
+
+    for text, atom_section in atoms:
+        if current_parts and atom_section != current_section:
+            flush_chunk()
+        if current_parts and current_len + len(text) + 2 > max_chars:
+            flush_chunk()
+        if not current_parts:
             current_section = atom_section
-            current_len = len(text)
-            continue
         current_parts.append(text)
         current_len += len(text) + 2
-    if current_parts:
-        chunks.append(Chunk(len(chunks), current_section, None, None, None, "\n\n".join(current_parts)))
+    flush_chunk()
     return chunks
 
 

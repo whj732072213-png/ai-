@@ -6,7 +6,7 @@
       </el-select>
       <el-select v-model="docTypeHint" style="width: 200px">
         <el-option label="自动识别" value="" />
-        <el-option label="接口文档(Markdown)" value="api" />
+        <el-option label="接口文档(Markdown/Word)" value="api" />
       </el-select>
       <el-upload
         :show-file-list="false"

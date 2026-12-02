@@ -68,12 +68,16 @@ def _build(
     rule_refs: list[dict] | None = None,
     evidence: list[dict] | None = None,
     reasoning_type: str = "explicit",
-    review_status: str = "draft",
+    review_status: str | None = None,
     review_reason: str | None = None,
     source: str = "requirement",
     sources: list[str] | None = None,
 ) -> dict:
     owner = f"requirement:{requirement.id}"
+    if review_status is None:
+        review_status = "needs_review" if reasoning_type != "explicit" else "draft"
+        if review_reason is None and reasoning_type == "inferred":
+            review_reason = "AI 推断场景，需人工确认"
     return {
         "api_spec_id": None,
         "project_id": requirement.project_id,
@@ -103,6 +107,14 @@ def _build(
     }
 
 
+def _all_rule_refs(rules: list[BusinessRule]) -> list[dict]:
+    return [
+        {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
+        for rule in rules
+        if rule.name
+    ]
+
+
 def _template_points(db: Session, requirement: Requirement, rules: list[BusinessRule]) -> tuple[list[dict], list[str]]:
     points: list[dict] = []
     clarifications: list[str] = []
@@ -124,6 +136,7 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
                 expected=requirement.description,
                 description=f"正常业务主流程：{requirement.title}",
                 reasoning_type="explicit" if has_requirement_evidence else "inferred",
+                rule_refs=_all_rule_refs(rules),
             )
         )
     else:
@@ -217,7 +230,14 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[li
         priority = item.priority if item.priority in {"P0", "P1", "P2", "P3"} else "P2"
         category = item.category or "business"
         reasoning = item.reasoning_type if item.reasoning_type in ("explicit", "inferred", "unknown") else "inferred"
-        review_status = "needs_review" if reasoning == "unknown" else "draft"
+        review_status = "draft" if reasoning == "explicit" else "needs_review"
+        review_reason = (
+            "AI 依据未知（模型未能说明推导依据）"
+            if reasoning == "unknown"
+            else "AI 推断场景，需人工确认"
+            if reasoning == "inferred"
+            else None
+        )
         refs: list[dict] = []
         for rule in rules:
             rule_text = f"{rule.name or ''} {rule.description or ''}"
@@ -226,6 +246,10 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[li
                     {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
                 )
                 break
+        if not refs and rules:
+            # 需求级规则通常 1~3 条：未精确命中时关联全部需求规则，保证可追溯；
+            # 精确命中时只关联命中的规则，避免过度声明覆盖。
+            refs = _all_rule_refs(rules)
         points.append(
             {
                 "api_spec_id": None,
@@ -239,7 +263,7 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[li
                 "priority": priority,
                 "category": category,
                 "review_status": review_status,
-                "review_reason": "AI 依据未知（模型未能说明推导依据）" if reasoning == "unknown" else None,
+                "review_reason": review_reason,
                 "prompt_version": "",
                 "extra": {},
                 "evidence": [],
@@ -254,6 +278,37 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[li
 
 def generate_for_requirement(requirement: Requirement, rules: list[BusinessRule]) -> list[dict]:
     return []
+
+
+def _apply_conflict_boundary(candidates: list[dict], rules: list[BusinessRule]) -> None:
+    """按“复核/拒绝边界”处理不可修改字段：负向可保留但待复核；期望成功则拒绝。
+
+    只有标题明确表达“改字段值”（修改组织编码/将组织编码改为/更换编码等）才处理；
+    “保持原编码不变、修改其他信息”是合法场景，不能误伤。
+    """
+    change_phrases = (
+        "修改组织编码",
+        "将组织编码改为",
+        "更换组织编码",
+        "组织编码变更",
+        "修改员工编号",
+        "将员工编号改为",
+        "修改证件号",
+        "将证件号改为",
+        "idCardNo",
+        "employeeNo",
+    )
+    for candidate in candidates:
+        title = candidate.get("title") or ""
+        expected = candidate.get("expected_behavior") or ""
+        if not any(phrase in title for phrase in change_phrases):
+            continue
+        if any(word in expected for word in ("成功", "允许", "通过")):
+            candidate["review_status"] = "rejected"
+            candidate["review_reason"] = "与不可修改字段规则冲突：不允许修改成功"
+        elif candidate.get("review_status") == "draft":
+            candidate["review_status"] = "needs_review"
+            candidate["review_reason"] = "需确认系统是否存在修改入口及拒绝方式"
 
 
 def regenerate_for_requirement(
@@ -312,6 +367,7 @@ def regenerate_for_requirement(
         seen.add(key)
         unique.append(candidate)
     candidates = unique
+    _apply_conflict_boundary(candidates, rules)
 
     for candidate in candidates:
         existing = (

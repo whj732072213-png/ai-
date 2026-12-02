@@ -3011,6 +3011,8 @@ def reparse_document(document_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="二进制文档请删除后重新上传（本地仅保存解析文本）")
     if document.doc_type == "openapi":
         return {"ok": True, "reparsed": False, "message": "OpenAPI 内容未变化，无需重新解析"}
+    if document.doc_type == "api_markdown":
+        return {"ok": True, "reparsed": False, "message": "接口文档解析结果依赖源文件，请删除后重新上传"}
     parsed, diagnosis, meta, _ = ingest_service._extract(
         document.doc_type or "text", document.name, document.raw, document.raw
     )

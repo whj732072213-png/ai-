@@ -44,6 +44,7 @@ def _to_row(point: TestPoint, model: TestCaseModel, status: str) -> dict:
 
 
 def _needs_review_case(point: TestPoint, reason: str = "schema_invalid") -> dict:
+    """非接口/历史调用保留的占位行；接口点不再生成 0 请求 0 断言空壳。"""
     return {
         "test_point_id": point.id,
         "name": point.title,
@@ -76,7 +77,7 @@ def _from_structured_point(point: TestPoint) -> list[dict]:
     try:
         model = TestCaseModel.model_validate(payload)
     except ValidationError:
-        return [_needs_review_case(point)]
+        return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
     return [_to_row(point, model, "draft")]
 
 
@@ -98,7 +99,7 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
     except LLMUnavailableError:
         return []
     except LLMGenerationError:
-        return [_needs_review_case(point)]
+        return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
 
     rows: list[dict] = []
     for case in result.cases:
@@ -107,13 +108,18 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
         except ValidationError:
             continue
         rows.append(_to_row(point, model, "draft"))
-    return rows or [_needs_review_case(point)]
+    if rows:
+        return rows
+    return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
 
 
 def generate_for_point(point: TestPoint, api: ApiSpec, *, use_llm: bool = True) -> list[dict]:
     if point.review_status == "rejected":
         return []
     if point.review_status == "needs_review":
+        # 接口点信息不足时不生成 0 请求/0 断言的空壳用例；由任务统计 skipped 提示先补点。
+        if getattr(point, "api_spec_id", None):
+            return []
         return [_needs_review_case(point, point.review_reason or "insufficient_info")]
     if (point.extra or {}).get("request") is not None:
         return _from_structured_point(point)

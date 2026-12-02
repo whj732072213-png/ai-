@@ -207,3 +207,34 @@ def test_generate_points_respects_prefix_and_limit():
         db, document, use_schemathesis=False, use_llm=False, dry_run=True, prefix="/a", limit=2
     )
     assert stats["specs"] == 2
+
+
+def test_same_document_name_does_not_cross_project():
+    from app.models import Project
+
+    db = _session()
+    p1 = Project(name="项目A")
+    p2 = Project(name="项目B")
+    db.add_all([p1, p2])
+    db.commit()
+
+    d1, hit1 = ingest_document(db, "同名需求.md", "# 员工管理\n\n支持新增员工。", project_id=p1.id)
+    assert hit1 is False and d1.project_id == p1.id and d1.version == 1
+
+    # 另一个项目上传同名同内容：应新建，不能移动/复用项目A的文档
+    d2, hit2 = ingest_document(db, "同名需求.md", "# 员工管理\n\n支持新增员工。", project_id=p2.id)
+    assert hit2 is False
+    assert d2.id != d1.id
+    assert d2.project_id == p2.id and d2.version == 1
+    assert db.query(DocumentVersion).filter(DocumentVersion.document_id == d1.id).count() == 1
+
+    # 项目A同名不同内容：在原文档上升版本，版本号唯一递增
+    d3, hit3 = ingest_document(db, "同名需求.md", "# 员工管理\n\n支持新增员工。\n\n支持批量导入。", project_id=p1.id)
+    assert hit3 is False and d3.id == d1.id and d3.version == 2
+    versions = [row.version for row in db.query(DocumentVersion).filter(DocumentVersion.document_id == d1.id).all()]
+    assert sorted(versions) == [1, 2]
+    assert len(versions) == len(set(versions))
+
+    # 同内容再次上传：缓存命中，不新增版本
+    d4, hit4 = ingest_document(db, "同名需求.md", "# 员工管理\n\n支持新增员工。\n\n支持批量导入。", project_id=p1.id)
+    assert hit4 is True and d4.id == d1.id and d4.version == 2

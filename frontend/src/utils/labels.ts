@@ -473,7 +473,7 @@ export function ruleTypeLabel(value: string): string {
 export const DOC_TYPE_MAP: Record<string, string> = {
   requirement: "需求文档",
   openapi: "接口文档(OpenAPI)",
-  api_markdown: "接口文档(Markdown)",
+  api_markdown: "接口文档(Word/Markdown)",
   markdown: "Markdown",
   text: "文本",
   pdf: "PDF",

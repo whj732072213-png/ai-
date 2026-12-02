@@ -124,7 +124,8 @@ def test_rule_evidence_backfilled(monkeypatch):
     monkeypatch.setattr(requirement_rules, "_llm_points", lambda *a, **k: ([], {"status": "unavailable", "error": "x"}))
     requirement_rules.regenerate_for_requirement(db, requirement.id, use_llm=True)
     points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
-    state_point = next(item for item in points if item.rule_refs)
+    # 正向主流程点现在也会关联需求规则；这里按规则点标题定位，验证规则证据回填
+    state_point = next(item for item in points if item.title.startswith("请假超过三天"))
     assert state_point.evidence
     assert state_point.evidence[0]["quote"] == "请假超过三天需二次审批"
 

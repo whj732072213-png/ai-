@@ -110,6 +110,8 @@ FUNCTIONAL_CASE_SYSTEM = (
     "不得写成确定性预期。推断场景 scenario_type 标注后仍需 needs_confirmation=true。"
     "预期结果必须可观察、可验证（含具体状态或提示），不得只写「成功」「正常」。"
     "测试数据必须具体（账号、日期、金额等），与场景一致。"
+    "只能使用需求/规则中出现的业务对象与项目领域；不得套用其他行业示例（如人资项目出现订单/商品/商户/优惠券）。"
+    "来源未给出业务对象时，在 confirmation_notes 说明，不得编造对象或数据。"
     "每条用例必须输出 covered_rules：本用例覆盖的业务规则名列表，只能取输入「关联业务规则」中的名称，"
     "不得编造；本用例未覆盖任何规则时写空数组。"
     "严格输出 JSON：{\"cases\":[{\"title\":str,\"scenario_type\":\"positive|negative|boundary|state_transition|permission|idempotency|recovery\","

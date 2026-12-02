@@ -13,6 +13,13 @@ def _sample(schema: dict):
     enum = schema.get("enum")
     if enum:
         return enum[0]
+    fmt = schema.get("format")
+    if fmt == "date":
+        return "2026-01-15"
+    if fmt == "date-time":
+        return "2026-01-15 09:00:00"
+    if fmt == "year-month":
+        return "2026-01"
     schema_type = schema.get("type")
     if schema_type == "integer":
         return schema.get("minimum", 1)
@@ -97,18 +104,65 @@ def _success_assertions(api: ApiSpec):
     return assertions, "draft", None
 
 
+def _common_business_code(api: ApiSpec) -> str:
+    security = api.security or {}
+    return str(security.get("common_error_code") or "").strip()
+
+
 def _negative_assertions(api: ApiSpec, category: str):
     declared = _error_codes(api)
-    if not declared:
-        return [], "needs_review", "insufficient_info"
-    preferred = AUTH_PREFERRED if category == "auth" else NEGATIVE_PREFERRED
-    expect = sorted(set(preferred) & set(declared)) or declared
-    assertions = [{"type": "status_code", "expect": expect, "path": None}]
-    if len(expect) == 1:
-        schema = _schema_for(api, expect[0])
-        if schema:
-            assertions.append({"type": "json_schema", "expect": schema, "path": None})
-    return assertions, "draft", None
+    if declared:
+        preferred = AUTH_PREFERRED if category == "auth" else NEGATIVE_PREFERRED
+        expect = sorted(set(preferred) & set(declared)) or declared
+        assertions = [{"type": "status_code", "expect": expect, "path": None}]
+        if len(expect) == 1:
+            schema = _schema_for(api, expect[0])
+            if schema:
+                assertions.append({"type": "json_schema", "expect": schema, "path": None})
+        return assertions, "draft", None
+    # 文档约定 HTTP 固定 200、业务错误由 code 表达（常见于 Word/自建 API 文档）：
+    # 参数校验类负向用例断言 HTTP 200 + 业务校验码，避免生成空断言。
+    common = _common_business_code(api)
+    if category != "auth" and common:
+        assertions = [
+            {"type": "status_code", "expect": [200], "path": None},
+            {"type": "jsonpath", "expect": common, "path": "$.code"},
+        ]
+        return assertions, "draft", None
+    return [], "needs_review", "insufficient_info"
+
+
+def _business_assertions(api: ApiSpec, code: str) -> list[dict]:
+    return [
+        {"type": "status_code", "expect": [200], "path": None},
+        {"type": "jsonpath", "expect": code, "path": "$.code"},
+    ]
+
+
+def _negative_for_field(api: ApiSpec, category: str, field: dict):
+    security = api.security or {}
+    if (
+        field.get("loc") == "header"
+        and security.get("mode") == "channel_signature"
+        and security.get("auth_error_code")
+    ):
+        return _business_assertions(api, str(security["auth_error_code"])), "draft", None
+    return _negative_assertions(api, category)
+
+
+def _expected_behavior(assertions: list[dict], fallback: str = "") -> str:
+    parts: list[str] = []
+    for assertion in assertions or []:
+        kind = assertion.get("type")
+        expect = assertion.get("expect")
+        if kind == "status_code":
+            codes = expect if isinstance(expect, list) else [expect]
+            parts.append("HTTP " + "/".join(str(code) for code in codes))
+        elif kind == "jsonpath":
+            parts.append(f"{assertion.get('path') or '响应字段'} = {expect}")
+        elif kind == "json_schema":
+            parts.append("响应结构符合文档 schema")
+    return "；".join(parts) if parts else (fallback or "需补充响应/错误码定义后再执行")
 
 
 def _collect_body_fields(schema: dict, prefix: str = "", depth: int = 0) -> list[dict]:
@@ -296,6 +350,7 @@ def _point(api, title, description, category, request, assertions, fingerprint_v
         "sources": ["rule"],
         "priority": "P1",
         "category": category,
+        "expected_behavior": _expected_behavior(assertions),
         "review_status": review_status,
         "review_reason": review_reason,
         "prompt_version": "",
@@ -311,6 +366,11 @@ def generate_points(api: ApiSpec) -> list[dict]:
     owner = f"api_spec:{api.id}"
 
     success_assertions, success_status, success_reason = _success_assertions(api)
+    if not _success_codes(api):
+        # 没有任何参数/请求体时，生成 2 条固定空模板没有意义；有参数时仍保留原行为（needs_review）。
+        has_contract = bool(api.params_schema or ((api.request_body_schema or {}).get("schema") or {}))
+        if not has_contract:
+            return []
     points.append(
         _point(
             api,
@@ -325,7 +385,31 @@ def generate_points(api: ApiSpec) -> list[dict]:
         )
     )
 
-    if api.auth_required:
+    security = api.security or {}
+    if security.get("mode") == "channel_signature" and security.get("auth_error_code"):
+        request = deepcopy(base)
+        signature_key = next((key for key in request.get("headers", {}) if "signature" in key.lower()), None)
+        if signature_key:
+            request["headers"].pop(signature_key, None)
+        else:
+            request["headers"]["X-Sign"] = ""
+        assertions = _business_assertions(api, str(security["auth_error_code"]))
+        points.append(
+            _point(
+                api,
+                f"{label} 渠道签名缺失或校验失败",
+                "回调缺少签名，期望 HTTP 200 + 业务验签失败码（文档定义）。",
+                "auth",
+                request,
+                assertions,
+                rule_key(owner=owner, category="auth", field_loc="header", field_name="signature", mutation="auth"),
+                "draft",
+                None,
+                {"target": "header.signature", "type": "auth_missing", "original": "signature", "mutated": "", "removed": True},
+            )
+        )
+
+    if api.auth_required and _error_codes(api):
         request = deepcopy(base)
         request["headers"]["Authorization"] = ""
         assertions, status, reason = _negative_assertions(api, "auth")
@@ -345,6 +429,9 @@ def generate_points(api: ApiSpec) -> list[dict]:
         )
 
     for field in _collect_fields(api):
+        # 路径参数缺失/类型错误通常由路由层 404 处理，文档未声明 4xx 时不臆造业务码断言
+        if field["loc"] == "path" and not _error_codes(api):
+            continue
         schema = field["schema"] or {}
         name = f"{field['loc']}.{field['name']}"
         original = _get_field(base, field)
@@ -353,7 +440,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
             if field["required"]:
                 request = deepcopy(base)
                 _remove_field(request, field)
-                assertions, status, reason = _negative_assertions(api, "missing")
+                assertions, status, reason = _negative_for_field(api, "missing", field)
                 points.append(
                     _point(
                         api,
@@ -373,7 +460,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
         if field["required"] and field["loc"] in {"body", "query", "header"}:
             request = deepcopy(base)
             _remove_field(request, field)
-            assertions, status, reason = _negative_assertions(api, "missing")
+            assertions, status, reason = _negative_for_field(api, "missing", field)
             points.append(
                 _point(
                     api,
@@ -393,7 +480,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
             request = deepcopy(base)
             wrong = _wrong_type_value(schema)
             _set_field(request, field, wrong)
-            assertions, status, reason = _negative_assertions(api, "type")
+            assertions, status, reason = _negative_for_field(api, "type", field)
             points.append(
                 _point(
                     api,
@@ -412,7 +499,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
         if schema.get("enum"):
             request = deepcopy(base)
             _set_field(request, field, "__invalid_enum__")
-            assertions, status, reason = _negative_assertions(api, "enum")
+            assertions, status, reason = _negative_for_field(api, "enum", field)
             points.append(
                 _point(
                     api,
@@ -431,7 +518,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
         for desc, value in _boundary_values(schema):
             request = deepcopy(base)
             _set_field(request, field, value)
-            assertions, status, reason = _negative_assertions(api, "boundary")
+            assertions, status, reason = _negative_for_field(api, "boundary", field)
             points.append(
                 _point(
                     api,
@@ -447,4 +534,7 @@ def generate_points(api: ApiSpec) -> list[dict]:
                 )
             )
 
+    # Word 接口文档：没有可断言错误码的负向点不落库，避免生成空断言/空壳用例
+    if (api.security or {}).get("source") == "docx_interface":
+        points = [point for point in points if ((point.get("extra") or {}).get("assertions") or [])]
     return points

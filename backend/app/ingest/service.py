@@ -1,10 +1,11 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.cache import sha256, sha256_bytes
 from app.core.db import release_content_hash
 from app.ingest import detect, extractors
 from app.models import Document, DocumentVersion
+from app.parsers.docx_api import looks_like_interface, parse_docx_interface
 from app.parsers.markdown_api import parse_markdown_document
 from app.parsers.openapi import parse_document
 
@@ -87,6 +88,13 @@ def ingest_document(
 
     if doc_type == "openapi":
         return parse_document(db, filename, text, project_id=project_id)
+    if doc_type == "docx":
+        # Word 接口文档：显式选择接口类型，或按“请求方式/请求路径/总览表”自动识别。
+        parsed_docx = extractors.extract_docx(_to_bytes(data))
+        if doc_type_hint == "api" or looks_like_interface(parsed_docx):
+            return parse_docx_interface(
+                db, filename, _to_bytes(data), project_id=project_id, parsed=parsed_docx
+            )
     if doc_type_hint == "api" and doc_type in {"markdown", "text"}:
         return parse_markdown_document(db, filename, text, project_id=project_id)
 
@@ -116,15 +124,17 @@ def ingest_document(
 
     parsed, diagnosis, meta, raw_text = _extract(doc_type, filename, data, text)
 
-    logical = (
-        db.execute(
-            select(Document)
-            .where(Document.name == filename, Document.doc_type == doc_type, Document.deleted_at.is_(None))
-            .order_by(Document.id.desc())
-        )
-        .scalars()
-        .first()
+    # 同名文档只在当前项目内复用为“新版本”，绝不跨项目复用/移动。
+    logical_query = select(Document).where(
+        Document.name == filename,
+        Document.doc_type == doc_type,
+        Document.deleted_at.is_(None),
     )
+    if project_id is None:
+        logical_query = logical_query.where(Document.project_id.is_(None))
+    else:
+        logical_query = logical_query.where(Document.project_id == project_id)
+    logical = db.execute(logical_query.order_by(Document.id.desc())).scalars().first()
 
     if logical is None:
         logical = Document(
@@ -144,7 +154,14 @@ def ingest_document(
         db.flush()
         version = 1
     else:
-        version = (logical.version or 1) + 1
+        # 以实际版本表的最大版本 +1 为准，避免逻辑 version 与历史行不一致造成重复版本号。
+        max_version = (
+            db.query(func.max(DocumentVersion.version))
+            .filter(DocumentVersion.document_id == logical.id)
+            .scalar()
+            or 0
+        )
+        version = max(logical.version or 1, max_version) + 1
         logical.fmt = doc_type
         logical.content_hash = content_hash
         logical.raw = raw_text
@@ -152,8 +169,7 @@ def ingest_document(
         logical.size_bytes = size_bytes
         logical.meta = meta
         logical.version = version
-        if project_id is not None:
-            logical.project_id = project_id
+        # project_id 不在此处改写：文档归属项目创建后不可因上传而迁移。
 
     db.add(
         DocumentVersion(
