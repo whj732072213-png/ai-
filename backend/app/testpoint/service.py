@@ -1,0 +1,370 @@
+import json
+import time
+from datetime import datetime
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core import fingerprint
+from app.core.eta import estimate_eta
+from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
+from app.parsers.openapi import load_spec
+from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
+
+PROTECTED_STATUSES = {"approved", "rejected"}
+DETERMINISTIC_SOURCES = {"rule", "llm"}
+
+
+def _merge(points: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    seen: dict[str, dict] = {}
+    for point in points:
+        request = (point.get("extra") or {}).get("request")
+        if request is None:
+            merged.append(point)
+            continue
+        signature = f"{point['api_spec_id']}::{json.dumps(request, sort_keys=True, default=str)}"
+        if signature in seen:
+            target = seen[signature]
+            for source in point.get("sources", []):
+                if source not in target["sources"]:
+                    target["sources"].append(source)
+            continue
+        seen[signature] = point
+        merged.append(point)
+    return merged
+
+
+def _canonical(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _is_protected(point: TestPoint) -> bool:
+    return bool(point.locked) or bool(point.manual_edited) or (point.review_status in PROTECTED_STATUSES)
+
+
+def _candidate_content(point: dict) -> dict:
+    return {
+        "title": point.get("title"),
+        "description": point.get("description"),
+        "priority": point.get("priority"),
+        "category": point.get("category"),
+        "extra": point.get("extra") or {},
+    }
+
+
+def _existing_content(point: TestPoint) -> dict:
+    return {
+        "title": point.title,
+        "description": point.description,
+        "priority": point.priority,
+        "category": point.category,
+        "extra": point.extra or {},
+    }
+
+
+def collect_points(
+    api: ApiSpec,
+    spec_dict: dict,
+    *,
+    use_schemathesis: bool = True,
+    use_llm: bool = True,
+) -> tuple[list[dict], dict]:
+    rule_points = rules.generate_points(api)
+    schema_points = schemathesis_gen.generate_points(api, spec_dict=spec_dict) if use_schemathesis else []
+    for point in schema_points:
+        request = (point.get("extra") or {}).get("request") or {}
+        point["fingerprint"] = fingerprint.fuzz_key(
+            owner=f"api_spec:{api.id}",
+            method=api.method,
+            path_template=api.path,
+            mutation_class=mutation.classify_request(api, request),
+            request=request,
+        )
+    llm_status = {"called": use_llm, "status": "skipped", "error": ""}
+    llm_points: list[dict] = []
+    if use_llm:
+        llm_points, llm_status = llm_semantic.generate_points(api, rule_points + schema_points)
+    return _merge(rule_points + schema_points + llm_points), llm_status
+
+
+def _ensure_fingerprint(api: ApiSpec, point: dict) -> str:
+    value = point.get("fingerprint")
+    if not value:
+        value = fingerprint.build(
+            {
+                "kind": "fallback",
+                "owner": f"api_spec:{api.id}",
+                "title": fingerprint.normalize_title(point.get("title", "")),
+            }
+        )
+        point["fingerprint"] = value
+    return value
+
+
+def generate_and_store(
+    db: Session,
+    document: Document,
+    *,
+    use_schemathesis: bool = True,
+    use_llm: bool = True,
+    dry_run: bool = False,
+    job_id: int | None = None,
+    prefix: str | None = None,
+    method: str | None = None,
+    limit: int | None = None,
+    progress_cb=None,
+) -> dict:
+    apis = list(document.specs)
+    if prefix:
+        apis = [api for api in apis if (api.path or "").startswith(prefix)]
+    if method:
+        apis = [api for api in apis if (api.method or "").lower() == method.lower()]
+    if limit and limit > 0:
+        apis = apis[:limit]
+    spec_ids = [api.id for api in apis]
+    stats = {
+        "rule": 0,
+        "schemathesis": 0,
+        "llm": 0,
+        "total": 0,
+        "specs": len(spec_ids),
+        "to_insert": 0,
+        "to_update": 0,
+        "to_skip_same": 0,
+        "to_skip_protected": 0,
+        "to_deferred": 0,
+        "to_stale": 0,
+        "dry_run": dry_run,
+    }
+    if not spec_ids:
+        return stats
+
+    spec_dict: dict = {}
+    parse_error: str | None = None
+    if (document.doc_type or "") == "openapi":
+        try:
+            spec_dict = load_spec(document.raw)
+        except Exception as exc:  # noqa: BLE001
+            spec_dict = {}
+            parse_error = str(exc)[:300]
+    stats["parse_error"] = parse_error
+    stats["parse_ok"] = parse_error is None
+
+    batch_id = 0
+    batch = None
+    if not dry_run:
+        batch = GenerationBatch(job_id=job_id, source="generate", document_id=document.id, status="running")
+        db.add(batch)
+        db.commit()
+        db.refresh(batch)
+        batch_id = batch.id
+
+    allow_fuzz = use_schemathesis and (document.doc_type or "") == "openapi"
+    llm_errors: list[str] = []
+    plans = []
+    for api in apis:
+        points, llm_status = collect_points(api, spec_dict, use_schemathesis=allow_fuzz, use_llm=use_llm)
+        if llm_status.get("status") in ("unavailable", "error"):
+            llm_errors.append(f"{api.method.upper()} {api.path}: {llm_status.get('error')}")
+        plans.append((api, points))
+    stats["llm_errors"] = llm_errors
+    stats["llm_status"] = (
+        "ok"
+        if not llm_errors
+        else "unavailable"
+        if use_llm and len(llm_errors) == len(apis)
+        else "partial"
+        if llm_errors
+        else "skipped"
+    )
+    total_apis = len(apis)
+    processed = 0
+    for api, points in plans:
+        produced: set[str] = set()
+        # 批次内去重：autoflush=False 下同批次刚插入的行查不到，同指纹多样例会重复入库
+        batch_seen: set[str] = set()
+        # 预加载本接口全部现存测试点（一次查询替代逐点查询，N+1 治理）；按 id 升序取最低 id 命中
+        existing_by_fp: dict[str, TestPoint] = {}
+        for row in (
+            db.query(TestPoint)
+            .filter(TestPoint.api_spec_id == api.id, TestPoint.deleted_at.is_(None))
+            .order_by(TestPoint.id)
+            .all()
+        ):
+            existing_by_fp.setdefault(row.fingerprint, row)
+        for point in points:
+            source = point.get("source", "rule")
+            stats[source] = stats.get(source, 0) + 1
+            stats["total"] += 1
+            value = _ensure_fingerprint(api, point)
+            if value in batch_seen:
+                continue
+            batch_seen.add(value)
+            point["batch_id"] = batch_id
+            point.setdefault("project_id", document.project_id)
+            produced.add(value)
+
+            existing = existing_by_fp.get(value)
+            if existing is None:
+                stats["to_insert"] += 1
+                if not dry_run:
+                    db.add(TestPoint(**point))
+                continue
+            if _is_protected(existing):
+                stats["to_skip_protected"] += 1
+                continue
+            if _canonical(_existing_content(existing)) == _canonical(_candidate_content(point)):
+                stats["to_skip_same"] += 1
+                if not dry_run and existing.stale:
+                    # 内容未变但已失效：本轮重新推导出它，视为复活
+                    existing.stale = False
+                    existing.batch_id = batch_id
+                continue
+            if (existing.review_status or "draft") in ("draft", "generated"):
+                stats["to_update"] += 1
+                if not dry_run:
+                    existing.version = (existing.version or 1) + 1
+                    existing.title = point["title"]
+                    existing.description = point["description"]
+                    existing.priority = point["priority"]
+                    existing.category = point["category"]
+                    existing.source = source
+                    merged_sources = list(existing.sources or [])
+                    for item in point.get("sources", []):
+                        if item not in merged_sources:
+                            merged_sources.append(item)
+                    existing.sources = merged_sources
+                    existing.extra = point["extra"]
+                    existing.project_id = document.project_id
+                    existing.batch_id = batch_id
+                    existing.stale = False  # 重新生成复活失效资产
+            else:
+                stats["to_deferred"] += 1
+                if not dry_run and existing.stale:
+                    # 待复核等受保护资产：内容不覆盖，但解除失效标记（本轮重新推导出它）
+                    existing.stale = False
+
+        stale_query = db.query(TestPoint).filter(
+            TestPoint.api_spec_id == api.id,
+            TestPoint.deleted_at.is_(None),
+            TestPoint.source.in_(list(DETERMINISTIC_SOURCES)),
+            TestPoint.fingerprint.isnot(None),
+            or_(TestPoint.locked.is_(False), TestPoint.locked.is_(None)),
+            or_(TestPoint.manual_edited.is_(False), TestPoint.manual_edited.is_(None)),
+            ~TestPoint.review_status.in_(["approved", "rejected"]),
+            or_(TestPoint.stale.is_(False), TestPoint.stale.is_(None)),
+        )
+        if produced:
+            stale_query = stale_query.filter(~TestPoint.fingerprint.in_(produced))
+        if dry_run:
+            stats["to_stale"] += stale_query.count()
+        else:
+            stats["to_stale"] += stale_query.update({TestPoint.stale: True}, synchronize_session=False)
+        processed += 1
+        if progress_cb is not None:
+            progress_cb(processed, total_apis)
+
+    if not dry_run:
+        batch.status = "completed"
+        batch.finished_at = datetime.utcnow()
+        db.commit()
+
+    return stats
+
+
+def finalize_generation_job(job: AiJob, stats: dict) -> None:
+    produced = int(stats.get("to_insert") or 0) + int(stats.get("to_update") or 0)
+    llm_status = stats.get("llm_status")
+    parse_error = stats.get("parse_error")
+    if parse_error and produced == 0:
+        job.status = "failed"
+        job.error = f"接口解析失败：{parse_error}"
+    elif llm_status == "unavailable" and produced == 0:
+        job.status = "failed"
+        job.error = "; ".join((stats.get("llm_errors") or [])[:3]) or "LLM 不可用且无规则测试点产出"
+    else:
+        # 规则/fuzz 点照常产出时，LLM 不可用只降级不算失败（前端按 llm_status 提示）
+        job.status = "succeeded"
+    job.progress = 100
+    job.result = stats
+    job.finished_at = datetime.utcnow()
+
+
+def run_generation_job(
+    job_id: int,
+    document_id: int,
+    *,
+    use_schemathesis: bool = True,
+    use_llm: bool = True,
+    prefix: str | None = None,
+    method: str | None = None,
+    limit: int | None = None,
+) -> None:
+    """后台线程执行接口测试点生成：进度 + ETA 写入 AiJob，前端轮询。"""
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        document = db.get(Document, document_id)
+        if document is None or document.deleted_at is not None:
+            raise ValueError("document not found")
+        apis = list(document.specs)
+        if prefix:
+            apis = [api for api in apis if (api.path or "").startswith(prefix)]
+        if method:
+            apis = [api for api in apis if (api.method or "").lower() == method.lower()]
+        if limit and limit > 0:
+            apis = apis[:limit]
+        total = len(apis)
+
+        def progress(done: int, phase_total: int) -> None:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
+            job.result = {
+                "stage": "generating",
+                "done": done,
+                "total": phase_total,
+                "elapsed_ms": elapsed_ms,
+                "avg_chunk_ms": int(elapsed_ms / done) if done > 0 else None,
+                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, "generating"),
+            }
+            db.commit()
+
+        stats = generate_and_store(
+            db,
+            document,
+            use_schemathesis=use_schemathesis,
+            use_llm=use_llm,
+            job_id=job_id,
+            prefix=prefix,
+            method=method,
+            limit=limit,
+            progress_cb=progress,
+        )
+        finalize_generation_job(job, stats)
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        result = dict(stats)
+        result["stage"] = "done"
+        result["done"] = total
+        result["total"] = total
+        result["elapsed_ms"] = elapsed_ms
+        result["eta_ms"] = 0
+        job.result = result
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        if job is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.error = str(exc)[:500]
+                job.finished_at = datetime.utcnow()
+                db.commit()
+    finally:
+        db.close()

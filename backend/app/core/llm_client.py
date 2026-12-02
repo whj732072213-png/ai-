@@ -1,0 +1,310 @@
+import logging
+import time
+from typing import Type, TypeVar
+
+from openai import OpenAI
+from pydantic import BaseModel, ValidationError
+
+from app.core.cache import build_llm_cache_key, get_cached, invalidate_cached, set_cached, sha256
+from app.core.config import settings
+from app.core.db import SessionLocal
+from app.models import AIModelConfig, LlmCallLog
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
+
+RETRY_BACKOFF_SECONDS = 1.0
+
+
+class LLMUnavailableError(RuntimeError):
+    pass
+
+
+class LLMGenerationError(RuntimeError):
+    def __init__(self, message: str, last_error: Exception | None = None):
+        super().__init__(message)
+        self.last_error = last_error
+
+
+def _scrub(text: str, secret: str) -> str:
+    """任何对外/入日志的文本都不得包含 API Key 明文。"""
+    if not secret:
+        return text
+    return text.replace(secret, "***")
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """4xx（鉴权/参数错误）重试无意义；429 与 5xx 及网络异常可重试。"""
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status == 429 or status >= 500
+    return True
+
+
+def _resolve_config() -> dict:
+    try:
+        with SessionLocal() as db:
+            config = (
+                db.query(AIModelConfig)
+                .filter(AIModelConfig.is_active.is_(True))
+                .order_by(AIModelConfig.id.desc())
+                .first()
+            )
+            if config is not None:
+                api_key = ""
+                if config.api_key_ciphertext:
+                    from app.core.crypto import decrypt
+
+                    try:
+                        api_key = decrypt(config.api_key_ciphertext)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "AI 配置中的 API Key 解密失败（ATP_SECRET_KEY 是否已变更？）：%s", exc
+                        )
+                        api_key = ""
+                return {
+                    "api_key": api_key,
+                    "base_url": config.base_url,
+                    "model": config.model,
+                    "temperature": config.temperature,
+                    "embedding_model": (config.params or {}).get("embedding_model") or "",
+                }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("读取 AI 模型配置失败，回退到环境变量配置：%s", exc)
+    return {
+        "api_key": settings.llm_api_key,
+        "base_url": settings.llm_base_url,
+        "model": settings.llm_model,
+        "temperature": settings.llm_temperature,
+        "embedding_model": settings.llm_embedding_model,
+    }
+
+
+def _client(config: dict | None = None) -> OpenAI:
+    config = config or _resolve_config()
+    if not config["api_key"]:
+        raise LLMUnavailableError("LLM API key not configured")
+    return OpenAI(
+        api_key=config["api_key"],
+        base_url=config["base_url"],
+        timeout=config.get("timeout") or settings.llm_timeout,
+        max_retries=0,
+    )
+
+
+def embed_texts(texts: list[str], model: str | None = None) -> list[list[float]]:
+    """调用 OpenAI 兼容 embeddings 接口；未配置 embedding 模型时抛 LLMUnavailableError。"""
+    config = _resolve_config()
+    embedding_model = model or config.get("embedding_model") or ""
+    if not embedding_model:
+        raise LLMUnavailableError("Embedding 模型未配置")
+    client = _client(config)
+    try:
+        response = client.embeddings.create(model=embedding_model, input=texts)
+    except Exception as exc:  # noqa: BLE001
+        if _is_retryable(exc):
+            raise LLMGenerationError(f"Embedding 调用失败：{_scrub(str(exc), config['api_key'])}") from exc
+        raise LLMUnavailableError(f"Embedding 调用失败：{_scrub(str(exc), config['api_key'])}") from exc
+    vectors = [item.embedding for item in response.data]
+    if len(vectors) != len(texts):
+        raise LLMGenerationError("Embedding 返回数量与输入不一致")
+    return vectors
+
+
+def _log(
+    *,
+    cache_hit: bool,
+    status: str,
+    operation_id: str,
+    spec_hash: str,
+    request_hash: str,
+    model: str,
+    task_type: str = "",
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    latency_ms: int = 0,
+) -> None:
+    cost = round(tokens_in / 1000 * 0.001 + tokens_out / 1000 * 0.002, 6)
+    try:
+        with SessionLocal() as db:
+            db.add(
+                LlmCallLog(
+                    cache_hit=cache_hit,
+                    model=model,
+                    prompt_version=settings.prompt_version,
+                    task_type=task_type,
+                    operation_id=operation_id,
+                    spec_hash=spec_hash,
+                    request_hash=request_hash,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    cost=cost,
+                    latency_ms=latency_ms,
+                    status=status,
+                )
+            )
+            db.commit()
+    except Exception:  # noqa: BLE001
+        # 日志表不可用（如全新检出未迁移）时静默：日志写入失败不得破坏 LLM 主链路
+        pass
+
+
+def call_structured(
+    system: str,
+    user: str,
+    schema: Type[T],
+    *,
+    spec_hash: str = "",
+    operation_id: str = "",
+    task_type: str = "",
+) -> tuple[T, bool]:
+    config = _resolve_config()
+    model = config["model"]
+    temperature = config["temperature"]
+    key = build_llm_cache_key(
+        spec_hash=spec_hash,
+        operation_id=operation_id,
+        prompt_version=settings.prompt_version,
+        model=model,
+        temperature=temperature,
+        system_fp=sha256(system)[:12],
+    )
+
+    cached = get_cached(key)
+    if cached is not None:
+        try:
+            data = schema.model_validate_json(cached)
+            _log(
+                cache_hit=True,
+                status="cache_hit",
+                operation_id=operation_id,
+                spec_hash=spec_hash,
+                request_hash=key,
+                model=model,
+                task_type=task_type,
+            )
+            return data, True
+        except ValidationError:
+            # 坏缓存必须作废：否则每次命中→校验失败→重新计费
+            invalidate_cached(key)
+
+    client = _client(config)
+    last_error: Exception | None = None
+    attempts = max(1, settings.llm_max_retries + 1)
+
+    for attempt in range(attempts):
+        started = time.time()
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                temperature=temperature,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+        except Exception as exc:  # noqa: BLE001
+            # 网络/鉴权/限流等异常必须收敛为 LLMGenerationError，
+            # 否则调用方（非 LLMUnavailable/Generation 之外的异常）无法优雅降级到规则路径。
+            last_error = exc
+            latency = int((time.time() - started) * 1000)
+            _log(
+                cache_hit=False,
+                status="error",
+                operation_id=operation_id,
+                spec_hash=spec_hash,
+                request_hash=key,
+                model=model,
+                task_type=task_type,
+                latency_ms=latency,
+            )
+            logger.warning(
+                "LLM 调用失败（第 %s/%s 次）：%s",
+                attempt + 1,
+                attempts,
+                _scrub(str(exc), config.get("api_key") or ""),
+            )
+            if attempt + 1 < attempts and _is_retryable(exc):
+                time.sleep(RETRY_BACKOFF_SECONDS * (attempt + 1))
+                continue
+            raise LLMGenerationError(
+                f"LLM 调用失败：{type(exc).__name__}",
+                exc,
+            ) from exc
+        latency = int((time.time() - started) * 1000)
+        choices = getattr(resp, "choices", None) or []
+        if not choices:
+            raise LLMGenerationError("LLM 返回为空（无 choices）")
+        content = choices[0].message.content or "{}"
+        usage = resp.usage
+        tokens_in = usage.prompt_tokens if usage else 0
+        tokens_out = usage.completion_tokens if usage else 0
+
+        try:
+            data = schema.model_validate_json(content)
+        except ValidationError as exc:
+            last_error = exc
+            _log(
+                cache_hit=False,
+                status="schema_invalid",
+                operation_id=operation_id,
+                spec_hash=spec_hash,
+                request_hash=key,
+                model=model,
+                task_type=task_type,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                latency_ms=latency,
+            )
+            continue
+
+        _log(
+            cache_hit=False,
+            status="ok",
+            operation_id=operation_id,
+            spec_hash=spec_hash,
+            request_hash=key,
+            model=model,
+            task_type=task_type,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            latency_ms=latency,
+        )
+        set_cached(key, content)
+        return data, False
+
+    raise LLMGenerationError("LLM JSON failed Pydantic validation after retries", last_error)
+
+
+def call_vision(prompt: str, image_bytes: bytes, mime: str = "image/png", *, max_tokens: int = 3000) -> str:
+    import base64
+
+    config = _resolve_config()
+    client = _client(config)
+    data_uri = f"data:{mime};base64," + base64.b64encode(image_bytes).decode("ascii")
+    try:
+        resp = client.chat.completions.create(
+            model=config["model"],
+            temperature=0,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": data_uri}},
+                    ],
+                }
+            ],
+            max_tokens=max_tokens,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise LLMGenerationError(
+            f"视觉模型调用失败：{type(exc).__name__}",
+            exc,
+        ) from exc
+    choices = getattr(resp, "choices", None) or []
+    if not choices:
+        raise LLMGenerationError("视觉模型返回为空（无 choices）")
+    return (choices[0].message.content or "").strip()

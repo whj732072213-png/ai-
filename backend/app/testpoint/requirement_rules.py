@@ -1,0 +1,414 @@
+import time
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from app.core import fingerprint
+from app.core.cache import sha256
+from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
+from app.core.prompt import requirement_testpoint_prompt
+from app.models import AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
+from app.schemas import RequirementPointList
+
+PROTECTED_STATUSES = {"approved", "rejected"}
+
+RULE_CATEGORY_HINTS = [
+    ("permission", ("权限", "角色", "越权")),
+    ("state", ("审批", "状态", "流转", "驳回")),
+    ("idempotent", ("重复", "幂等")),
+    ("boundary", ("边界", "最大", "最小", "长度", "金额", "范围", "不得超过", "必须大于")),
+]
+
+REQUIRED_FIELD_HINTS = ("必填", "必须填写", "不能为空", "缺一不可")
+
+
+def _link(db: Session, requirement_id: int, test_point_id: int) -> None:
+    exists = (
+        db.query(RequirementTestPoint)
+        .filter(
+            RequirementTestPoint.requirement_id == requirement_id,
+            RequirementTestPoint.test_point_id == test_point_id,
+        )
+        .first()
+    )
+    if exists is None:
+        db.add(RequirementTestPoint(requirement_id=requirement_id, test_point_id=test_point_id))
+
+
+def _rule_evidence(db: Session, rule: BusinessRule) -> list[dict]:
+    rows = (
+        db.query(Evidence)
+        .filter(Evidence.target_type == "business_rule", Evidence.target_id == rule.id)
+        .all()
+    )
+    return [
+        {
+            "quote": item.quote,
+            "section": item.section or "",
+            "page": item.page,
+            "paragraph": item.paragraph,
+        }
+        for item in rows
+    ]
+
+
+def _rule_matches(rule: BusinessRule, keywords: tuple[str, ...]) -> bool:
+    text = f"{rule.name or ''} {rule.description or ''}"
+    return any(key in text for key in keywords)
+
+
+def _build(
+    requirement: Requirement,
+    *,
+    title: str,
+    category: str,
+    priority: str,
+    expected: str,
+    description: str = "",
+    rule_refs: list[dict] | None = None,
+    evidence: list[dict] | None = None,
+    reasoning_type: str = "explicit",
+    review_status: str = "draft",
+    review_reason: str | None = None,
+    source: str = "requirement",
+    sources: list[str] | None = None,
+) -> dict:
+    owner = f"requirement:{requirement.id}"
+    return {
+        "api_spec_id": None,
+        "project_id": requirement.project_id,
+        "requirement_id": requirement.id,
+        "module_name": requirement.module_name or "",
+        "title": title,
+        "description": description or f"基于需求：{requirement.title}",
+        "source": source,
+        "sources": sources or [source],
+        "priority": priority,
+        "category": category,
+        "review_status": review_status,
+        "review_reason": review_reason,
+        "prompt_version": "",
+        "extra": {},
+        "evidence": evidence or [],
+        "rule_refs": rule_refs or [],
+        "reasoning_type": reasoning_type,
+        "expected_behavior": expected,
+        "fingerprint": fingerprint.rule_key(
+            owner=owner,
+            category=category,
+            field_loc="",
+            field_name="",
+            mutation=fingerprint.normalize_title(title),
+        ),
+    }
+
+
+def _template_points(db: Session, requirement: Requirement, rules: list[BusinessRule]) -> tuple[list[dict], list[str]]:
+    points: list[dict] = []
+    clarifications: list[str] = []
+
+    has_explicit_rule = any(rule.is_explicit and not rule.needs_confirmation for rule in rules)
+    has_requirement_evidence = (
+        db.query(Evidence)
+        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id)
+        .first()
+        is not None
+    )
+    if requirement.description and (has_explicit_rule or has_requirement_evidence):
+        points.append(
+            _build(
+                requirement,
+                title=requirement.title,
+                category="positive",
+                priority="P1",
+                expected=requirement.description,
+                description=f"正常业务主流程：{requirement.title}",
+                reasoning_type="explicit" if has_requirement_evidence else "inferred",
+            )
+        )
+    else:
+        clarifications.append(
+            f"需求「{requirement.title}」缺少明确的业务动作/可观察结果或已确认规则，暂不生成正向主流程测试点，请补充后重新生成"
+        )
+
+    for rule in rules:
+        text = f"{rule.name or ''} {rule.description or ''}"
+        evidence = _rule_evidence(db, rule)
+        refs = [{"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}]
+        reasoning = "explicit" if rule.is_explicit and not rule.needs_confirmation else "inferred"
+        review_status = "needs_review" if rule.needs_confirmation else "draft"
+        review_reason = f"规则「{rule.name}」尚未人工确认" if rule.needs_confirmation else None
+
+        if any(hint in text for hint in REQUIRED_FIELD_HINTS):
+            points.append(
+                _build(
+                    requirement,
+                    title=f"缺少必填信息：{rule.name}",
+                    category="negative",
+                    priority="P1",
+                    expected=f"缺少 {rule.name} 相关必填信息时给出明确校验提示",
+                    description=f"必填约束依据业务规则「{rule.name}」：{rule.description}",
+                    rule_refs=refs,
+                    evidence=evidence,
+                    reasoning_type=reasoning,
+                    review_status=review_status,
+                    review_reason=review_reason,
+                )
+            )
+            continue
+
+        matched_category = None
+        for category, keywords in RULE_CATEGORY_HINTS:
+            if _rule_matches(rule, keywords):
+                matched_category = category
+                break
+        if matched_category is not None:
+            points.append(
+                _build(
+                    requirement,
+                    title=rule.name,
+                    category=matched_category,
+                    priority="P1" if matched_category in ("permission", "state") else "P2",
+                    expected=rule.description or rule.name,
+                    description=f"业务规则场景测试点，依据规则「{rule.name}」",
+                    rule_refs=refs,
+                    evidence=evidence,
+                    reasoning_type=reasoning,
+                    review_status=review_status,
+                    review_reason=review_reason,
+                )
+            )
+
+    for category, keywords in RULE_CATEGORY_HINTS:
+        if any(key in (requirement.description or "") for key in keywords) and not any(
+            _rule_matches(rule, keywords) for rule in rules
+        ):
+            clarifications.append(f"需求提及「{keywords[0]}」相关场景，但未定义具体规则，请补充后重新生成")
+
+    return points, clarifications
+
+
+def _llm_points(requirement: Requirement, rules: list[BusinessRule]) -> tuple[list[dict], dict]:
+    requirement_text = f"{requirement.title}\n{requirement.description or ''}"
+    rules_text = "\n".join(f"- {rule.name}: {rule.description}" for rule in rules) or "无"
+    system, user = requirement_testpoint_prompt(requirement_text, rules_text)
+    # 缓存键必须含 prompt 内容指纹：需求/规则内容更新（同 id）后不得命中旧缓存
+    content_fp = sha256(user)[:12]
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            RequirementPointList,
+            spec_hash=requirement.fingerprint or str(requirement.id),
+            operation_id=f"requirement_testpoint:{content_fp}:{requirement.id}",
+            task_type="requirement_testpoint",
+        )
+    except LLMUnavailableError as exc:
+        return [], {"status": "unavailable", "error": str(exc)[:200]}
+    except LLMGenerationError as exc:
+        return [], {"status": "error", "error": str(exc)[:200]}
+
+    owner = f"requirement:{requirement.id}"
+    points: list[dict] = []
+    for item in result.points:
+        title = (item.title or "").strip()
+        if not title:
+            continue
+        priority = item.priority if item.priority in {"P0", "P1", "P2", "P3"} else "P2"
+        category = item.category or "business"
+        reasoning = item.reasoning_type if item.reasoning_type in ("explicit", "inferred", "unknown") else "inferred"
+        review_status = "needs_review" if reasoning == "unknown" else "draft"
+        refs: list[dict] = []
+        for rule in rules:
+            rule_text = f"{rule.name or ''} {rule.description or ''}"
+            if rule.name and (rule.name in title or title in rule.name or any(part in rule_text for part in title.split("，")[:2] if part in rule_text)):
+                refs.append(
+                    {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
+                )
+                break
+        points.append(
+            {
+                "api_spec_id": None,
+                "project_id": requirement.project_id,
+                "requirement_id": requirement.id,
+                "module_name": requirement.module_name or "",
+                "title": title,
+                "description": item.description or f"基于需求：{requirement.title}",
+                "source": "llm",
+                "sources": ["llm"],
+                "priority": priority,
+                "category": category,
+                "review_status": review_status,
+                "review_reason": "AI 依据未知（模型未能说明推导依据）" if reasoning == "unknown" else None,
+                "prompt_version": "",
+                "extra": {},
+                "evidence": [],
+                "rule_refs": refs,
+                "reasoning_type": reasoning,
+                "expected_behavior": item.expected_behavior or "",
+                "fingerprint": fingerprint.llm_key(owner=owner, category=category, title=title),
+            }
+        )
+    return points, {"status": "ok", "error": ""}
+
+
+def generate_for_requirement(requirement: Requirement, rules: list[BusinessRule]) -> list[dict]:
+    return []
+
+
+def regenerate_for_requirement(
+    db: Session, requirement_id: int, *, use_llm: bool = True, dry_run: bool = False
+) -> dict:
+    stats = {
+        "inserted": 0,
+        "updated": 0,
+        "skipped_protected": 0,
+        "deferred": 0,
+        "clarifications": [],
+        "llm": {"called": False, "status": "skipped", "error": ""},
+        "rules_total": 0,
+        "rules_covered": 0,
+        "rules_uncovered": 0,
+        "dry_run": dry_run,
+    }
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None or requirement.stale:
+        return stats
+    rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement.id, BusinessRule.stale.is_(False))
+        .all()
+    )
+    stats["rules_total"] = len(rules)
+
+    candidates, clarifications = _template_points(db, requirement, rules)
+    stats["clarifications"] = clarifications
+
+    llm_status = {"called": False, "status": "skipped", "error": ""}
+    if use_llm:
+        llm_points, llm_status = _llm_points(requirement, rules)
+        llm_status["called"] = True
+        candidates = candidates + llm_points
+    stats["llm"] = llm_status
+
+    seen: set[str] = set()
+    unique: list[dict] = []
+    for candidate in candidates:
+        key = fingerprint.normalize_title(candidate["title"])
+        if key in seen:
+            for existing in unique:
+                if fingerprint.normalize_title(existing["title"]) == key:
+                    for source in candidate.get("sources", []):
+                        if source not in existing["sources"]:
+                            existing["sources"].append(source)
+                    for ref in candidate.get("rule_refs") or []:
+                        if ref not in (existing.get("rule_refs") or []):
+                            existing["rule_refs"] = (existing.get("rule_refs") or []) + [ref]
+                    for item in candidate.get("evidence") or []:
+                        if item not in (existing.get("evidence") or []):
+                            existing["evidence"] = (existing.get("evidence") or []) + [item]
+                    break
+            continue
+        seen.add(key)
+        unique.append(candidate)
+    candidates = unique
+
+    for candidate in candidates:
+        existing = (
+            db.query(TestPoint)
+            .filter(
+                TestPoint.requirement_id == requirement.id,
+                TestPoint.fingerprint == candidate["fingerprint"],
+                TestPoint.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if existing is None:
+            stats["inserted"] += 1
+            if not dry_run:
+                row = TestPoint(**candidate)
+                db.add(row)
+                db.flush()
+                _link(db, requirement.id, row.id)
+            continue
+        if bool(existing.locked) or bool(existing.manual_edited) or existing.review_status in PROTECTED_STATUSES:
+            stats["skipped_protected"] += 1
+            continue
+        if existing.review_status == "needs_review":
+            stats["deferred"] += 1
+            if not dry_run and existing.stale:
+                # 待复核资产：内容不覆盖，但解除失效标记（本轮重新推导出它）
+                existing.stale = False
+            continue
+        stats["updated"] += 1
+        if not dry_run:
+            existing.title = candidate["title"]
+            existing.description = candidate["description"]
+            existing.module_name = candidate["module_name"]
+            existing.expected_behavior = candidate["expected_behavior"]
+            existing.priority = candidate["priority"]
+            existing.category = candidate["category"]
+            existing.evidence = candidate["evidence"]
+            existing.rule_refs = candidate["rule_refs"]
+            existing.reasoning_type = candidate["reasoning_type"]
+            existing.review_status = candidate["review_status"]
+            existing.review_reason = candidate["review_reason"]
+            merged_sources = list(existing.sources or [])
+            for item in candidate.get("sources", []):
+                if item not in merged_sources:
+                    merged_sources.append(item)
+            existing.sources = merged_sources
+            existing.version = (existing.version or 1) + 1
+            existing.stale = False  # 重新生成复活失效资产
+            _link(db, requirement.id, existing.id)
+
+    covered_rule_ids: set[int] = set()
+    for candidate in candidates:
+        for ref in candidate.get("rule_refs") or []:
+            rule_id = ref.get("rule_id")
+            if isinstance(rule_id, int):
+                covered_rule_ids.add(rule_id)
+    stats["rules_covered"] = len(covered_rule_ids)
+    stats["rules_uncovered"] = max(0, len(rules) - len(covered_rule_ids))
+
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return stats
+
+
+def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
+    """后台线程执行单需求测试点生成（1 次 LLM 调用），进度/结果写 AiJob 供前端轮询。"""
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        job.progress = 5
+        job.result = {"stage": "generating", "done": 0, "total": 1, "elapsed_ms": 0, "eta_ms": None}
+        db.commit()
+        stats = regenerate_for_requirement(db, requirement_id)
+        job.status = "succeeded"
+        job.progress = 100
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        result = dict(stats)
+        result.update({"stage": "done", "done": 1, "total": 1, "elapsed_ms": elapsed_ms, "eta_ms": 0})
+        job.result = result
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        if job is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.error = str(exc)[:500]
+                job.finished_at = datetime.utcnow()
+                db.commit()
+    finally:
+        db.close()

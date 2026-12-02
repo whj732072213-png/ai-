@@ -1,0 +1,998 @@
+### diff -- frontend/src/router/routes.ts
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/routes.ts	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/router/routes.ts	2026-11-29 12:16:34
+@@ -2,45 +2,67 @@
+ 
+ import MainLayout from "@/layouts/MainLayout.vue";
+ 
++declare module "vue-router" {
++  interface RouteMeta {
++    title: string;
++    group?: string;
++  }
++}
++
+ export const menuRoutes: RouteRecordRaw[] = [
+-  { path: "/", name: "dashboard", component: () => import("@/views/DashboardView.vue"), meta: { title: "工作台" } },
+-  { path: "/projects", name: "projects", component: () => import("@/views/ProjectsView.vue"), meta: { title: "项目管理" } },
+-  { path: "/documents", name: "documents", component: () => import("@/views/DocumentsView.vue"), meta: { title: "文档中心" } },
+   {
++    path: "/",
++    name: "dashboard",
++    component: () => import("@/views/DashboardView.vue"),
++    meta: { title: "工作台", group: "概览" },
++  },
++  {
++    path: "/projects",
++    name: "projects",
++    component: () => import("@/views/ProjectsView.vue"),
++    meta: { title: "项目管理", group: "概览" },
++  },
++  {
++    path: "/documents",
++    name: "documents",
++    component: () => import("@/views/DocumentsView.vue"),
++    meta: { title: "文档中心", group: "测试设计" },
++  },
++  {
+     path: "/requirements",
+     name: "requirements",
+     component: () => import("@/views/RequirementsView.vue"),
+-    meta: { title: "AI 需求分析" },
++    meta: { title: "AI 需求分析", group: "测试设计" },
+   },
+   {
+     path: "/testpoints",
+     name: "testpoints",
+     component: () => import("@/views/TestpointsView.vue"),
+-    meta: { title: "测试点管理" },
++    meta: { title: "测试点管理", group: "测试设计" },
+   },
+   {
+     path: "/testcases",
+     name: "testcases",
+     component: () => import("@/views/TestcasesView.vue"),
+-    meta: { title: "测试用例管理" },
++    meta: { title: "测试用例管理", group: "测试设计" },
+   },
+   {
+     path: "/environments",
+     name: "environments",
+     component: () => import("@/views/EnvironmentsView.vue"),
+-    meta: { title: "环境管理" },
++    meta: { title: "环境管理", group: "配置" },
+   },
+   {
+     path: "/executions",
+     name: "executions",
+     component: () => import("@/views/ExecutionsView.vue"),
+-    meta: { title: "执行中心" },
++    meta: { title: "执行中心", group: "测试执行" },
+   },
+   {
+     path: "/ai-config",
+     name: "ai-config",
+     component: () => import("@/views/AiConfigView.vue"),
+-    meta: { title: "AI 配置" },
++    meta: { title: "AI 配置", group: "配置" },
+   },
+ ];
+ 
+
+### diff -- frontend/src/layouts/MainLayout.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/MainLayout.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/layouts/MainLayout.vue	2026-11-29 12:16:40
+@@ -3,9 +3,12 @@
+     <el-aside width="220px" class="aside">
+       <div class="brand">AI 测试平台</div>
+       <el-menu router :default-active="$route.path" class="menu">
+-        <el-menu-item v-for="item in menuRoutes" :key="item.path" :index="item.path">
+-          {{ item.meta?.title }}
+-        </el-menu-item>
++        <template v-for="group in groups" :key="group.name">
++          <div class="menu-group-title">{{ group.name }}</div>
++          <el-menu-item v-for="item in group.routes" :key="item.path" :index="item.path">
++            {{ item.meta?.title }}
++          </el-menu-item>
++        </template>
+       </el-menu>
+     </el-aside>
+     <el-container>
+@@ -21,7 +24,25 @@
+ </template>
+ 
+ <script setup lang="ts">
++import { computed } from "vue";
++import type { RouteRecordRaw } from "vue-router";
++
+ import { menuRoutes } from "@/router/routes";
++
++const GROUP_ORDER = ["概览", "测试设计", "测试执行", "配置"];
++
++const groups = computed(() => {
++  const map = new Map<string, RouteRecordRaw[]>();
++  for (const route of menuRoutes) {
++    const group = route.meta?.group || "其他";
++    if (!map.has(group)) {
++      map.set(group, []);
++    }
++    map.get(group)!.push(route);
++  }
++  const ordered = [...GROUP_ORDER.filter((g) => map.has(g)), ...[...map.keys()].filter((g) => !GROUP_ORDER.includes(g))];
++  return ordered.map((name) => ({ name, routes: map.get(name)! }));
++});
+ </script>
+ 
+ <style scoped>
+@@ -48,6 +69,12 @@
+   background: transparent;
+   flex: 1;
+ }
++.menu-group-title {
++  padding: 14px 20px 6px;
++  font-size: 12px;
++  color: #6b7a8d;
++  letter-spacing: 1px;
++}
+ .menu :deep(.el-menu-item) {
+   color: #c0c4cc;
+ }
+
+### diff -- frontend/src/views/DashboardView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/DashboardView.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/DashboardView.vue	2026-11-29 12:23:42
+@@ -8,6 +8,76 @@
+       </el-col>
+     </el-row>
+ 
++    <el-row :gutter="16" style="margin-top: 16px">
++      <el-col :span="8">
++        <el-card shadow="never">
++          <template #header>下一步</template>
++          <el-empty v-if="nextActions.length === 0" description="没有明确的下一步建议" :image-size="70" />
++          <template v-else>
++            <el-button
++              type="primary"
++              size="large"
++              style="width: 100%; margin-bottom: 12px"
++              @click="go(nextActions[0].route)"
++            >
++              {{ nextActions[0].label }}
++            </el-button>
++            <div v-for="action in nextActions.slice(1)" :key="action.label" class="next-item" @click="go(action.route)">
++              <span>{{ action.label }}</span>
++              <el-icon><ArrowRight /></el-icon>
++            </div>
++          </template>
++        </el-card>
++      </el-col>
++
++      <el-col :span="16">
++        <el-card shadow="never">
++          <template #header>待办</template>
++          <el-row :gutter="12">
++            <el-col :span="8" v-for="todo in todos" :key="todo.label">
++              <div class="todo-item" :class="{ empty: todo.count === 0 }" @click="todo.count > 0 && go(todo.route)">
++                <div class="todo-label">{{ todo.label }}</div>
++                <div class="todo-count" :class="{ empty: todo.count === 0 }">{{ todo.count }}</div>
++              </div>
++            </el-col>
++          </el-row>
++        </el-card>
++
++        <el-card shadow="never" style="margin-top: 16px">
++          <template #header>运行中任务</template>
++          <el-empty v-if="runningJobs.length === 0" description="暂无运行中的 AI 任务" :image-size="60" />
++          <el-table v-else :data="runningJobs" size="small">
++            <el-table-column label="任务" min-width="120">
++              <template #default="{ row }">{{ jobTypeLabel(row.type) }}</template>
++            </el-table-column>
++            <el-table-column label="进度" min-width="180">
++              <template #default="{ row }">
++                <el-progress :percentage="row.progress ?? 0" />
++              </template>
++            </el-table-column>
++          </el-table>
++        </el-card>
++
++        <el-card shadow="never" style="margin-top: 16px">
++          <template #header>最近执行</template>
++          <el-empty v-if="recentExecutions.length === 0" description="暂无执行记录" :image-size="60" />
++          <el-table v-else :data="recentExecutions" size="small" @row-click="(row: any) => go(`/executions`)">
++            <el-table-column prop="id" label="ID" width="60" />
++            <el-table-column label="状态" width="100">
++              <template #default="{ row }">
++                <el-tag size="small" :type="row.status === 'completed' ? (row.failed > 0 ? 'warning' : 'success') : row.status === 'failed' ? 'danger' : 'info'">
++                  {{ row.status }}
++                </el-tag>
++              </template>
++            </el-table-column>
++            <el-table-column label="通过/失败" width="120">
++              <template #default="{ row }">{{ row.passed }}/{{ row.failed }}</template>
++            </el-table-column>
++          </el-table>
++        </el-card>
++      </el-col>
++    </el-row>
++
+     <el-card shadow="never" style="margin-top: 16px">
+       <template #header>最近项目</template>
+       <el-table :data="projects" v-loading="loading" size="small">
+@@ -24,12 +94,27 @@
+ </template>
+ 
+ <script setup lang="ts">
++import { ArrowRight } from "@element-plus/icons-vue";
+ import { computed, onMounted, ref } from "vue";
++import { useRouter } from "vue-router";
+ 
++import { listExecutions, type ExecutionSummary } from "@/api/executions";
++import { listJobs, type Job } from "@/api/jobs";
+ import { listProjects, type Project } from "@/api/projects";
++import { listRequirements } from "@/api/requirements";
++import { listTestcases } from "@/api/testcases";
++import { listTestpoints } from "@/api/testpoints";
+ 
++const router = useRouter();
+ const loading = ref(false);
+ const projects = ref<Project[]>([]);
++const pendingRequirements = ref(0);
++const pendingTestpoints = ref(0);
++const pendingTestcases = ref(0);
++const approvedApiCases = ref(0);
++const runningJobs = ref<Job[]>([]);
++const recentExecutions = ref<ExecutionSummary[]>([]);
++const allRecentExecutions = ref<ExecutionSummary[]>([]);
+ 
+ const cards = computed(() => [
+   { label: "项目数", value: projects.value.length },
+@@ -38,11 +123,108 @@
+   { label: "用例数", value: projects.value.reduce((sum, item) => sum + (item.testcases || 0), 0) },
+ ]);
+ 
++const docsTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.documents || 0), 0));
++const reqTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.requirements || 0), 0));
++
++const nextActions = computed(() => {
++  const actions: { label: string; route: string }[] = [];
++  if (projects.value.length === 0) {
++    actions.push({ label: "创建第一个项目", route: "/projects" });
++    return actions;
++  }
++  if (docsTotal.value === 0) {
++    actions.push({ label: "上传第一份需求/接口文档", route: "/documents" });
++    return actions;
++  }
++  if (reqTotal.value === 0) {
++    const target = projects.value.find((item) => (item.documents || 0) > 0);
++    actions.push({
++      label: "对已上传文档进行 AI 需求分析",
++      route: target ? `/requirements?project_id=${target.id}` : "/requirements?project_id=0",
++    });
++    return actions;
++  }
++  if (pendingRequirements.value > 0) {
++    actions.push({
++      label: `审核 ${pendingRequirements.value} 条待复核需求`,
++      route: "/requirements?review_status=needs_review&project_id=0",
++    });
++  }
++  if (pendingTestpoints.value > 0) {
++    actions.push({
++      label: `审核 ${pendingTestpoints.value} 条待复核测试点`,
++      route: "/testpoints?review_status=needs_review&project_id=0",
++    });
++  }
++  if (pendingTestcases.value > 0) {
++    actions.push({
++      label: `审核 ${pendingTestcases.value} 条待复核用例`,
++      route: "/testcases?status=needs_review&project_id=0",
++    });
++  }
++  if (approvedApiCases.value > 0) {
++    actions.push({ label: "执行已通过的接口用例", route: "/executions" });
++  }
++  const latestFailed = allRecentExecutions.value.find((item) => (item.failed || 0) > 0);
++  if (latestFailed) {
++    actions.push({ label: `定位执行 #${latestFailed.id} 的 ${latestFailed.failed} 条失败`, route: "/executions" });
++  }
++  return actions;
++});
++
++const todos = computed(() => [
++  {
++    label: "待复核需求",
++    count: pendingRequirements.value,
++    route: "/requirements?review_status=needs_review&project_id=0",
++  },
++  {
++    label: "待复核测试点",
++    count: pendingTestpoints.value,
++    route: "/testpoints?review_status=needs_review&project_id=0",
++  },
++  {
++    label: "待复核用例",
++    count: pendingTestcases.value,
++    route: "/testcases?status=needs_review&project_id=0",
++  },
++]);
++
++function jobTypeLabel(type: string): string {
++  const map: Record<string, string> = {
++    requirement_analysis: "需求分析",
++    functional_case: "功能用例生成",
++    point_gen: "接口测试点生成",
++    case_gen: "接口用例生成",
++    requirement_testpoint: "需求测试点生成",
++  };
++  return map[type] || type;
++}
++
++function go(path: string) {
++  router.push(path);
++}
++
+ async function load() {
+   loading.value = true;
+   try {
+-    const page = await listProjects({ page: 1, size: 500 });
+-    projects.value = page.items;
++    const [projectPage, pendingReqs, pendingPoints, pendingCases, approvedApi, jobs, executions] = await Promise.all([
++      listProjects({ page: 1, size: 500 }),
++      listRequirements({ review_status: "needs_review", page: 1, size: 1 }),
++      listTestpoints({ review_status: "needs_review", page: 1, size: 1 }),
++      listTestcases({ status: "needs_review", page: 1, size: 1 }),
++      listTestcases({ status: "approved", case_type: "api", page: 1, size: 1 }),
++      listJobs(10),
++      listExecutions({ page: 1, size: 20 }),
++    ]);
++    projects.value = projectPage.items;
++    pendingRequirements.value = pendingReqs.total ?? 0;
++    pendingTestpoints.value = pendingPoints.total ?? 0;
++    pendingTestcases.value = pendingCases.total ?? 0;
++    approvedApiCases.value = approvedApi.total ?? 0;
++    runningJobs.value = jobs.filter((job) => job.status === "running");
++    allRecentExecutions.value = executions.items;
++    recentExecutions.value = executions.items.slice(0, 5);
+   } finally {
+     loading.value = false;
+   }
+@@ -50,3 +232,48 @@
+ 
+ onMounted(load);
+ </script>
++
++<style scoped>
++.next-item {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  padding: 10px 12px;
++  border: 1px solid #ebeef5;
++  border-radius: 6px;
++  margin-bottom: 8px;
++  cursor: pointer;
++  font-size: 13px;
++}
++.next-item:hover {
++  border-color: #409eff;
++  color: #409eff;
++}
++.todo-item {
++  border: 1px solid #ebeef5;
++  border-radius: 6px;
++  padding: 14px;
++  text-align: center;
++  cursor: pointer;
++}
++.todo-item.empty {
++  cursor: default;
++  opacity: 0.55;
++}
++.todo-item:not(.empty):hover {
++  border-color: #409eff;
++}
++.todo-label {
++  font-size: 12px;
++  color: #909399;
++  margin-bottom: 6px;
++}
++.todo-count {
++  font-size: 24px;
++  font-weight: 600;
++  color: #e6a23c;
++}
++.todo-count.empty {
++  color: #c0c4cc;
++}
++</style>
+
+### diff -- frontend/src/views/DocumentsView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/DocumentsView.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/DocumentsView.vue	2026-11-29 12:23:29
+@@ -16,11 +16,6 @@
+       >
+         <el-button type="primary" :loading="uploading">上传文档</el-button>
+       </el-upload>
+-      <el-input v-model="genPrefix" placeholder="接口前缀，如 /sys" clearable style="width: 170px" />
+-      <el-select v-model="genMethod" placeholder="方法" clearable style="width: 105px">
+-        <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
+-      </el-select>
+-      <el-input-number v-model="genLimit" :min="0" :max="5000" controls-position="right" style="width: 130px" />
+       <el-button @click="loadDocuments">刷新</el-button>
+       <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL；（图片需视觉模型）</span>
+     </div>
+@@ -37,8 +32,46 @@
+       <el-table-column label="操作" width="340" fixed="right">
+         <template #default="{ row }">
+           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
+-          <el-button v-if="['openapi', 'api_markdown'].includes(row.doc_type)" link type="primary" :loading="generatingId === row.id" @click="generatePoints(row)">生成测试点</el-button>
+-          <el-button v-if="['openapi', 'api_markdown'].includes(row.doc_type)" link type="primary" :loading="generatingId === row.id" @click="generateCases(row)">生成用例</el-button>
++          <el-popover
++            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
++                        placement="left"
++            width="280"
++            trigger="click"
++          >
++            <template #reference>
++              <el-button link type="primary" :loading="generatingId === row.id">生成测试点</el-button>
++            </template>
++            <div class="gen-params">
++              <div class="gen-params-title">接口测试点生成参数</div>
++              <el-input v-model="genPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
++              <el-select v-model="genMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
++                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
++              </el-select>
++              <el-input-number v-model="genLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
++              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
++              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generatePoints(row)">开始生成</el-button>
++            </div>
++          </el-popover>
++          <el-popover
++            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
++                        placement="left"
++            width="280"
++            trigger="click"
++          >
++            <template #reference>
++              <el-button link type="primary" :loading="generatingId === row.id">生成用例</el-button>
++            </template>
++            <div class="gen-params">
++              <div class="gen-params-title">接口用例生成参数</div>
++              <el-input v-model="genPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
++              <el-select v-model="genMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
++                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
++              </el-select>
++              <el-input-number v-model="genLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
++              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
++              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
++            </div>
++          </el-popover>
+           <el-button link type="primary" @click="reparse(row)">重新解析</el-button>
+           <el-button link type="danger" @click="remove(row)">删除</el-button>
+         </template>
+@@ -72,7 +105,7 @@
+ <script setup lang="ts">
+ import { ElMessage, ElMessageBox } from "element-plus";
+ import { onMounted, ref, watch } from "vue";
+-import { useRoute } from "vue-router";
++import { useRoute, useRouter } from "vue-router";
+ 
+ import {
+   deleteDocument,
+@@ -90,6 +123,7 @@
+ import { formatDateTime } from "@/utils/datetime";
+ 
+ const route = useRoute();
++const router = useRouter();
+ const projects = ref<Project[]>([]);
+ const projectId = ref<number | null>(null);
+ const docTypeHint = ref("");
+@@ -138,17 +172,67 @@
+   uploading.value = true;
+   try {
+     const result = (await uploadDocument(form)) as Record<string, any>;
+-    ElMessage.success(
+-      result?.doc_type === "api_markdown"
+-        ? `接口文档解析完成：识别 ${result?.specs ?? 0} 个接口，可生成测试点/用例`
+-        : "上传成功",
+-    );
+     await loadDocuments();
++    await guideAfterUpload(result);
+   } finally {
+     uploading.value = false;
+   }
+ }
+ 
++async function guideAfterUpload(result: Record<string, any>) {
++  const docType = result?.doc_type;
++  const specs = Number(result?.specs || 0);
++  if (docType === "openapi" || docType === "api_markdown") {
++    if (specs > 0) {
++      let confirmed = false;
++      try {
++        await ElMessageBox.confirm(`接口文档解析完成，识别 ${specs} 个接口。是否现在生成接口测试点？`, "上传成功", {
++          type: "success",
++          confirmButtonText: "生成测试点",
++          cancelButtonText: "稍后",
++        });
++        confirmed = true;
++      } catch {
++        /* 用户取消 */
++      }
++      if (confirmed) {
++        const row = documents.value.find((item) => item.id === result.document_id);
++        if (row) {
++          try {
++            await generatePoints(row);
++          } catch {
++            /* 失败已由全局拦截器提示 */
++          }
++        }
++      }
++    } else {
++      ElMessage.success("上传成功（未解析出接口）");
++    }
++    return;
++  }
++  if (!docType || !result?.document_id) {
++    ElMessage.success("上传成功");
++    return;
++  }
++  let confirmed = false;
++  try {
++    await ElMessageBox.confirm("上传成功。是否现在进行 AI 需求分析？", "上传成功", {
++      type: "success",
++      confirmButtonText: "去分析",
++      cancelButtonText: "稍后",
++    });
++    confirmed = true;
++  } catch {
++    /* 用户取消 */
++  }
++  if (confirmed) {
++    router.push({
++      path: "/requirements",
++      query: { project_id: String(projectId.value ?? 0), document_id: String(result.document_id) },
++    });
++  }
++}
++
+ async function openVersions(row: DocumentItem) {
+   currentDoc.value = row;
+   selected.value = null;
+@@ -224,3 +308,16 @@
+   await loadDocuments();
+ });
+ </script>
++
++<style scoped>
++.gen-params {
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++}
++.gen-params-title {
++  font-weight: 600;
++  font-size: 13px;
++  margin-bottom: 2px;
++}
++</style>
+
+### diff -- frontend/src/views/RequirementsView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/RequirementsView.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/RequirementsView.vue	2026-11-29 12:23:12
+@@ -2,6 +2,7 @@
+   <div class="page">
+     <div class="toolbar">
+       <el-select v-model="projectId" placeholder="选择项目" style="width: 200px">
++        <el-option label="全部项目" :value="0" />
+         <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+       </el-select>
+       <el-select v-model="documentId" placeholder="选择文档" clearable style="width: 240px">
+@@ -143,6 +144,7 @@
+ <script setup lang="ts">
+ import { ElMessage, ElMessageBox } from "element-plus";
+ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
++import { useRoute, useRouter } from "vue-router";
+ 
+ import { listProjectDocuments, type DocumentItem } from "@/api/documents";
+ import { getJob } from "@/api/jobs";
+@@ -160,11 +162,13 @@
+   type Requirement,
+ } from "@/api/requirements";
+ 
++const route = useRoute();
++const router = useRouter();
+ const projects = ref<Project[]>([]);
+ const documents = ref<DocumentItem[]>([]);
+ const projectId = ref<number | null>(null);
+ const documentId = ref<number | null>(null);
+-const reviewStatus = ref("");
++const reviewStatus = ref(typeof route.query.review_status === "string" ? route.query.review_status : "");
+ const requirements = ref<Requirement[]>([]);
+ const selection = ref<Requirement[]>([]);
+ const loading = ref(false);
+@@ -237,27 +241,32 @@
+ async function loadProjects() {
+   const page = await listProjects({ page: 1, size: 500 });
+   projects.value = page.items;
+-  projectId.value = page.items[0]?.id || null;
++  const queryProjectId = route.query.project_id;
++  if (queryProjectId !== undefined) {
++    const value = Number(queryProjectId);
++    projectId.value = value === 0 ? 0 : page.items.some((item) => item.id === value) ? value : page.items[0]?.id || null;
++  } else {
++    projectId.value = page.items[0]?.id || null;
++  }
+ }
+ 
+ async function loadDocuments() {
+-  documentId.value = null;
+   if (!projectId.value) {
+     documents.value = [];
++    documentId.value = null;
+     return;
+   }
+   documents.value = await listProjectDocuments(projectId.value);
++  const queryDocumentId = route.query.document_id;
++  const target = queryDocumentId !== undefined ? Number(queryDocumentId) : null;
++  documentId.value = target && documents.value.some((item) => item.id === target) ? target : null;
+ }
+ 
+ async function loadRequirements() {
+-  if (!projectId.value) {
+-    requirements.value = [];
+-    return;
+-  }
+   loading.value = true;
+   try {
+     const page = await listRequirements({
+-      project_id: projectId.value,
++      project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
+       document_id: documentId.value || undefined,
+       review_status: reviewStatus.value || undefined,
+       page: 1,
+@@ -489,6 +498,50 @@
+ watch(documentId, loadRequirements);
+ watch(reviewStatus, loadRequirements);
+ 
++watch([projectId, documentId, reviewStatus], () => {
++  const query: Record<string, string> = {};
++  if (projectId.value !== null) {
++    query.project_id = String(projectId.value);
++  }
++  if (documentId.value) {
++    query.document_id = String(documentId.value);
++  }
++  if (reviewStatus.value) {
++    query.review_status = reviewStatus.value;
++  }
++  const current = route.query;
++  const same =
++    (current.project_id ?? undefined) === query.project_id &&
++    (current.document_id ?? undefined) === query.document_id &&
++    (current.review_status ?? undefined) === query.review_status;
++  if (!same) {
++    router.replace({ query });
++  }
++});
++
++watch(
++  () => route.query,
++  () => {
++    const q = route.query;
++    let nextProject: number | null = null;
++    if (q.project_id !== undefined) {
++      const value = Number(q.project_id);
++      nextProject = value === 0 ? 0 : projects.value.some((item) => item.id === value) ? value : projectId.value;
++    }
++    if (nextProject !== projectId.value) {
++      projectId.value = nextProject;
++    }
++    const nextReviewStatus = typeof q.review_status === "string" ? q.review_status : "";
++    if (nextReviewStatus !== reviewStatus.value) {
++      reviewStatus.value = nextReviewStatus;
++    }
++    const nextDocument = q.document_id !== undefined ? Number(q.document_id) : null;
++    if (nextDocument !== documentId.value && (nextDocument === null || documents.value.some((item) => item.id === nextDocument))) {
++      documentId.value = nextDocument;
++    }
++  },
++);
++
+ onMounted(async () => {
+   await loadProjects();
+   await loadDocuments();
+
+### diff -- frontend/src/views/TestpointsView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/TestpointsView.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/TestpointsView.vue	2026-11-29 12:23:15
+@@ -2,6 +2,7 @@
+   <div class="page">
+     <div class="toolbar">
+       <el-select v-model="projectId" placeholder="选择项目" style="width: 180px">
++        <el-option label="全部项目" :value="0" />
+         <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+       </el-select>
+       <el-select v-model="requirementId" placeholder="选择需求" clearable style="width: 240px">
+@@ -139,7 +140,7 @@
+ <script setup lang="ts">
+ import { ElMessage, ElMessageBox } from "element-plus";
+ import { onMounted, onUnmounted, ref, watch } from "vue";
+-import { useRouter } from "vue-router";
++import { useRoute, useRouter } from "vue-router";
+ 
+ import { getJob } from "@/api/jobs";
+ import { listProjects, type Project } from "@/api/projects";
+@@ -157,11 +158,14 @@
+   type TestPointDetail,
+ } from "@/api/testpoints";
+ 
++const router = useRouter();
++const route = useRoute();
++
+ const projects = ref<Project[]>([]);
+ const requirements = ref<Requirement[]>([]);
+ const projectId = ref<number | null>(null);
+ const requirementId = ref<number | null>(null);
+-const reviewStatus = ref("");
++const reviewStatus = ref(typeof route.query.review_status === "string" ? route.query.review_status : "");
+ const points = ref<TestPoint[]>([]);
+ const selection = ref<TestPoint[]>([]);
+ const page = ref(1);
+@@ -176,7 +180,6 @@
+ const editVisible = ref(false);
+ const editForm = ref<any>({ id: 0, title: "", expected_behavior: "", category: "", priority: "P1", review_status: "draft" });
+ 
+-const router = useRouter();
+ const caseJobId = ref<number | null>(null);
+ const caseJobStatus = ref("");
+ const caseJobProgress = ref(0);
+@@ -209,28 +212,33 @@
+ async function loadProjects() {
+   const page = await listProjects({ page: 1, size: 500 });
+   projects.value = page.items;
+-  projectId.value = page.items[0]?.id || null;
++  const queryProjectId = route.query.project_id;
++  if (queryProjectId !== undefined) {
++    const value = Number(queryProjectId);
++    projectId.value = value === 0 ? 0 : page.items.some((item) => item.id === value) ? value : page.items[0]?.id || null;
++  } else {
++    projectId.value = page.items[0]?.id || null;
++  }
+ }
+ 
+ async function loadRequirements() {
+-  requirementId.value = null;
+   if (!projectId.value) {
+     requirements.value = [];
++    requirementId.value = null;
+     return;
+   }
+   const page = await listRequirements({ project_id: projectId.value, page: 1, size: 500 });
+   requirements.value = page.items;
++  const queryRequirementId = route.query.requirement_id;
++  const target = queryRequirementId !== undefined ? Number(queryRequirementId) : null;
++  requirementId.value = target && page.items.some((item) => item.id === target) ? target : null;
+ }
+ 
+ async function loadPoints() {
+-  if (!projectId.value) {
+-    points.value = [];
+-    return;
+-  }
+   loading.value = true;
+   try {
+     const result = await listTestpoints({
+-      project_id: projectId.value,
++      project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
+       requirement_id: requirementId.value || undefined,
+       review_status: reviewStatus.value || undefined,
+       page: page.value,
+@@ -438,6 +446,53 @@
+   loadPoints();
+ });
+ 
++watch([projectId, requirementId, reviewStatus], () => {
++  const query: Record<string, string> = {};
++  if (projectId.value !== null) {
++    query.project_id = String(projectId.value);
++  }
++  if (requirementId.value) {
++    query.requirement_id = String(requirementId.value);
++  }
++  if (reviewStatus.value) {
++    query.review_status = reviewStatus.value;
++  }
++  const current = route.query;
++  const same =
++    (current.project_id ?? undefined) === query.project_id &&
++    (current.requirement_id ?? undefined) === query.requirement_id &&
++    (current.review_status ?? undefined) === query.review_status;
++  if (!same) {
++    router.replace({ query });
++  }
++});
++
++watch(
++  () => route.query,
++  () => {
++    const q = route.query;
++    let nextProject: number | null = null;
++    if (q.project_id !== undefined) {
++      const value = Number(q.project_id);
++      nextProject = value === 0 ? 0 : projects.value.some((item) => item.id === value) ? value : projectId.value;
++    }
++    if (nextProject !== projectId.value) {
++      projectId.value = nextProject;
++    }
++    const nextReviewStatus = typeof q.review_status === "string" ? q.review_status : "";
++    if (nextReviewStatus !== reviewStatus.value) {
++      reviewStatus.value = nextReviewStatus;
++    }
++    const nextRequirement = q.requirement_id !== undefined ? Number(q.requirement_id) : null;
++    if (
++      nextRequirement !== requirementId.value &&
++      (nextRequirement === null || requirements.value.some((item) => item.id === nextRequirement))
++    ) {
++      requirementId.value = nextRequirement;
++    }
++  },
++);
++
+ onMounted(async () => {
+   await loadProjects();
+   await loadRequirements();
+
+### diff -- frontend/src/views/TestcasesView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/ux1-baseline/TestcasesView.vue	2026-11-29 12:16:26
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/TestcasesView.vue	2026-11-29 12:23:22
+@@ -2,6 +2,7 @@
+   <div class="page">
+     <div class="toolbar">
+       <el-select v-model="projectId" placeholder="选择项目" style="width: 180px">
++        <el-option label="全部项目" :value="0" />
+         <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+       </el-select>
+       <el-select v-model="caseType" placeholder="用例类型" clearable style="width: 150px">
+@@ -129,7 +130,7 @@
+ <script setup lang="ts">
+ import { ElMessage, ElMessageBox } from "element-plus";
+ import { onMounted, ref, watch } from "vue";
+-import { useRoute } from "vue-router";
++import { useRoute, useRouter } from "vue-router";
+ 
+ import { listProjects, type Project } from "@/api/projects";
+ import { listRequirements, type Requirement } from "@/api/requirements";
+@@ -147,6 +148,7 @@
+ } from "@/api/testcases";
+ 
+ const route = useRoute();
++const router = useRouter();
+ const projects = ref<Project[]>([]);
+ const projectId = ref<number | null>(null);
+ const caseType = ref((route.query.case_type as string) || "functional");
+@@ -175,11 +177,13 @@
+ async function loadProjects() {
+   const page = await listProjects({ page: 1, size: 500 });
+   projects.value = page.items;
+-  const queryProjectId = route.query.project_id ? Number(route.query.project_id) : null;
+-  projectId.value =
+-    queryProjectId && page.items.some((item) => item.id === queryProjectId)
+-      ? queryProjectId
+-      : page.items[0]?.id || null;
++  const q = route.query.project_id;
++  if (q !== undefined) {
++    const value = Number(q);
++    projectId.value = value === 0 ? 0 : page.items.some((item) => item.id === value) ? value : page.items[0]?.id || null;
++  } else {
++    projectId.value = page.items[0]?.id || null;
++  }
+ }
+ 
+ async function loadRequirements() {
+@@ -195,14 +199,10 @@
+ }
+ 
+ async function loadCases() {
+-  if (!projectId.value) {
+-    cases.value = [];
+-    return;
+-  }
+   loading.value = true;
+   try {
+     const result = await listTestcases({
+-      project_id: projectId.value,
++      project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
+       test_point_id: testPointId.value || undefined,
+       requirement_id: requirementId.value || undefined,
+       case_type: caseType.value || undefined,
+@@ -295,11 +295,11 @@
+ }
+ 
+ async function exportExcel() {
+-  if (!projectId.value) return;
++  if (projectId.value === null) return;
+   exporting.value = true;
+   try {
+     const result = await exportTestcasesExcel({
+-      project_id: projectId.value,
++      project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
+       output: "storage/exports/testcases.xlsx",
+       statuses: ["approved"],
+       case_type: caseType.value || "functional",
+@@ -317,8 +317,72 @@
+ watch(projectId, async () => {
+   requirementId.value = null;
+   await loadRequirements();
++});
++
++watch([projectId, caseType, status, requirementId, testPointId], () => {
++  const query: Record<string, string> = {};
++  if (projectId.value !== null) {
++    query.project_id = String(projectId.value);
++  }
++  if (caseType.value) {
++    query.case_type = caseType.value;
++  }
++  if (status.value) {
++    query.status = status.value;
++  }
++  if (requirementId.value) {
++    query.requirement_id = String(requirementId.value);
++  }
++  if (testPointId.value) {
++    query.test_point_id = String(testPointId.value);
++  }
++  const current = route.query;
++  const same =
++    (current.project_id ?? undefined) === query.project_id &&
++    (current.case_type ?? undefined) === query.case_type &&
++    (current.status ?? undefined) === query.status &&
++    (current.requirement_id ?? undefined) === query.requirement_id &&
++    (current.test_point_id ?? undefined) === query.test_point_id;
++  if (!same) {
++    router.replace({ query });
++  }
+ });
+ 
++watch(
++  () => route.query,
++  () => {
++    const q = route.query;
++    let nextProject: number | null = null;
++    if (q.project_id !== undefined) {
++      const value = Number(q.project_id);
++      nextProject = value === 0 ? 0 : projects.value.some((item) => item.id === value) ? value : projectId.value;
++    }
++    if (nextProject !== projectId.value) {
++      projectId.value = nextProject;
++      requirementId.value = null;
++    }
++    const nextCaseType = typeof q.case_type === "string" ? q.case_type : "functional";
++    if (nextCaseType !== caseType.value) {
++      caseType.value = nextCaseType;
++    }
++    const nextStatus = typeof q.status === "string" ? q.status : "";
++    if (nextStatus !== status.value) {
++      status.value = nextStatus;
++    }
++    const nextRequirement = q.requirement_id !== undefined ? Number(q.requirement_id) : null;
++    if (
++      nextRequirement !== requirementId.value &&
++      (nextRequirement === null || requirements.value.some((item) => item.id === nextRequirement))
++    ) {
++      requirementId.value = nextRequirement;
++    }
++    const nextTestPoint = q.test_point_id !== undefined ? Number(q.test_point_id) : null;
++    if (nextTestPoint !== testPointId.value) {
++      testPointId.value = nextTestPoint;
++    }
++  },
++);
++
+ onMounted(async () => {
+   await loadProjects();
+   await loadRequirements();
+

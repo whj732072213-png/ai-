@@ -1,0 +1,37 @@
+# ---- 密钥与本地配置：绝不入库 ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- 运行期数据 ----
+backend/storage/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+backend/.hypothesis/
+backend/.pytest_cache/
+**/__pycache__/
+*.py[cod]
+
+# ---- Python 虚拟环境 ----
+backend/.venv/
+.venv/
+
+# ---- 前端 ----
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# ---- 派生产物 ----
+*.tar.gz
+
+# ---- IDE / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

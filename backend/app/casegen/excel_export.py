@@ -1,0 +1,110 @@
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.casegen.exporter import _safe_output
+from app.models import Requirement, TestCase, TestPoint
+
+COLUMNS = [
+    ("用例编号", 14),
+    ("标题", 36),
+    ("项目", 18),
+    ("模块", 18),
+    ("关联需求", 24),
+    ("关联测试点", 24),
+    ("用例类型", 12),
+    ("优先级", 10),
+    ("前置条件", 30),
+    ("测试步骤", 40),
+    ("测试数据", 30),
+    ("预期结果", 36),
+    ("审核状态", 12),
+    ("创建时间", 20),
+    ("更新时间", 20),
+]
+
+
+def _safe_cell(value) -> str:
+    """防公式注入：以 = + - @ 开头的文本加前缀，避免 Excel 将内容当公式执行。"""
+    text = value if isinstance(value, str) else str(value)
+    if text.startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def export_cases_excel(
+    db: Session,
+    *,
+    project_id: int | None = None,
+    output: str,
+    statuses: tuple[str, ...] = ("approved",),
+    case_type: str = "functional",
+) -> dict:
+    base_filter = (
+        TestCase.deleted_at.is_(None),
+        TestCase.case_type == case_type,
+        TestCase.status.in_(statuses),
+    )
+    # 已失效的用例不进入交付 Excel，但仍统计出来告知用户
+    skipped_stale = db.query(TestCase).filter(*base_filter, TestCase.stale.is_(True)).count()
+    query = db.query(TestCase).filter(
+        *base_filter,
+        or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
+    )
+    if project_id:
+        query = query.filter(TestCase.project_id == project_id)
+    cases = query.order_by(TestCase.id).all()
+
+    # 预加载关联映射：避免每导出行 2 次查询（N+1），同时过滤软删
+    point_ids = {case.test_point_id for case in cases if case.test_point_id}
+    requirement_ids = {case.requirement_id for case in cases if case.requirement_id}
+    points_map = {
+        point.id: point
+        for point in db.query(TestPoint)
+        .filter(TestPoint.id.in_(point_ids or [0]), TestPoint.deleted_at.is_(None))
+        .all()
+    }
+    requirements_map = {
+        requirement.id: requirement
+        for requirement in db.query(Requirement)
+        .filter(Requirement.id.in_(requirement_ids or [0]), Requirement.deleted_at.is_(None))
+        .all()
+    }
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "测试用例"
+    for index, (name, width) in enumerate(COLUMNS, start=1):
+        cell = sheet.cell(row=1, column=index, value=name)
+        cell.font = Font(bold=True)
+        sheet.column_dimensions[cell.column_letter].width = width
+
+    for row_index, case in enumerate(cases, start=2):
+        point = points_map.get(case.test_point_id)
+        requirement = requirements_map.get(case.requirement_id)
+        values = [
+            f"TC-{case.id}",
+            case.name,
+            str(case.project_id or ""),
+            case.module_name or (point.module_name if point else ""),
+            requirement.title if requirement else "",
+            point.title if point else "",
+            case.case_type or "",
+            case.level or "",
+            "\n".join(case.preconditions or []),
+            "\n".join(str(step) for step in (case.steps or [])),
+            str(case.test_data or ""),
+            case.expected_result or "",
+            case.status or "",
+            case.created_at.strftime("%Y-%m-%d %H:%M:%S") if case.created_at else "",
+            case.updated_at.strftime("%Y-%m-%d %H:%M:%S") if case.updated_at else "",
+        ]
+        for column_index, value in enumerate(values, start=1):
+            cell = sheet.cell(row=row_index, column=column_index, value=_safe_cell(value))
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+    output_path = _safe_output(output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(output_path)
+    return {"output": str(output_path), "count": len(cases), "skipped_stale": skipped_stale}

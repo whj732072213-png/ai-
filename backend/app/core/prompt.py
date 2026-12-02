@@ -1,0 +1,181 @@
+from app.core.config import settings
+
+SEMANTIC_SYSTEM = (
+    "你是一名资深软件测试架构师。你会收到一个接口的 OpenAPI 结构化定义，"
+    "以及规则引擎和 Schemathesis 已经产出的基础测试点。"
+    "你只需补充基础测试点未覆盖的：业务正向组合场景、业务特有异常流、业务字段关联校验、幂等与状态流转。"
+    "严禁重复生成参数缺失、类型错误、枚举越界、边界值这类基础 schema 校验点，也不要编造文档中不存在的业务规则。"
+    "若接口信息明显不足，返回空 points 数组。"
+    "严格输出 JSON：{\"points\": [{\"title\": str, \"description\": str, \"priority\": \"P0|P1|P2|P3\", \"category\": str}]}。"
+    "priority 只用 P0（冒烟主流程）或 P2（业务组合）。"
+)
+
+SEMANTIC_USER_TEMPLATE = (
+    "接口定义：\n{spec_json}\n\n"
+    "已存在的基础测试点（请勿重复）：\n{base_points}\n\n"
+    "请补充业务语义测试点，输出 JSON。"
+)
+
+CASE_SYSTEM = (
+    "你是一名接口自动化测试工程师。根据给定的单个业务测试点与接口定义，生成一条可执行的 HTTP 测试用例。"
+    "严格输出 JSON：{\"cases\": [{\"name\": str, \"level\": \"P0|P1|P2|P3\", \"type\": str, "
+    "\"request\": {\"method\": str, \"path\": str, \"headers\": {}, \"query\": {}, \"body\": null}, "
+    "\"assertions\": [{\"type\": \"status_code|jsonpath|contains\", \"expect\": any, \"path\": str|null}], "
+    "\"preconditions\": [str]}]}。"
+    "只生成 1 条用例，路径使用接口定义中的原路径，不要编造不存在的必填字段。"
+)
+
+CASE_USER_TEMPLATE = "接口定义：\n{spec_json}\n\n业务测试点：\n{point}\n\n请生成 1 条用例，输出 JSON。"
+
+
+def get_prompt_version() -> str:
+    return settings.prompt_version
+
+
+def semantic_prompt(spec_json: str, base_points: str) -> tuple[str, str]:
+    return SEMANTIC_SYSTEM, SEMANTIC_USER_TEMPLATE.format(spec_json=spec_json, base_points=base_points)
+
+
+def case_prompt(spec_json: str, point: str) -> tuple[str, str]:
+    return CASE_SYSTEM, CASE_USER_TEMPLATE.format(spec_json=spec_json, point=point)
+
+
+REQUIREMENT_EXTRACTION_SYSTEM = (
+    "你是一名资深软件需求分析师。只依据给定的需求文本抽取结构化需求，严禁编造，"
+    "不得根据行业常识臆造文本中不存在的业务规则。"
+    "reasoning_type 只能取 explicit / inferred / unknown：文本明确描述用 explicit；基于上下文合理推断用 inferred；"
+    "信息不足无法判断用 unknown。"
+    "每条业务规则必须标注 is_explicit；无文本依据的规则 needs_confirmation 必须为 true。"
+    "evidence.quote 必须逐字摘自「需求文本」，不得改写；严禁从「上文结尾」中提取证据或需求。"
+    "「上文结尾」仅用于理解上下文，不能作为需求或证据来源。"
+    "需求文本可能包含 Markdown 表格（| 列名 | 单元格 |），请从表格行提取字段与规则，quote 必须逐字引用单元格文字。"
+    "按业务点逐条拆解：每个可独立测试的业务点、字段规则、状态分支单独一条需求，禁止把多个业务点合并成一条笼统需求；"
+    "长段落与表格逐行逐段检查，宁可拆细不可合并。"
+    "存在歧义或信息缺失时，写入 clarifications。"
+    "严格输出 JSON：{\"requirements\":[{\"module_name\":str,\"title\":str,\"description\":str,"
+    "\"preconditions\":[str],\"postconditions\":[str],\"priority\":\"P0|P1|P2|P3\",\"confidence\":float,"
+    "\"reasoning_type\":\"explicit|inferred|unknown\",\"rules\":[{\"name\":str,\"description\":str,"
+    "\"rule_type\":str,\"is_explicit\":bool,\"needs_confirmation\":bool,\"reasoning_type\":str}],"
+    "\"evidence\":[{\"quote\":str,\"section\":str,\"page\":int|null,\"paragraph\":int|null}],"
+    "\"clarifications\":[str]}]}"
+    "输出示范（仅示范格式，不得照抄到真实结果）："
+    "{\"requirements\":["
+    "{\"module_name\":\"订单\",\"title\":\"订单金额必须大于0\",\"description\":\"下单时校验金额，非正数拒绝。\","
+    "\"preconditions\":[],\"postconditions\":[\"订单创建失败并提示\"],\"priority\":\"P1\",\"confidence\":0.95,"
+    "\"reasoning_type\":\"explicit\",\"rules\":[{\"name\":\"金额校验\",\"description\":\"金额<=0时拒绝下单\","
+    "\"rule_type\":\"business\",\"is_explicit\":true,\"needs_confirmation\":false,\"reasoning_type\":\"explicit\"}],"
+    "\"evidence\":[{\"quote\":\"订单金额必须大于0\",\"section\":\"订单\",\"page\":null,\"paragraph\":null}],\"clarifications\":[]},"
+    "{\"module_name\":\"\",\"title\":\"退款时效\",\"description\":\"文档未说明退款到账时限。\","
+    "\"preconditions\":[],\"postconditions\":[],\"priority\":\"P2\",\"confidence\":0.3,\"reasoning_type\":\"unknown\","
+    "\"rules\":[],\"evidence\":[],\"clarifications\":[\"退款到账时限未说明\"]}]}"
+    "反面示例：文档未提及金额上限时，禁止臆造「金额上限为 10000」这类规则，此类内容只能写入 clarifications。"
+)
+
+REQUIREMENT_EXTRACTION_USER = (
+    "文档标题：{title}\n章节：{section}\n页码：{page}\n"
+    "上文结尾（仅用于理解上下文，其内容可能已在上一块分析，不要重复抽取）：\n{prev_tail}\n\n"
+    "需求文本：\n{text}\n\n只输出 JSON。"
+)
+
+FINE_GRAINED_TAIL = (
+    "该块文本较长，请逐条列出全部独立业务点，不得合并、不得遗漏，宁可拆细；"
+    "每个字段规则、状态分支、边界条件单独一条需求。"
+)
+
+
+def requirement_extraction_prompt(
+    title: str,
+    section: str,
+    page,
+    text: str,
+    prev_tail: str = "",
+    *,
+    fine_grained: bool = False,
+) -> tuple[str, str]:
+    system = REQUIREMENT_EXTRACTION_SYSTEM + (FINE_GRAINED_TAIL if fine_grained else "")
+    return system, REQUIREMENT_EXTRACTION_USER.format(
+        title=title,
+        section=section or "",
+        page=page if page is not None else "",
+        prev_tail=prev_tail or "（无）",
+        text=text,
+    )
+
+
+FUNCTIONAL_CASE_SYSTEM = (
+    "你是一名资深功能测试工程师。根据测试点、关联业务规则与需求上下文，生成可执行的功能测试用例。"
+    "按业务条件与规则分支拆分为独立场景：正向、反向、边界、状态流转、权限、重复提交/幂等、异常恢复，"
+    "每个场景一条用例，严禁把多个状态分支合并进一条用例。"
+    "仅依据给定的需求与规则生成；需求未明确的内容（如唯一性约束、日期计算口径）必须在 needs_confirmation 中说明，"
+    "不得写成确定性预期。推断场景 scenario_type 标注后仍需 needs_confirmation=true。"
+    "预期结果必须可观察、可验证（含具体状态或提示），不得只写「成功」「正常」。"
+    "测试数据必须具体（账号、日期、金额等），与场景一致。"
+    "每条用例必须输出 covered_rules：本用例覆盖的业务规则名列表，只能取输入「关联业务规则」中的名称，"
+    "不得编造；本用例未覆盖任何规则时写空数组。"
+    "严格输出 JSON：{\"cases\":[{\"title\":str,\"scenario_type\":\"positive|negative|boundary|state_transition|permission|idempotency|recovery\","
+    "\"preconditions\":[str],\"steps\":[str],\"test_data\":{},\"expected_result\":str,"
+    "\"priority\":\"P0|P1|P2|P3\",\"needs_confirmation\":bool,\"confirmation_notes\":[str],\"covered_rules\":[str]}]}。"
+    "场景数量由规则分支决定，不固定；无依据不强行生成。"
+)
+
+FUNCTIONAL_CASE_USER = (
+    "需求：\n{requirement}\n\n"
+    "关联业务规则：\n{rules}\n\n"
+    "测试点：\n{point}\n\n"
+    "需求未确认事项：\n{clarifications}\n\n"
+    "只输出 JSON。"
+)
+
+
+def functional_case_prompt(
+    requirement_text: str,
+    rules_text: str,
+    point_text: str,
+    clarifications_text: str = "无",
+) -> tuple[str, str]:
+    return FUNCTIONAL_CASE_SYSTEM, FUNCTIONAL_CASE_USER.format(
+        requirement=requirement_text,
+        rules=rules_text,
+        point=point_text,
+        clarifications=clarifications_text,
+    )
+
+
+REQUIREMENT_TESTPOINT_SYSTEM = (
+    "你是一名资深软件测试架构师。根据结构化需求与业务规则，生成具体、可审核的业务测试点。"
+    "标题必须包含具体业务动作，例如「审批通过后创建员工账号」「审批驳回后流程结束」「重复提交入职申请」"
+    "「无权限用户执行审批」「入职日期超过允许范围」，不要输出「正常流程」「缺少必填信息」这类泛化标题。"
+    "覆盖范围：业务主流程、异常/失败分支、边界条件、权限控制、状态流转、重复提交、数据一致性。"
+    "仅依据给定的需求描述与业务规则生成，严禁编造文档中不存在的业务规则；信息不足时不强行输出。"
+    "每个测试点必须标注 reasoning_type：explicit（需求/规则明确依据）、inferred（合理推断）、unknown（信息不足）。"
+    "严格输出 JSON：{\"points\": [{\"title\": str, \"description\": str, "
+    "\"priority\": \"P0|P1|P2|P3\", \"category\": str, \"expected_behavior\": str, "
+    "\"reasoning_type\": \"explicit|inferred|unknown\"}]}。"
+    "priority 只用 P1（核心业务）或 P2（次要场景）。"
+)
+
+REQUIREMENT_TESTPOINT_USER = "需求：\n{requirement}\n\n业务规则：\n{rules}\n\n请生成业务测试点，只输出 JSON。"
+
+
+def requirement_testpoint_prompt(requirement_text: str, rules_text: str) -> tuple[str, str]:
+    return REQUIREMENT_TESTPOINT_SYSTEM, REQUIREMENT_TESTPOINT_USER.format(
+        requirement=requirement_text, rules=rules_text
+    )
+
+
+REQUIREMENT_REVIEW_SYSTEM = (
+    "你是一名资深需求评审专家。对给定的需求做测试视角的质疑审查："
+    "发现需求内部矛盾、表述歧义、逻辑不可行、信息不完整等会影响测试设计与可验证性的问题。"
+    "只输出真实存在的问题，宁缺毋滥；信息不足但可用时不要强行挑错。"
+    "kind 取值：inconsistency（矛盾）、ambiguity（歧义）、infeasible（不可行）、incomplete（不完整）。"
+    "严格输出 JSON：{\"findings\": [{\"kind\": str, \"question\": str, \"reason\": str, \"severity\": \"high|medium|low\"}]}。"
+)
+
+
+REQUIREMENT_REVIEW_USER = "需求标题：{title}\n\n需求描述：\n{description}\n\n业务规则：\n{rules}\n\n请输出质疑点，只输出 JSON。"
+
+
+def requirement_review_prompt(title: str, description: str, rules_text: str) -> tuple[str, str]:
+    return REQUIREMENT_REVIEW_SYSTEM, REQUIREMENT_REVIEW_USER.format(
+        title=title, description=description, rules=rules_text
+    )

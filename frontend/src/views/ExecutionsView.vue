@@ -1,0 +1,312 @@
+<template>
+  <div class="page">
+    <div class="toolbar">
+      <el-select v-model="environmentId" placeholder="选择执行环境（可选）" clearable style="width: 240px">
+        <el-option v-for="item in environments" :key="item.id" :label="`${item.name} · ${item.base_url}`" :value="item.id" />
+      </el-select>
+      <el-select v-model="levels" placeholder="优先级（可选）" multiple clearable style="width: 220px">
+        <el-option v-for="level in ['P0', 'P1', 'P2', 'P3']" :key="level" :label="level" :value="level" />
+      </el-select>
+      <el-button type="primary" :loading="running" @click="run">开始执行</el-button>
+      <el-button :loading="exporting" title="导出全部已通过的接口用例为 pytest 脚本" @click="exportScripts">导出 pytest 脚本（已通过接口用例）</el-button>
+      <el-button @click="load">刷新</el-button>
+      <span class="muted">执行在后台进行（最长约 10 分钟），本页自动轮询进度</span>
+    </div>
+
+    <el-progress
+      v-if="running && execProgress.total > 0"
+      :percentage="execProgress.percent"
+      :stroke-width="10"
+      style="margin-bottom: 12px"
+    >
+      <template #default>
+        <span class="muted">执行中：{{ execProgress.done }}/{{ execProgress.total }} 条用例已出结果</span>
+      </template>
+    </el-progress>
+
+    <el-alert v-if="runResult" :title="runResult" type="success" show-icon :closable="true" style="margin-bottom: 12px" />
+
+    <el-table :data="executions" v-loading="loading" size="small">
+      <el-table-column prop="id" label="ID" width="70" />
+      <el-table-column prop="name" label="执行名称" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="environment_name" label="环境" width="130" />
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag size="small" :type="executionStatusType(row.status)">{{ executionStatusLabel(row.status) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="total" label="总数" width="70" />
+      <el-table-column prop="passed" label="通过" width="70" />
+      <el-table-column prop="failed" label="失败" width="70" />
+      <el-table-column label="开始时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
+        </el-table-column>
+      <el-table-column label="操作" width="100" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-empty v-if="!loading && executions.length === 0" description="暂无执行记录：先配置环境并确保有已通过的接口用例" />
+    <el-pagination
+      v-if="total > pageSize"
+      v-model:current-page="page"
+      v-model:page-size="pageSize"
+      :total="total"
+      layout="prev, pager, next, total"
+      style="margin-top: 12px; justify-content: flex-end"
+      @current-change="load"
+      @size-change="onSizeChange"
+    />
+
+    <el-drawer v-model="detailVisible" :title="`执行详情 · #${current?.id || ''}`" size="70%">
+      <template v-if="detail">
+        <el-descriptions :column="3" border size="small" style="margin-bottom: 12px">
+          <el-descriptions-item label="状态">{{ executionStatusLabel(detail.execution.status) }}</el-descriptions-item>
+          <el-descriptions-item label="通过">{{ detail.execution.passed }}</el-descriptions-item>
+          <el-descriptions-item label="失败">{{ detail.execution.failed }}</el-descriptions-item>
+          <el-descriptions-item label="Allure 报告" :span="3">
+            <code>{{ detail.execution.allure_dir || "无" }}</code>
+            <div class="muted">本地执行 <code>allure serve 该目录</code> 可查看报告</div>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-table :data="detail.results" size="small">
+          <el-table-column prop="case_id" label="用例" width="70" />
+          <el-table-column label="结果" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="resultStatusType(row.status)">{{ resultStatusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="level" label="等级" width="70" />
+          <el-table-column prop="duration_ms" label="耗时(ms)" width="100" />
+          <el-table-column prop="error_message" label="错误信息" min-width="200" show-overflow-tooltip />
+          <el-table-column label="快照" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="showSnapshot(row)">查看</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
+
+    <el-dialog v-model="snapshotVisible" :title="`请求/响应快照 · 用例 #${snapshotRow?.case_id}`" width="640px">
+      <h4>请求</h4>
+      <pre class="json">{{ JSON.stringify(snapshotRow?.request_snapshot || {}, null, 2) }}</pre>
+      <h4>响应</h4>
+      <pre class="json">{{ JSON.stringify(snapshotRow?.response_snapshot || {}, null, 2) }}</pre>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ElMessage } from "element-plus";
+import { onMounted, onUnmounted, ref } from "vue";
+
+import { formatDateTime } from "@/utils/datetime";
+import { executionStatusLabel, executionStatusType } from "@/utils/labels";
+import { listEnvironments, type Environment } from "@/api/environments";
+import {
+  createExecution,
+  exportPytestScript,
+  getExecution,
+  listExecutions,
+  type ExecutionDetail,
+  type ExecutionResult,
+  type ExecutionSummary,
+} from "@/api/executions";
+
+const environments = ref<Environment[]>([]);
+const environmentId = ref<number | null>(null);
+const levels = ref<string[]>([]);
+const executions = ref<ExecutionSummary[]>([]);
+const page = ref(1);
+const pageSize = ref(20);
+const total = ref(0);
+const loading = ref(false);
+const running = ref(false);
+const exporting = ref(false);
+const runResult = ref("");
+
+const detailVisible = ref(false);
+const detail = ref<ExecutionDetail | null>(null);
+const current = ref<ExecutionSummary | null>(null);
+const snapshotVisible = ref(false);
+const snapshotRow = ref<ExecutionResult | null>(null);
+const execProgress = ref({ done: 0, total: 0, percent: 0 });
+let execPollTimer: number | null = null;
+
+function stopExecPolling() {
+  if (execPollTimer !== null) {
+    clearInterval(execPollTimer);
+    execPollTimer = null;
+  }
+}
+
+function pollExecution(executionId: number) {
+  stopExecPolling();
+  execProgress.value = { done: 0, total: 0, percent: 0 };
+  let failures = 0;
+  const startedAt = Date.now();
+  // 超时上限按用例数动态放大：后端 = 用例数 × (请求超时 30s + 5s) + 120s，前端对齐再留余量
+  let capMs = 660_000;
+  execPollTimer = window.setInterval(async () => {
+    if (Date.now() - startedAt > capMs) {
+      // 超过动态上限仍未收敛视为异常
+      stopExecPolling();
+      running.value = false;
+      ElMessage.error(`执行超过 ${Math.round(capMs / 60_000)} 分钟仍未完成，已停止等待，请稍后刷新查看结果`);
+      await load();
+      return;
+    }
+    try {
+      const detailData = await getExecution(executionId);
+      failures = 0;
+      const execution = detailData.execution;
+      const done = (detailData.results || []).length;
+      capMs = Math.max(660_000, (execution.total || 0) * 37_000 + 120_000);
+      execProgress.value = {
+        done,
+        total: execution.total || 0,
+        percent: execution.total > 0 ? Math.min(99, Math.round((done * 100) / execution.total)) : 0,
+      };
+      if (execution.status !== "running") {
+        stopExecPolling();
+        running.value = false;
+        await load();
+        if (execution.status === "failed") {
+          ElMessage.error("执行失败，请打开详情查看错误");
+          return;
+        }
+        runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}`;
+        const row = executions.value.find((item) => item.id === executionId);
+        if (row) {
+          await openDetail(row);
+        }
+      }
+    } catch {
+      failures += 1;
+      if (failures >= 3) {
+        stopExecPolling();
+        running.value = false;
+        ElMessage.error("执行状态获取失败，请刷新页面后重新查看");
+      }
+    }
+  }, 2000);
+}
+
+const resultStatusMap: Record<string, { label: string; type: string }> = {
+  passed: { label: "通过", type: "success" },
+  failed: { label: "失败", type: "danger" },
+  error: { label: "错误", type: "danger" },
+  skipped: { label: "跳过", type: "info" },
+};
+
+function resultStatusLabel(status: string): string {
+  return resultStatusMap[status]?.label || status || "-";
+}
+function resultStatusType(status: string): string {
+  return resultStatusMap[status]?.type || "info";
+}
+
+async function loadEnvironments() {
+  try {
+    environments.value = await listEnvironments();
+  } catch {
+    /* 已由全局 axios 拦截器提示 */
+  }
+}
+
+function onSizeChange() {
+  page.value = 1;
+  load();
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    const result = await listExecutions({ page: page.value, size: pageSize.value });
+    executions.value = result.items;
+    total.value = result.total;
+  } catch {
+    /* 已由全局 axios 拦截器提示 */
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function run() {
+  if (running.value) return;
+  running.value = true;
+  runResult.value = "";
+  try {
+    const result = await createExecution({
+      environment_id: environmentId.value || null,
+      levels: levels.value.length ? levels.value : null,
+      wait: false,
+    });
+    if (result.status === "running" && result.execution_id) {
+      ElMessage.success(`执行已开始（后台）：共 ${result.total} 条用例`);
+      page.value = 1;
+      await load();
+      pollExecution(result.execution_id);
+      return;
+    }
+    // 同步兜底（wait 路径）
+    if (result.status === "failed") {
+      ElMessage.error("执行失败，请打开详情查看错误");
+    } else {
+      runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}`;
+    }
+    running.value = false;
+    page.value = 1;
+    await load();
+    if (result.execution_id) {
+      const row = executions.value.find((item) => item.id === result.execution_id);
+      if (row) {
+        await openDetail(row);
+      }
+    }
+  } catch {
+    running.value = false;
+    ElMessage.error("执行失败，请查看后端日志");
+  }
+}
+
+async function openDetail(row: ExecutionSummary) {
+  current.value = row;
+  try {
+    detail.value = await getExecution(row.id);
+    detailVisible.value = true;
+  } catch {
+    /* 已由全局 axios 拦截器提示 */
+  }
+}
+
+function showSnapshot(row: ExecutionResult) {
+  snapshotRow.value = row;
+  snapshotVisible.value = true;
+}
+
+async function exportScripts() {
+  exporting.value = true;
+  try {
+    const result = await exportPytestScript({
+      output: "storage/exports/exported_tests.py",
+      environment_id: environmentId.value || null,
+    });
+    ElMessage.success(`已导出 ${result.cases} 条到 ${result.output}`);
+  } catch {
+    /* 已由全局 axios 拦截器提示 */
+  } finally {
+    exporting.value = false;
+  }
+}
+
+onMounted(async () => {
+  await loadEnvironments();
+  await load();
+});
+
+onUnmounted(stopExecPolling);
+</script>

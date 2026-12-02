@@ -1,0 +1,168 @@
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.models  # noqa: F401
+from app.casegen.functional import FunctionalCase, FunctionalCaseResult, generate_cases_for_points
+from app.core.db import Base
+from app.core.llm_client import LLMGenerationError
+from app.models import Requirement, TestCase, TestCaseVersion, TestPoint
+
+
+def _session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)()
+
+
+def _seed_point(db):
+    requirement = Requirement(document_id=1, module_name="员工管理", title="员工入职审批", fingerprint="req-2")
+    db.add(requirement)
+    db.flush()
+    point = TestPoint(
+        requirement_id=requirement.id,
+        module_name="员工管理",
+        title="员工入职审批 正常流程",
+        description="正常提交入职申请",
+        source="requirement",
+        category="positive",
+        priority="P1",
+        expected_behavior="审批通过后创建账号",
+        review_status="draft",
+        fingerprint="point-2",
+    )
+    db.add(point)
+    db.commit()
+    return point
+
+
+def _canned(*args, **kwargs):
+    return (
+        FunctionalCaseResult(
+            cases=[
+                FunctionalCase(
+                    title="正常入职并创建账号",
+                    preconditions=["主管已登录"],
+                    steps=["提交入职申请", "主管审批通过", "检查账号创建"],
+                    test_data={"name": "张三"},
+                    expected_result="审批通过后账号创建成功",
+                    priority="P1",
+                )
+            ]
+        ),
+        False,
+    )
+
+
+def test_generate_functional_case_and_regenerate(monkeypatch):
+    monkeypatch.setattr("app.casegen.functional.call_structured", _canned)
+    db = _session()
+    point = _seed_point(db)
+
+    stats = generate_cases_for_points(db, [point.id])
+    assert stats["inserted"] == 1
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    assert case.case_type == "functional"
+    assert case.steps and len(case.steps) == 3
+    assert case.expected_result
+    assert db.query(TestCaseVersion).filter(TestCaseVersion.case_id == case.id).count() == 1
+
+    case.status = "approved"
+    case.locked = True
+    db.commit()
+    second = generate_cases_for_points(db, [point.id])
+    assert second["skipped_protected"] == 1
+    db.expire_all()
+    assert db.get(TestCase, case.id).name == "正常入职并创建账号"
+
+
+def test_regenerate_defers_needs_review_case(monkeypatch):
+    calls = {"n": 0}
+
+    def canned(*args, **kwargs):
+        calls["n"] += 1
+        result_text = "审批通过后账号创建成功" if calls["n"] == 1 else "改版后的预期结果"
+        return (
+            FunctionalCaseResult(
+                cases=[
+                    FunctionalCase(
+                        title="正常入职并创建账号",
+                        preconditions=["主管已登录"],
+                        steps=["提交入职申请"],
+                        test_data={},
+                        expected_result=result_text,
+                        priority="P1",
+                    )
+                ]
+            ),
+            False,
+        )
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", canned)
+    db = _session()
+    point = _seed_point(db)
+
+    stats = generate_cases_for_points(db, [point.id])
+    assert stats["inserted"] == 1
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    case.status = "needs_review"
+    case.review_reason = "human_review"
+    db.commit()
+
+    second = generate_cases_for_points(db, [point.id])
+    assert second["inserted"] == 0
+    assert second["updated"] == 0
+    assert second["deferred"] == 1
+    db.expire_all()
+    reloaded = db.get(TestCase, case.id)
+    assert reloaded.expected_result == "审批通过后账号创建成功"
+    assert reloaded.status == "needs_review"
+    assert reloaded.review_reason == "human_review"
+
+
+def test_functional_case_cache_key_tracks_content(monkeypatch):
+    captured: list[str | None] = []
+
+    def canned(*args, **kwargs):
+        captured.append(kwargs.get("operation_id"))
+        return (
+            FunctionalCaseResult(
+                cases=[
+                    FunctionalCase(
+                        title="正常入职并创建账号",
+                        preconditions=["主管已登录"],
+                        steps=["提交入职申请"],
+                        test_data={},
+                        expected_result="审批通过后账号创建成功",
+                        priority="P1",
+                    )
+                ]
+            ),
+            False,
+        )
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", canned)
+    db = _session()
+    point = _seed_point(db)
+
+    generate_cases_for_points(db, [point.id])
+    point.description = "描述已更新（需求依据变化）"
+    db.commit()
+    generate_cases_for_points(db, [point.id])
+
+    assert len(captured) == 2
+    assert captured[0] != captured[1]
+    assert captured[0].endswith(f":{point.id}")
+    assert captured[1].endswith(f":{point.id}")
+
+
+def test_generation_failure_does_not_persist(monkeypatch):
+    def boom(*args, **kwargs):
+        raise LLMGenerationError("bad json")
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", boom)
+    db = _session()
+    point = _seed_point(db)
+    stats = generate_cases_for_points(db, [point.id])
+    assert stats["failed"] == 1
+    assert db.query(TestCase).count() == 0

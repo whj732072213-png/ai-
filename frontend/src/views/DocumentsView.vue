@@ -1,0 +1,530 @@
+<template>
+  <div class="page">
+    <div class="toolbar">
+      <el-select v-model="projectId" placeholder="选择项目" style="width: 240px">
+        <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+      </el-select>
+      <el-select v-model="docTypeHint" style="width: 200px">
+        <el-option label="自动识别" value="" />
+        <el-option label="接口文档(Markdown)" value="api" />
+      </el-select>
+      <el-upload
+        :show-file-list="false"
+        :http-request="handleUpload"
+        accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql"
+      >
+        <el-button type="primary" :loading="uploading">上传文档</el-button>
+      </el-upload>
+      <el-button @click="loadDocuments">刷新</el-button>
+      <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL；（图片需视觉模型）</span>
+    </div>
+
+    <el-table :data="documents" v-loading="loading" size="small">
+      <el-table-column prop="id" label="ID" width="70" />
+      <el-table-column prop="name" label="文档名称" min-width="200" show-overflow-tooltip />
+      <el-table-column label="类型" width="110">
+        <template #default="{ row }">{{ docTypeLabel(row.doc_type) }}</template>
+      </el-table-column>
+      <el-table-column prop="version" label="版本" width="80" />
+      <el-table-column label="大小" width="100">
+        <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
+      </el-table-column>
+      <el-table-column label="上传时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+      <el-table-column label="操作" width="340" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openVersions(row)">版本</el-button>
+          <el-popover
+            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
+            :ref="setPointPopover"
+            placement="left"
+            width="280"
+            trigger="click"
+            @show="resetPointParams"
+          >
+            <template #reference>
+              <el-button link type="primary" :loading="genJob?.docId === row.id && genJob?.kind === 'points'">生成测试点</el-button>
+            </template>
+            <div class="gen-params">
+              <div class="gen-params-title">接口测试点生成参数</div>
+              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
+              <el-input v-model="genPointPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
+              <el-select v-model="genPointMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
+              </el-select>
+              <el-input-number v-model="genPointLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
+              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
+              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generatePoints(row)">开始生成</el-button>
+            </div>
+          </el-popover>
+          <el-popover
+            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
+            :ref="setCasePopover"
+            placement="left"
+            width="280"
+            trigger="click"
+            @show="resetCaseParams"
+          >
+            <template #reference>
+              <el-button link type="primary" :loading="genJob?.docId === row.id && genJob?.kind === 'cases'">生成用例</el-button>
+            </template>
+            <div class="gen-params">
+              <div class="gen-params-title">接口用例生成参数</div>
+              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
+              <el-input v-model="genCasePrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
+              <el-select v-model="genCaseMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
+              </el-select>
+              <el-input-number v-model="genCaseLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
+              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
+              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
+            </div>
+          </el-popover>
+          <el-button link type="primary" @click="reparse(row)">重新解析</el-button>
+          <el-button link type="danger" @click="remove(row)">删除</el-button>
+          <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
+            <el-progress :percentage="genJob.progress" :stroke-width="6" />
+            <div class="muted">
+              {{ genJob.kind === "points" ? "测试点生成" : "用例生成" }}：{{ genJob.done }}/{{ genJob.total }} ·
+              已用时 {{ formatMs(genJob.elapsedMs) }} · 预计剩余 {{ formatMs(genJob.etaMs) }}
+            </div>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-empty v-if="!loading && documents.length === 0" description="暂无文档，先上传 PRD 或接口文档" />
+
+    <el-drawer v-model="drawerVisible" :title="`版本历史 · ${currentDoc?.name || ''}`" size="50%">
+      <el-table :data="versions" size="small">
+        <el-table-column prop="version" label="版本" width="80" />
+        <el-table-column prop="content_hash" label="内容指纹" min-width="220" show-overflow-tooltip />
+        <el-table-column label="时间" width="180">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="selectVersion(row)">查看</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="selected" style="margin-top: 16px">
+        <h4>诊断报告</h4>
+        <pre class="json">{{ JSON.stringify(selected.diagnosis || {}, null, 2) }}</pre>
+        <h4>解析结果</h4>
+        <pre class="json">{{ JSON.stringify(selected.parsed, null, 2) }}</pre>
+        <h4>原文</h4>
+        <pre class="json">{{ selected.raw }}</pre>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ElMessage, ElMessageBox } from "element-plus";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+
+import {
+  deleteDocument,
+  documentStats,
+  generateApiCases,
+  generateApiPoints,
+  getDocumentVersion,
+  listDocumentVersions,
+  listProjectDocuments,
+  reparseDocument,
+  uploadDocument,
+  type DocumentItem,
+} from "@/api/documents";
+import { listProjects, type Project } from "@/api/projects";
+import { getJob } from "@/api/jobs";
+import { formatDateTime } from "@/utils/datetime";
+import { docTypeLabel } from "@/utils/labels";
+
+const route = useRoute();
+const router = useRouter();
+const projects = ref<Project[]>([]);
+const projectId = ref<number | null>(null);
+const docTypeHint = ref("");
+const DEFAULT_GEN_LIMIT = 50;
+const genPointPrefix = ref("");
+const genPointMethod = ref("");
+const genPointLimit = ref<number>(DEFAULT_GEN_LIMIT);
+const genCasePrefix = ref("");
+const genCaseMethod = ref("");
+const genCaseLimit = ref<number>(DEFAULT_GEN_LIMIT);
+
+function resetPointParams() {
+  genPointPrefix.value = "";
+  genPointMethod.value = "";
+  genPointLimit.value = DEFAULT_GEN_LIMIT;
+}
+
+function resetCaseParams() {
+  genCasePrefix.value = "";
+  genCaseMethod.value = "";
+  genCaseLimit.value = DEFAULT_GEN_LIMIT;
+}
+const documents = ref<DocumentItem[]>([]);
+const loading = ref(false);
+const uploading = ref(false);
+const drawerVisible = ref(false);
+const versions = ref<Record<string, unknown>[]>([]);
+const selected = ref<Record<string, unknown> | null>(null);
+const currentDoc = ref<DocumentItem | null>(null);
+
+async function loadProjects() {
+  const page = await listProjects({ page: 1, size: 500 });
+  projects.value = page.items;
+  // 跳转统一用 project_id，保留旧键 projectId 兼容
+  const fromQuery = Number(route.query.project_id || route.query.projectId || 0);
+  projectId.value = fromQuery || page.items[0]?.id || null;
+}
+
+async function loadDocuments() {
+  if (!projectId.value) {
+    documents.value = [];
+    return;
+  }
+  loading.value = true;
+  try {
+    documents.value = await listProjectDocuments(projectId.value);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleUpload(options: any) {
+  if (!projectId.value) {
+    ElMessage.warning("请先选择项目");
+    options.onError?.(new Error("请先选择项目"));
+    return;
+  }
+  const form = new FormData();
+  form.append("file", options.file);
+  form.append("project_id", String(projectId.value));
+  if (docTypeHint.value === "api") {
+    form.append("doc_type_hint", "api");
+  }
+  uploading.value = true;
+  let result: Record<string, any>;
+  try {
+    result = (await uploadDocument(form)) as Record<string, any>;
+  } catch (error) {
+    uploading.value = false;
+    options.onError?.(error as Error);
+    return;
+  }
+  uploading.value = false;
+  await loadDocuments();
+  options.onSuccess?.(result);
+  try {
+    await guideAfterUpload(result);
+  } catch {
+    /* 引导失败不影响已完成的上传 */
+  }
+}
+
+async function guideAfterUpload(result: Record<string, any>) {
+  const docType = result?.doc_type;
+  const specs = Number(result?.specs || 0);
+  if (docType === "openapi" || docType === "api_markdown") {
+    if (specs > 0) {
+      let confirmed = false;
+      try {
+        await ElMessageBox.confirm(`接口文档解析完成，识别 ${specs} 个接口。是否现在生成接口测试点？`, "上传成功", {
+          type: "success",
+          confirmButtonText: "生成测试点",
+          cancelButtonText: "稍后",
+        });
+        confirmed = true;
+      } catch {
+        /* 用户取消 */
+      }
+      if (confirmed) {
+        const row = documents.value.find((item) => item.id === result.document_id);
+        if (row) {
+          try {
+            await generatePoints(row);
+          } catch {
+            /* 失败已由全局拦截器提示 */
+          }
+        }
+      }
+    } else {
+      ElMessage.success("上传成功（未解析出接口）");
+    }
+    return;
+  }
+  if (!docType || !result?.document_id) {
+    ElMessage.success("上传成功");
+    return;
+  }
+  let confirmed = false;
+  try {
+    await ElMessageBox.confirm("上传成功。是否现在进行 AI 需求分析？", "上传成功", {
+      type: "success",
+      confirmButtonText: "去分析",
+      cancelButtonText: "稍后",
+    });
+    confirmed = true;
+  } catch {
+    /* 用户取消 */
+  }
+  if (confirmed) {
+    router.push({
+      path: "/requirements",
+      query: { project_id: String(projectId.value ?? 0), document_id: String(result.document_id) },
+    });
+  }
+}
+
+async function openVersions(row: DocumentItem) {
+  currentDoc.value = row;
+  selected.value = null;
+  versions.value = await listDocumentVersions(row.id);
+  drawerVisible.value = true;
+}
+
+async function selectVersion(row: Record<string, unknown>) {
+  if (!currentDoc.value) {
+    return;
+  }
+  selected.value = await getDocumentVersion(currentDoc.value.id, Number(row.version));
+}
+
+async function reparse(row: DocumentItem) {
+  const result: any = await reparseDocument(row.id);
+  ElMessage.success(result.message || "重新解析完成");
+  await loadDocuments();
+}
+
+interface GenJobState {
+  docId: number;
+  kind: "points" | "cases";
+  jobId: number;
+  progress: number;
+  done: number;
+  total: number;
+  elapsedMs: number | null;
+  etaMs: number | null;
+  status: string;
+}
+
+const genJob = ref<GenJobState | null>(null);
+let genPollTimer: number | null = null;
+// 生成参数弹层：点击「开始生成」后自动关闭，方便直接看到行内进度条
+let activePointPopover: { hide: () => void } | null = null;
+let activeCasePopover: { hide: () => void } | null = null;
+const setPointPopover = (el: unknown) => {
+  activePointPopover = (el as { hide: () => void } | null) || null;
+};
+const setCasePopover = (el: unknown) => {
+  activeCasePopover = (el as { hide: () => void } | null) || null;
+};
+
+function formatMs(ms: number | null): string {
+  if (ms === null || ms === undefined || ms <= 0) return "估算中";
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  return `${Math.floor(totalSeconds / 60)} 分 ${totalSeconds % 60} 秒`;
+}
+
+function formatSize(bytes: number | null | undefined): string {
+  if (bytes == null || Number.isNaN(bytes)) return "-";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function stopGenPolling() {
+  if (genPollTimer !== null) {
+    clearInterval(genPollTimer);
+    genPollTimer = null;
+  }
+}
+
+async function pollGenJob() {
+  if (!genJob.value) return;
+  const jobId = genJob.value.jobId;
+  stopGenPolling();
+  let failures = 0;
+  genPollTimer = window.setInterval(async () => {
+    if (!genJob.value || genJob.value.jobId !== jobId) return;
+    try {
+      const job = await getJob(jobId);
+      failures = 0;
+      const result = job.result || {};
+      genJob.value.progress = job.progress ?? 0;
+      genJob.value.done = result.done ?? 0;
+      genJob.value.total = result.total ?? 0;
+      genJob.value.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
+      genJob.value.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
+      genJob.value.status = job.status;
+      if (job.status === "running" && job.is_stalled) {
+        stopGenPolling();
+        genJob.value = null;
+        ElMessage.error("生成任务已中断（后台进程可能已重启或平台被关闭），请重新生成");
+        return;
+      }
+      if (job.status === "succeeded" || job.status === "partial_succeeded" || job.status === "failed") {
+        stopGenPolling();
+        const kind = genJob.value.kind;
+        const docId = genJob.value.docId;
+        genJob.value = null;
+        if (job.status === "failed") {
+          ElMessage.error(`生成失败：${job.error || "未知错误"}`);
+          return;
+        }
+        const stats: any = result;
+        const partial = job.status === "partial_succeeded";
+        if (kind === "points") {
+          ElMessage[partial ? "warning" : "success"](
+            `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
+              stats.to_skip_protected || 0
+            }${partial ? "（部分失败，见错误明细）" : ""}`
+          );
+          const brief: any = await documentStats(docId);
+          ElMessage.info(
+            `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${
+              brief.points_by_source?.schemathesis || 0
+            } / LLM ${brief.points_by_source?.llm || 0}）`
+          );
+        } else if (partial) {
+          ElMessage.warning(
+            `用例生成（部分失败）：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，失败 ${
+              (stats.errors || []).length
+            } 条，请查看错误明细`
+          );
+        } else {
+          ElMessage.success(
+            `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
+          );
+        }
+        if (stats.llm_status === "unavailable") {
+          ElMessage.warning("LLM 不可用，本次仅产出规则/fuzz 测试点（已降级）");
+        }
+      }
+    } catch {
+      failures += 1;
+      if (failures >= 3) {
+        stopGenPolling();
+        genJob.value = null;
+        ElMessage.error("任务状态获取失败，请刷新页面后重新查看");
+      }
+    }
+  }, 2000);
+}
+
+async function generatePoints(row: DocumentItem) {
+  activePointPopover?.hide();
+  const result: any = await generateApiPoints(row.id, true, true, {
+    prefix: genPointPrefix.value || undefined,
+    method: genPointMethod.value || undefined,
+    limit: genPointLimit.value > 0 ? genPointLimit.value : undefined,
+    wait: false,
+  });
+  if (result.job_id) {
+    genJob.value = {
+      docId: row.id,
+      kind: "points",
+      jobId: result.job_id,
+      progress: 0,
+      done: 0,
+      total: 0,
+      elapsedMs: null,
+      etaMs: null,
+      status: "running",
+    };
+    await pollGenJob();
+    return;
+  }
+  // 同步返回兜底（wait 路径）
+  const stats = result.stats || result;
+  ElMessage.success(
+    `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
+  );
+  const brief: any = await documentStats(row.id);
+  ElMessage.info(
+    `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${brief.points_by_source?.schemathesis || 0} / LLM ${brief.points_by_source?.llm || 0}）`
+  );
+}
+
+async function generateCases(row: DocumentItem) {
+  activeCasePopover?.hide();
+  const result: any = await generateApiCases(row.id, true, {
+    prefix: genCasePrefix.value || undefined,
+    method: genCaseMethod.value || undefined,
+    limit: genCaseLimit.value > 0 ? genCaseLimit.value : undefined,
+    wait: false,
+  });
+  if (result.job_id) {
+    genJob.value = {
+      docId: row.id,
+      kind: "cases",
+      jobId: result.job_id,
+      progress: 0,
+      done: 0,
+      total: 0,
+      elapsedMs: null,
+      etaMs: null,
+      status: "running",
+    };
+    await pollGenJob();
+    return;
+  }
+  // 同步返回兜底（wait 路径）
+  const stats = result.stats || result;
+  ElMessage.success(
+    `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
+  );
+}
+
+async function remove(row: DocumentItem) {
+  let affected: Record<string, number> = {};
+  try {
+    const preview = await deleteDocument(row.id, false);
+    affected = (preview.affected as Record<string, number>) || {};
+  } catch {
+    return;
+  }
+  const detail =
+    `将删除文档「${row.name}」，同时整链软删除其需求 ${affected.requirements ?? 0} 条、` +
+    `测试点 ${affected.testpoints ?? 0} 条、用例 ${affected.testcases ?? 0} 条（含已审核资产，行数据不物理删除）。确认？`;
+  try {
+    await ElMessageBox.confirm(detail, "删除确认", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
+  } catch {
+    return;
+  }
+  await deleteDocument(row.id, true);
+  ElMessage.success("已删除");
+  await loadDocuments();
+}
+
+watch(projectId, loadDocuments);
+onMounted(async () => {
+  // projectId 由 loadProjects 赋值会触发 watch(projectId) → loadDocuments；
+  // 只在值未变化（无项目）时兜底显式加载，避免首屏重复请求
+  const before = projectId.value;
+  await loadProjects();
+  if (projectId.value === before) {
+    await loadDocuments();
+  }
+});
+onUnmounted(stopGenPolling);
+</script>
+
+<style scoped>
+.gen-params {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gen-params-title {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+</style>

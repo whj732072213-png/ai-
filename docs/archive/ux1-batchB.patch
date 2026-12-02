@@ -1,0 +1,307 @@
+### diff -- backend/app/testpoint/requirement_rules.py
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchB-baseline/requirement_rules.py	2026-11-29 22:35:21
++++ /Users/wanghongjian/Documents/autotest-platform/backend/app/testpoint/requirement_rules.py	2026-11-29 22:35:34
+@@ -64,6 +64,7 @@
+     rule_refs: list[dict] | None = None,
+     evidence: list[dict] | None = None,
+     reasoning_type: str = "explicit",
++    review_status: str = "draft",
+     source: str = "requirement",
+     sources: list[str] | None = None,
+ ) -> dict:
+@@ -79,7 +80,7 @@
+         "sources": sources or [source],
+         "priority": priority,
+         "category": category,
+-        "review_status": "draft",
++        "review_status": review_status,
+         "review_reason": None,
+         "prompt_version": "",
+         "extra": {},
+@@ -101,24 +102,38 @@
+     points: list[dict] = []
+     clarifications: list[str] = []
+ 
+-    points.append(
+-        _build(
+-            requirement,
+-            title=requirement.title,
+-            category="positive",
+-            priority="P1",
+-            expected=requirement.description or "按需求正常完成业务动作",
+-            description=f"正常业务主流程：{requirement.title}",
+-        )
++    has_explicit_rule = any(rule.is_explicit and not rule.needs_confirmation for rule in rules)
++    has_requirement_evidence = (
++        db.query(Evidence)
++        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id)
++        .first()
++        is not None
+     )
++    if requirement.description and (has_explicit_rule or has_requirement_evidence):
++        points.append(
++            _build(
++                requirement,
++                title=requirement.title,
++                category="positive",
++                priority="P1",
++                expected=requirement.description,
++                description=f"正常业务主流程：{requirement.title}",
++                reasoning_type="explicit" if has_requirement_evidence else "inferred",
++            )
++        )
++    else:
++        clarifications.append(
++            f"需求「{requirement.title}」缺少明确的业务动作/可观察结果或已确认规则，暂不生成正向主流程测试点，请补充后重新生成"
++        )
+ 
+     for rule in rules:
+         text = f"{rule.name or ''} {rule.description or ''}"
+         evidence = _rule_evidence(db, rule)
+-        refs = [{"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit)}]
+-        reasoning = "explicit" if rule.is_explicit else "inferred"
++        refs = [{"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}]
++        reasoning = "explicit" if rule.is_explicit and not rule.needs_confirmation else "inferred"
++        review_status = "needs_review" if rule.needs_confirmation else "draft"
+ 
+-        if rule.rule_type == "data" or any(hint in text for hint in REQUIRED_FIELD_HINTS):
++        if any(hint in text for hint in REQUIRED_FIELD_HINTS):
+             points.append(
+                 _build(
+                     requirement,
+@@ -130,6 +145,7 @@
+                     rule_refs=refs,
+                     evidence=evidence,
+                     reasoning_type=reasoning,
++                    review_status=review_status,
+                 )
+             )
+             continue
+@@ -151,6 +167,7 @@
+                     rule_refs=refs,
+                     evidence=evidence,
+                     reasoning_type=reasoning,
++                    review_status=review_status,
+                 )
+             )
+ 
+@@ -189,12 +206,15 @@
+             continue
+         priority = item.priority if item.priority in {"P0", "P1", "P2", "P3"} else "P2"
+         category = item.category or "business"
+-        reasoning = item.reasoning_type or "inferred"
++        reasoning = item.reasoning_type if item.reasoning_type in ("explicit", "inferred", "unknown") else "inferred"
++        review_status = "needs_review" if reasoning == "unknown" else "draft"
+         refs: list[dict] = []
+         for rule in rules:
+             rule_text = f"{rule.name or ''} {rule.description or ''}"
+             if rule.name and (rule.name in title or title in rule.name or any(part in rule_text for part in title.split("，")[:2] if part in rule_text)):
+-                refs.append({"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit)})
++                refs.append(
++                    {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
++                )
+                 break
+         points.append(
+             {
+@@ -208,7 +228,7 @@
+                 "sources": ["llm"],
+                 "priority": priority,
+                 "category": category,
+-                "review_status": "draft",
++                "review_status": review_status,
+                 "review_reason": None,
+                 "prompt_version": "",
+                 "extra": {},
+
+### diff -- backend/app/casegen/functional.py
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchB-baseline/functional.py	2026-11-29 22:35:21
++++ /Users/wanghongjian/Documents/autotest-platform/backend/app/casegen/functional.py	2026-11-29 22:35:39
+@@ -197,6 +197,13 @@
+         return [], {"status": "skipped", "error_code": "point_rejected", "safe_message": "测试点已驳回，不允许生成用例", "retryable": False}
+     if point.stale:
+         return [], {"status": "skipped", "error_code": "point_stale", "safe_message": "测试点已过期，请先重新分析", "retryable": False}
++    if point.reasoning_type == "unknown":
++        return [], {
++            "status": "skipped",
++            "error_code": "point_unknown",
++            "safe_message": "测试点依据信息不足（unknown），请补充确认后再生成用例",
++            "retryable": False,
++        }
+     if point.review_status == "needs_review":
+         return [], {"status": "skipped", "error_code": "point_needs_review", "safe_message": "测试点待复核，不允许正式生成", "retryable": False}
+ 
+@@ -225,17 +232,19 @@
+         }
+ 
+     rows: list[dict] = []
++    has_unconfirmed_rule = any(rule.needs_confirmation for rule in rules)
+     for case in result.cases:
++        row = _case_row(point, case, rules, evidence)
+         if not case.steps or not (case.expected_result or "").strip():
+-            rows.append(
+-                {
+-                    **_case_row(point, case, rules, evidence),
+-                    "status": "needs_review",
+-                    "review_reason": "incomplete",
+-                }
+-            )
+-            continue
+-        rows.append(_case_row(point, case, rules, evidence))
++            row["status"] = "needs_review"
++            row["review_reason"] = "incomplete"
++        if has_unconfirmed_rule:
++            if row.get("reasoning_type") == "explicit":
++                row["reasoning_type"] = "inferred"
++            if row.get("status") != "needs_review":
++                row["status"] = "needs_review"
++                row["review_reason"] = row.get("review_reason") or "unconfirmed_rule"
++        rows.append(row)
+     return rows, {"status": "ok", "error_code": "", "safe_message": "", "retryable": True}
+ 
+ 
+
+### diff -- backend/tests/test_testpoint_quality.py
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchB-baseline/test_testpoint_quality.py	2026-11-29 22:35:21
++++ /Users/wanghongjian/Documents/autotest-platform/backend/tests/test_testpoint_quality.py	2026-11-29 22:36:20
+@@ -157,7 +157,12 @@
+ 
+ def test_semantic_dedup_merges_sources(monkeypatch):
+     db = _session()
+-    requirement = _requirement(db, "员工入职申请", "员工提交入职申请。")
++    requirement = _requirement(
++        db,
++        "员工入职申请",
++        "员工提交入职申请。",
++        rules=[{"name": "审批通过后创建员工账号", "description": "审批通过后创建账号", "rule_type": "state"}],
++    )
+     monkeypatch.setattr(
+         requirement_rules,
+         "_llm_points",
+@@ -271,3 +276,46 @@
+     assert stats["rules_total"] == 2
+     assert stats["rules_covered"] >= 1
+     assert stats["rules_covered"] + stats["rules_uncovered"] == 2
++
++
++def test_no_basis_no_positive_point(monkeypatch):
++    db = _session()
++    requirement = _requirement(db, "员工请假申请", "员工请假申请功能。")
++    monkeypatch.setattr(requirement_rules, "_llm_points", lambda *a, **k: ([], {"status": "unavailable", "error": "x"}))
++    stats = requirement_rules.regenerate_for_requirement(db, requirement.id, use_llm=True)
++    points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
++    assert all(point.title != "员工请假申请" for point in points)
++    assert any("正向主流程" in item for item in stats["clarifications"])
++
++
++def test_data_rule_without_required_not_negative(monkeypatch):
++    db = _session()
++    requirement = _requirement(
++        db,
++        "身份证校验",
++        "用户填写身份证。",
++        rules=[{"name": "身份证格式18位", "description": "身份证需符合 18 位格式规则", "rule_type": "data"}],
++    )
++    monkeypatch.setattr(requirement_rules, "_llm_points", lambda *a, **k: ([], {"status": "unavailable", "error": "x"}))
++    requirement_rules.regenerate_for_requirement(db, requirement.id, use_llm=True)
++    points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
++    assert all("缺少必填" not in point.title for point in points), "data 格式规则不得等同于必填规则"
++
++
++def test_unconfirmed_rule_marks_point_needs_review(monkeypatch):
++    db = _session()
++    requirement = _requirement(
++        db,
++        "审批功能",
++        "系统提供审批功能。",
++        rules=[{"name": "审批通过创建账号", "description": "需要确认审批规则", "rule_type": "state", "is_explicit": False}],
++    )
++    rule = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).first()
++    rule.needs_confirmation = True
++    db.commit()
++    monkeypatch.setattr(requirement_rules, "_llm_points", lambda *a, **k: ([], {"status": "unavailable", "error": "x"}))
++    requirement_rules.regenerate_for_requirement(db, requirement.id, use_llm=True)
++    rule_points = [point for point in db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all() if point.rule_refs]
++    assert rule_points
++    assert all(point.review_status == "needs_review" for point in rule_points)
++    assert all(point.reasoning_type == "inferred" for point in rule_points)
+
+### diff -- backend/tests/test_requirement_testpoints.py
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchB-baseline/test_requirement_testpoints.py	2026-11-29 22:35:21
++++ /Users/wanghongjian/Documents/autotest-platform/backend/tests/test_requirement_testpoints.py	2026-11-29 22:36:35
+@@ -167,3 +167,17 @@
+     assert len(normal) == 1
+     assert set(normal[0].sources) == {"requirement", "llm"}
+     assert len(points) == stats["inserted"]
++
++
++def test_llm_unknown_point_marked_needs_review(monkeypatch):
++    db = _session()
++    requirement = _seed(db)
++    content = (
++        '{"points": [{"title": "某业务场景", "priority": "P2", "category": "business", '
++        '"expected_behavior": "x", "reasoning_type": "unknown"}]}'
++    )
++    _mock_llm(monkeypatch, content)
++    points, status = _llm_points(requirement, [])
++    assert status["status"] == "ok"
++    assert points[0]["reasoning_type"] == "unknown"
++    assert points[0]["review_status"] == "needs_review"
+
+### diff -- backend/tests/test_casegen_quality.py
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchB-baseline/test_casegen_quality.py	2026-11-29 22:35:21
++++ /Users/wanghongjian/Documents/autotest-platform/backend/tests/test_casegen_quality.py	2026-11-29 22:36:36
+@@ -440,3 +440,53 @@
+ 
+         assert captured["target"] is functional_casegen.run_generation_job
+         assert captured["args"] == (body["job_id"], [point_id])
++
++
++def test_generate_for_point_skips_unknown_reasoning():
++    from app.casegen.functional import generate_for_point
++
++    db = _session()
++    requirement = Requirement(document_id=1, title="需求", fingerprint="fp-unknown")
++    db.add(requirement)
++    db.flush()
++    point = TestPoint(
++        requirement_id=requirement.id, title="依据不足的测试点", source="llm",
++        reasoning_type="unknown", review_status="draft", fingerprint="fp-unknown-p",
++    )
++    db.add(point)
++    db.commit()
++    rows, info = generate_for_point(db, point)
++    assert rows == []
++    assert info["status"] == "skipped"
++    assert info["error_code"] == "point_unknown"
++
++
++def test_unconfirmed_rule_forces_needs_review(monkeypatch):
++    from app.casegen.functional import generate_for_point
++
++    monkeypatch.setattr("app.casegen.functional.call_structured", _ok_cases)
++    db = _session()
++    requirement = Requirement(document_id=1, title="需求", fingerprint="fp-uc")
++    db.add(requirement)
++    db.flush()
++    db.add(
++        BusinessRule(
++            requirement_id=requirement.id,
++            name="待确认规则",
++            description="需确认的规则",
++            needs_confirmation=True,
++            is_explicit=True,
++            fingerprint="fp-uc-r",
++        )
++    )
++    point = TestPoint(
++        requirement_id=requirement.id, title="测试点", source="requirement",
++        reasoning_type="inferred", review_status="draft", fingerprint="fp-uc-p",
++    )
++    db.add(point)
++    db.commit()
++    rows, info = generate_for_point(db, point)
++    assert info["status"] == "ok"
++    assert rows
++    assert all(row["status"] == "needs_review" for row in rows)
++    assert all(row["reasoning_type"] != "explicit" for row in rows)
+

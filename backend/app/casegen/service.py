@@ -1,0 +1,326 @@
+import json
+import time
+from datetime import datetime
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.casegen.generator import generate_for_point
+from app.core import fingerprint
+from app.core.eta import estimate_eta
+from app.models import AiJob, Document, TestCase, TestCaseVersion, TestPoint
+
+PROTECTED_STATUSES = {"approved", "rejected"}
+
+
+def _canonical(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _is_protected(case: TestCase) -> bool:
+    return bool(case.locked) or bool(case.manual_edited) or (case.status in PROTECTED_STATUSES)
+
+
+def _content(case: TestCase) -> dict:
+    return {"name": case.name, "request": case.request, "assertions": case.assertions, "level": case.level}
+
+
+def _candidate(row: dict) -> dict:
+    return {"name": row.get("name"), "request": row.get("request"), "assertions": row.get("assertions"), "level": row.get("level")}
+
+
+def _snapshot(case: TestCase) -> dict:
+    return {
+        "name": case.name,
+        "request": case.request,
+        "assertions": case.assertions,
+        "level": case.level,
+        "status": case.status,
+        "review_reason": case.review_reason,
+        "version": case.version,
+    }
+
+
+def generate_cases_and_store(
+    db: Session,
+    document: Document,
+    *,
+    use_llm: bool = True,
+    point_ids: list[int] | None = None,
+    dry_run: bool = False,
+    job_id: int | None = None,
+    prefix: str | None = None,
+    method: str | None = None,
+    limit: int | None = None,
+    progress_cb=None,
+) -> dict:
+    stats = {
+        "draft": 0,
+        "needs_review": 0,
+        "skipped": 0,
+        "skipped_rejected": 0,
+        "errors": [],
+        "total": 0,
+        "to_insert": 0,
+        "to_update": 0,
+        "to_skip_same": 0,
+        "to_skip_protected": 0,
+        "to_deferred": 0,
+        "to_stale": 0,
+        "dry_run": dry_run,
+    }
+    apis = list(document.specs)
+    if prefix:
+        apis = [api for api in apis if (api.path or "").startswith(prefix)]
+    if method:
+        apis = [api for api in apis if (api.method or "").lower() == method.lower()]
+    if limit and limit > 0:
+        apis = apis[:limit]
+    spec_ids = [api.id for api in apis]
+    if not spec_ids:
+        return stats
+
+    query = db.query(TestPoint).filter(
+        TestPoint.api_spec_id.in_(spec_ids),
+        TestPoint.stale.is_(False),
+        TestPoint.deleted_at.is_(None),
+    )
+    if point_ids:
+        query = query.filter(TestPoint.id.in_(point_ids))
+    all_points = query.all()
+    excluded = [point for point in all_points if point.review_status == "rejected"]
+    if excluded:
+        stats["skipped_rejected"] = len(excluded)
+        stats["errors"].extend(
+            {
+                "point_id": point.id,
+                "status": "skipped",
+                "error_code": "point_rejected",
+                "message": "测试点已驳回，不允许生成用例",
+                "retryable": False,
+            }
+            for point in excluded
+        )
+    points = [point for point in all_points if point.review_status != "rejected"]
+    if limit and limit > 0:
+        points = points[:limit]
+    if not points:
+        return stats
+
+    plans = [(point, generate_for_point(point, point.spec, use_llm=use_llm)) for point in points]
+
+    total_points = len(points)
+    processed = 0
+    for point, rows in plans:
+        if not rows:
+            stats["skipped"] += 1
+            processed += 1
+            if progress_cb is not None:
+                progress_cb(processed, total_points)
+            continue
+
+        seen: list[str] = []
+        for row in rows:
+            value = row.get("fingerprint")
+            if not value:
+                value = fingerprint.build(
+                    {
+                        "kind": "case",
+                        "point": point.id,
+                        "name": fingerprint.normalize_title(row.get("name", "")),
+                        "level": row.get("level", ""),
+                    }
+                )
+                row["fingerprint"] = value
+            row.setdefault("batch_id", point.batch_id or 0)
+            seen.append(value)
+
+            status = row.get("status", "draft")
+            stats[status] = stats.get(status, 0) + 1
+            stats["total"] += 1
+
+            existing = (
+                db.query(TestCase)
+                .filter(
+                    TestCase.test_point_id == point.id,
+                    TestCase.fingerprint == value,
+                    TestCase.deleted_at.is_(None),
+                )
+                .first()
+            )
+            if existing is None:
+                stats["to_insert"] += 1
+                if not dry_run:
+                    case = TestCase(**row)
+                    case.version = 1
+                    db.add(case)
+                    db.flush()
+                    db.add(
+                        TestCaseVersion(
+                            case_id=case.id,
+                            version=1,
+                            snapshot=_snapshot(case),
+                            change_source="ai",
+                            reason="generated",
+                        )
+                    )
+                continue
+
+            if _is_protected(existing):
+                stats["to_skip_protected"] += 1
+                continue
+            if _canonical(_content(existing)) == _canonical(_candidate(row)):
+                stats["to_skip_same"] += 1
+                if not dry_run and existing.stale:
+                    # 内容未变但已失效：本轮重新推导出它，视为复活
+                    existing.stale = False
+                continue
+            if (existing.status or "draft") in ("draft", "generated"):
+                stats["to_update"] += 1
+                if not dry_run:
+                    existing.version = (existing.version or 1) + 1
+                    existing.name = row["name"]
+                    existing.request = row["request"]
+                    existing.assertions = row["assertions"]
+                    existing.level = row["level"]
+                    existing.source_ref = row.get("source_ref", existing.source_ref)
+                    existing.batch_id = row.get("batch_id", existing.batch_id)
+                    existing.stale = False  # 重新生成复活失效资产
+                    db.flush()
+                    db.add(
+                        TestCaseVersion(
+                            case_id=existing.id,
+                            version=existing.version,
+                            snapshot=_snapshot(existing),
+                            change_source="ai",
+                            reason="regenerated",
+                        )
+                    )
+            else:
+                stats["to_deferred"] += 1
+                if not dry_run and existing.stale:
+                    existing.stale = False
+
+        if not dry_run and seen:
+            stale_query = db.query(TestCase).filter(
+                TestCase.test_point_id == point.id,
+                TestCase.deleted_at.is_(None),
+                ~TestCase.fingerprint.in_(seen),
+                or_(TestCase.locked.is_(False), TestCase.locked.is_(None)),
+                or_(TestCase.manual_edited.is_(False), TestCase.manual_edited.is_(None)),
+                ~TestCase.status.in_(["approved", "rejected"]),
+                or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
+            )
+            stats["to_stale"] += stale_query.update({TestCase.stale: True}, synchronize_session=False)
+        processed += 1
+        if progress_cb is not None:
+            progress_cb(processed, total_points)
+
+    if not dry_run:
+        db.commit()
+    return stats
+
+
+def finalize_generation_job(job: AiJob, stats: dict) -> None:
+    produced = int(stats.get("to_insert") or 0) + int(stats.get("to_update") or 0)
+    failed = len(stats.get("errors") or [])
+    if failed > 0 and produced == 0:
+        job.status = "failed"
+        job.error = "; ".join(
+            item.get("message") or item.get("error_code") or "生成失败"
+            for item in (stats.get("errors") or [])[:3]
+        ) or "全部生成失败"
+    elif failed > 0:
+        job.status = "partial_succeeded"
+    else:
+        job.status = "succeeded"
+    job.progress = 100
+    job.result = stats
+    job.finished_at = datetime.utcnow()
+
+
+def run_generation_job(
+    job_id: int,
+    document_id: int,
+    *,
+    use_llm: bool = True,
+    point_ids: list[int] | None = None,
+    prefix: str | None = None,
+    method: str | None = None,
+    limit: int | None = None,
+) -> None:
+    """后台线程执行接口用例生成：进度 + ETA 写入 AiJob，前端轮询。"""
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        document = db.get(Document, document_id)
+        if document is None or document.deleted_at is not None:
+            raise ValueError("document not found")
+        apis = list(document.specs)
+        if prefix:
+            apis = [api for api in apis if (api.path or "").startswith(prefix)]
+        if method:
+            apis = [api for api in apis if (api.method or "").lower() == method.lower()]
+        if limit and limit > 0:
+            apis = apis[:limit]
+        spec_ids = [api.id for api in apis]
+        query = db.query(TestPoint).filter(
+            TestPoint.api_spec_id.in_(spec_ids),
+            TestPoint.stale.is_(False),
+            TestPoint.deleted_at.is_(None),
+        )
+        if point_ids:
+            query = query.filter(TestPoint.id.in_(point_ids))
+        total = query.count()
+
+        def progress(done: int, phase_total: int) -> None:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
+            job.result = {
+                "stage": "generating",
+                "done": done,
+                "total": phase_total,
+                "elapsed_ms": elapsed_ms,
+                "avg_chunk_ms": int(elapsed_ms / done) if done > 0 else None,
+                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, "generating"),
+            }
+            db.commit()
+
+        stats = generate_cases_and_store(
+            db,
+            document,
+            use_llm=use_llm,
+            point_ids=point_ids,
+            job_id=job_id,
+            prefix=prefix,
+            method=method,
+            limit=limit,
+            progress_cb=progress,
+        )
+        finalize_generation_job(job, stats)
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        result = dict(stats)
+        result["stage"] = "done"
+        result["done"] = total
+        result["total"] = total
+        result["elapsed_ms"] = elapsed_ms
+        result["eta_ms"] = 0
+        job.result = result
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        if job is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.error = str(exc)[:500]
+                job.finished_at = datetime.utcnow()
+                db.commit()
+    finally:
+        db.close()

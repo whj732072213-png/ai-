@@ -1,0 +1,204 @@
+from types import SimpleNamespace
+
+from sqlalchemy import create_engine, func
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+import app.models  # noqa: F401
+from app.core import llm_client
+from app.core.db import Base
+from app.models import BusinessRule, Requirement, RequirementTestPoint, TestPoint
+from app.testpoint import requirement_rules
+from app.testpoint.requirement_rules import _llm_points, regenerate_for_requirement
+
+
+def _session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)()
+
+
+def _seed(db):
+    requirement = Requirement(
+        document_id=1,
+        module_name="员工管理",
+        title="员工入职审批",
+        description="审批通过后才能创建账号，存在状态流转，金额与长度有边界要求。",
+        priority="P1",
+        reasoning_type="explicit",
+        fingerprint="req-fp-1",
+    )
+    db.add(requirement)
+    db.flush()
+    db.add(
+        BusinessRule(
+            requirement_id=requirement.id,
+            name="审批通过后才能创建账号",
+            description="未审批通过不得创建",
+            rule_type="state",
+            is_explicit=True,
+            fingerprint="rule-fp-1",
+        )
+    )
+    db.commit()
+    return requirement
+
+
+def test_generate_requirement_testpoints_and_links():
+    db = _session()
+    requirement = _seed(db)
+
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=False)
+    assert stats["inserted"] >= 2
+
+    points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
+    assert len(points) == stats["inserted"]
+    assert all(point.api_spec_id is None for point in points)
+    assert all(point.source == "requirement" for point in points)
+    assert db.query(RequirementTestPoint).filter(RequirementTestPoint.requirement_id == requirement.id).count() == len(points)
+
+    duplicates = (
+        db.query(TestPoint.fingerprint, func.count(TestPoint.id))
+        .filter(TestPoint.requirement_id == requirement.id)
+        .group_by(TestPoint.fingerprint)
+        .having(func.count(TestPoint.id) > 1)
+        .all()
+    )
+    assert duplicates == []
+
+
+def test_regenerate_protects_and_dry_run():
+    db = _session()
+    requirement = _seed(db)
+    regenerate_for_requirement(db, requirement.id, use_llm=False)
+
+    protected = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).first()
+    protected.review_status = "approved"
+    protected.locked = True
+    db.commit()
+
+    second = regenerate_for_requirement(db, requirement.id, use_llm=False)
+    assert second["inserted"] == 0
+    assert second["skipped_protected"] >= 1
+
+    before = db.query(TestPoint).count()
+    preview = regenerate_for_requirement(db, requirement.id, use_llm=False, dry_run=True)
+    assert preview["dry_run"] is True
+    assert db.query(TestPoint).count() == before
+
+
+def test_regenerate_defers_needs_review_points():
+    """needs_review（人工待复核）测试点不能被重生成静默覆盖。"""
+    db = _session()
+    requirement = _seed(db)
+    regenerate_for_requirement(db, requirement.id, use_llm=False)
+    points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
+    for point in points:
+        point.review_status = "needs_review"
+        point.review_reason = "human_review"
+    db.commit()
+
+    second = regenerate_for_requirement(db, requirement.id, use_llm=False)
+    assert second["updated"] == 0
+    assert second["deferred"] == len(points)
+    db.expire_all()
+    for point in points:
+        reloaded = db.get(TestPoint, point.id)
+        assert reloaded.review_status == "needs_review"
+        assert reloaded.review_reason == "human_review"
+
+
+def _fake_llm_result(content: str):
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+    )
+
+
+def _mock_llm(monkeypatch, content: str):
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: _fake_llm_result(content)))
+    )
+    monkeypatch.setattr(llm_client, "_resolve_config", lambda: {"model": "m", "temperature": 0})
+    monkeypatch.setattr(llm_client, "_client", lambda config: client)
+    monkeypatch.setattr(llm_client, "get_cached", lambda key: None)
+    monkeypatch.setattr(llm_client, "set_cached", lambda key, response: None)
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
+
+
+def test_llm_points_generate_business_scenarios(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    content = (
+        '{"points": ['
+        '{"title": "审批通过后创建员工账号", "priority": "P1", "category": "state", "expected_behavior": "账号创建成功", "reasoning_type": "inferred"},'
+        '{"title": "审批驳回后流程结束", "priority": "P2", "category": "state", "expected_behavior": "流程终止", "reasoning_type": "inferred"}]}'
+    )
+    _mock_llm(monkeypatch, content)
+
+    points, status = _llm_points(requirement, [])
+    assert status["status"] == "ok"
+    assert len(points) == 2
+    assert all(point["source"] == "llm" for point in points)
+    assert all(point["requirement_id"] == requirement.id for point in points)
+    assert all(point["reasoning_type"] == "inferred" for point in points)
+    assert points[0]["title"] == "审批通过后创建员工账号"
+    assert points[0]["fingerprint"] != points[1]["fingerprint"]
+
+
+def test_regenerate_with_llm_merges_and_links(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    content = '{"points": [{"title": "审批通过后创建员工账号", "priority": "P1", "category": "state", "expected_behavior": "x", "reasoning_type": "inferred"}]}'
+    _mock_llm(monkeypatch, content)
+
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=True)
+    assert stats["inserted"] >= 3
+    sources = {point.source for point in db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()}
+    assert sources == {"requirement", "llm"}
+    linked = db.query(RequirementTestPoint).filter(RequirementTestPoint.requirement_id == requirement.id).count()
+    assert linked == stats["inserted"]
+
+
+def test_regenerate_with_llm_unavailable_falls_back(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    monkeypatch.setattr(
+        requirement_rules,
+        "call_structured",
+        lambda *a, **k: (_ for _ in ()).throw(llm_client.LLMUnavailableError("no key")),
+    )
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=True)
+    assert stats["llm"]["status"] == "unavailable"
+    assert stats["inserted"] >= 2
+    sources = {point.source for point in db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()}
+    assert sources == {"requirement"}
+
+
+def test_regenerate_dedup_between_llm_and_template(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    content = (
+        '{"points": [{"title": "员工入职审批", "priority": "P1", "category": "positive", "expected_behavior": "x", "reasoning_type": "explicit"}]}'
+    )
+    _mock_llm(monkeypatch, content)
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=True)
+    points = db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
+    normal = [point for point in points if point.title == "员工入职审批"]
+    assert len(normal) == 1
+    assert set(normal[0].sources) == {"requirement", "llm"}
+    assert len(points) == stats["inserted"]
+
+
+def test_llm_unknown_point_marked_needs_review(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    content = (
+        '{"points": [{"title": "某业务场景", "priority": "P2", "category": "business", '
+        '"expected_behavior": "x", "reasoning_type": "unknown"}]}'
+    )
+    _mock_llm(monkeypatch, content)
+    points, status = _llm_points(requirement, [])
+    assert status["status"] == "ok"
+    assert points[0]["reasoning_type"] == "unknown"
+    assert points[0]["review_status"] == "needs_review"

@@ -1,0 +1,155 @@
+import http from "./http";
+
+export interface Requirement {
+  id: number;
+  project_id: number | null;
+  document_id: number;
+  module_name: string;
+  title: string;
+  description: string;
+  priority: string;
+  confidence: number;
+  reasoning_type: string;
+  review_status: string;
+  locked: boolean;
+  manual_edited: boolean;
+  stale?: boolean;
+  superseded_by?: number | null;
+  document_name?: string;
+  testpoint_count?: number;
+  case_count?: number;
+  pending_clarification_count?: number;
+}
+
+export interface Clarification {
+  id: number;
+  question: string;
+  reason: string;
+  kind: string;
+  status: string;
+}
+
+export function analyzeDocument(
+  documentId: number,
+  dryRun = false,
+  wait = false,
+  retryFailed = false,
+  resume = false,
+  restart = false,
+) {
+  return http.post(`/documents/${documentId}/analyze`, {
+    dry_run: dryRun,
+    wait,
+    retry_failed: retryFailed,
+    resume,
+    restart,
+  }) as unknown as Promise<{
+    job_id: number | null;
+    status: string;
+    stats?: Record<string, any>;
+  }>;
+}
+
+export interface AnalyzeStatus {
+  job: {
+    id: number;
+    status: string;
+    progress: number;
+    result: Record<string, any>;
+    error: string;
+    is_stalled: boolean;
+  } | null;
+  is_stalled: boolean;
+  checkpoints: { total: number; succeeded: number; failed: number };
+}
+
+export function getAnalyzeStatus(documentId: number) {
+  return http.get(`/documents/${documentId}/analyze/status`) as unknown as Promise<AnalyzeStatus>;
+}
+
+export function previewAnalysis(documentId: number) {
+  return http.get(`/documents/${documentId}/analyze/preview`) as unknown as Promise<{
+    supported: boolean;
+    message?: string;
+    chunks: number;
+    chars: number;
+    estimated_calls: number;
+    large: boolean;
+    threshold?: Record<string, number>;
+  }>;
+}
+
+export function listRequirements(params?: Record<string, unknown>) {
+  return http.get("/requirements", { params }) as unknown as Promise<{
+    items: Requirement[];
+    total: number;
+    page: number;
+    size: number;
+  }>;
+}
+
+export function getRequirement(id: number) {
+  return http.get(`/requirements/${id}`) as unknown as Promise<{
+    requirement: Requirement;
+    rules: any[];
+    evidence: any[];
+    clarifications: Clarification[];
+  }>;
+}
+
+export function listClarifications(requirementId: number) {
+  return http.get(`/requirements/${requirementId}/clarifications`) as unknown as Promise<Clarification[]>;
+}
+
+export function updateRequirement(id: number, data: Record<string, unknown>) {
+  return http.patch(`/requirements/${id}`, data) as unknown as Promise<Requirement>;
+}
+
+export function deleteRequirement(id: number, confirm = false) {
+  return http.delete(`/requirements/${id}`, { params: { confirm } }) as unknown as Promise<{
+    requires_confirm?: boolean;
+    deleted?: boolean;
+    affected?: Record<string, number>;
+  }>;
+}
+
+export function bulkReviewRequirements(data: Record<string, unknown>) {
+  return http.post("/requirements/bulk-review", data) as unknown as Promise<Record<string, unknown>>;
+}
+
+export function bulkDeleteRequirements(ids: number[], confirm = false) {
+  return http.post("/requirements/bulk-delete", { ids, confirm }) as unknown as Promise<{
+    requires_confirm?: boolean;
+    deleted?: boolean;
+    affected?: Record<string, number>;
+  }>;
+}
+
+export function mergeRequirement(id: number, targetId: number) {
+  return http.post(`/requirements/${id}/merge`, { target_id: targetId }) as unknown as Promise<{
+    merged: boolean;
+    error?: string;
+  }>;
+}
+
+export function reviewRequirement(id: number) {
+  // AI 评审是同步 LLM 调用（单次可达 1~2 分钟），单独放大超时避免慢模型误报失败
+  return http.post(`/requirements/${id}/review`, undefined, { timeout: 300000 }) as unknown as Promise<{
+    ok: boolean;
+    inserted: number;
+    findings?: Record<string, unknown>[];
+    llm?: Record<string, unknown>;
+    degraded?: boolean;
+    degraded_message?: string;
+  }>;
+}
+
+export function updateClarification(id: number, status: string) {
+  return http.patch(`/clarifications/${id}`, { status }) as unknown as Promise<Record<string, unknown>>;
+}
+
+export function clarificationSummary(projectId?: number) {
+  return http.get("/clarifications/summary", {
+    params: projectId === undefined ? undefined : { project_id: projectId },
+  }) as unknown as Promise<{ pending: number; by_kind: Record<string, number> }>;
+}

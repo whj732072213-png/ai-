@@ -1,0 +1,349 @@
+### diff -- frontend/src/views/DashboardView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchA-baseline/DashboardView.vue	2026-11-29 13:11:38
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/DashboardView.vue	2026-11-29 13:12:27
+@@ -99,6 +99,7 @@
+ import { useRouter } from "vue-router";
+ 
+ import { listExecutions, type ExecutionSummary } from "@/api/executions";
++import { listProjectDocuments } from "@/api/documents";
+ import { listJobs, type Job } from "@/api/jobs";
+ import { listProjects, type Project } from "@/api/projects";
+ import { listRequirements } from "@/api/requirements";
+@@ -115,6 +116,8 @@
+ const runningJobs = ref<Job[]>([]);
+ const recentExecutions = ref<ExecutionSummary[]>([]);
+ const allRecentExecutions = ref<ExecutionSummary[]>([]);
++const executionTotal = ref(0);
++const docTypesByProject = ref<Record<number, string[]>>({});
+ 
+ const cards = computed(() => [
+   { label: "项目数", value: projects.value.length },
+@@ -125,7 +128,11 @@
+ 
+ const docsTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.documents || 0), 0));
+ const reqTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.requirements || 0), 0));
++const tpTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.testpoints || 0), 0));
++const caseTotal = computed(() => projects.value.reduce((sum, item) => sum + (item.testcases || 0), 0));
+ 
++const INTERFACE_DOC_TYPES = new Set(["openapi", "api_markdown"]);
++
+ const nextActions = computed(() => {
+   const actions: { label: string; route: string }[] = [];
+   if (projects.value.length === 0) {
+@@ -137,12 +144,21 @@
+     return actions;
+   }
+   if (reqTotal.value === 0) {
+-    const target = projects.value.find((item) => (item.documents || 0) > 0);
+-    actions.push({
+-      label: "对已上传文档进行 AI 需求分析",
+-      route: target ? `/requirements?project_id=${target.id}` : "/requirements?project_id=0",
++    const analysisTarget = projects.value.find((item) => {
++      const types = docTypesByProject.value[item.id] || [];
++      return types.some((type) => !INTERFACE_DOC_TYPES.has(type));
+     });
+-    return actions;
++    if (analysisTarget) {
++      actions.push({ label: "对需求文档进行 AI 需求分析", route: `/requirements?project_id=${analysisTarget.id}` });
++    } else {
++      const interfaceTarget = projects.value.find((item) => {
++        const types = docTypesByProject.value[item.id] || [];
++        return types.length > 0 && types.every((type) => INTERFACE_DOC_TYPES.has(type));
++      });
++      if (interfaceTarget) {
++        actions.push({ label: "接口文档：去生成接口测试点", route: `/documents?projectId=${interfaceTarget.id}` });
++      }
++    }
+   }
+   if (pendingRequirements.value > 0) {
+     actions.push({
+@@ -150,19 +166,25 @@
+       route: "/requirements?review_status=needs_review&project_id=0",
+     });
+   }
++  if (reqTotal.value > 0 && tpTotal.value === 0) {
++    actions.push({ label: "为需求生成测试点", route: "/testpoints?project_id=0" });
++  }
+   if (pendingTestpoints.value > 0) {
+     actions.push({
+       label: `审核 ${pendingTestpoints.value} 条待复核测试点`,
+       route: "/testpoints?review_status=needs_review&project_id=0",
+     });
+   }
++  if (tpTotal.value > 0 && caseTotal.value === 0) {
++    actions.push({ label: "由测试点生成功能用例", route: "/testpoints?project_id=0" });
++  }
+   if (pendingTestcases.value > 0) {
+     actions.push({
+       label: `审核 ${pendingTestcases.value} 条待复核用例`,
+       route: "/testcases?status=needs_review&project_id=0",
+     });
+   }
+-  if (approvedApiCases.value > 0) {
++  if (approvedApiCases.value > 0 && executionTotal.value === 0) {
+     actions.push({ label: "执行已通过的接口用例", route: "/executions" });
+   }
+   const latestFailed = allRecentExecutions.value.find((item) => (item.failed || 0) > 0);
+@@ -225,6 +247,18 @@
+     runningJobs.value = jobs.filter((job) => job.status === "running");
+     allRecentExecutions.value = executions.items;
+     recentExecutions.value = executions.items.slice(0, 5);
++    executionTotal.value = (executions as { total?: number }).total ?? executions.items.length;
++    if (reqTotal.value === 0 && docsTotal.value > 0) {
++      const candidates = projects.value.filter((item) => (item.documents || 0) > 0);
++      const lists = await Promise.all(candidates.map((item) => listProjectDocuments(item.id)));
++      const map: Record<number, string[]> = {};
++      candidates.forEach((item, index) => {
++        map[item.id] = (lists[index] || []).map((doc: any) => doc.doc_type || "");
++      });
++      docTypesByProject.value = map;
++    } else {
++      docTypesByProject.value = {};
++    }
+   } finally {
+     loading.value = false;
+   }
+
+### diff -- frontend/src/views/DocumentsView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchA-baseline/DocumentsView.vue	2026-11-29 13:11:38
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/DocumentsView.vue	2026-11-29 13:12:13
+@@ -34,40 +34,44 @@
+           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
+           <el-popover
+             v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
+-                        placement="left"
++            placement="left"
+             width="280"
+             trigger="click"
++            @show="resetPointParams"
+           >
+             <template #reference>
+               <el-button link type="primary" :loading="generatingId === row.id">生成测试点</el-button>
+             </template>
+             <div class="gen-params">
+               <div class="gen-params-title">接口测试点生成参数</div>
+-              <el-input v-model="genPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
+-              <el-select v-model="genMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
++              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
++              <el-input v-model="genPointPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
++              <el-select v-model="genPointMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+                 <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
+               </el-select>
+-              <el-input-number v-model="genLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
++              <el-input-number v-model="genPointLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
+               <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
+               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generatePoints(row)">开始生成</el-button>
+             </div>
+           </el-popover>
+           <el-popover
+             v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
+-                        placement="left"
++            placement="left"
+             width="280"
+             trigger="click"
++            @show="resetCaseParams"
+           >
+             <template #reference>
+               <el-button link type="primary" :loading="generatingId === row.id">生成用例</el-button>
+             </template>
+             <div class="gen-params">
+               <div class="gen-params-title">接口用例生成参数</div>
+-              <el-input v-model="genPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
+-              <el-select v-model="genMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
++              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
++              <el-input v-model="genCasePrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
++              <el-select v-model="genCaseMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+                 <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
+               </el-select>
+-              <el-input-number v-model="genLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
++              <el-input-number v-model="genCaseLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
+               <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
+               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
+             </div>
+@@ -127,9 +131,25 @@
+ const projects = ref<Project[]>([]);
+ const projectId = ref<number | null>(null);
+ const docTypeHint = ref("");
+-const genPrefix = ref("");
+-const genMethod = ref("");
+-const genLimit = ref<number>(50);
++const DEFAULT_GEN_LIMIT = 50;
++const genPointPrefix = ref("");
++const genPointMethod = ref("");
++const genPointLimit = ref<number>(DEFAULT_GEN_LIMIT);
++const genCasePrefix = ref("");
++const genCaseMethod = ref("");
++const genCaseLimit = ref<number>(DEFAULT_GEN_LIMIT);
++
++function resetPointParams() {
++  genPointPrefix.value = "";
++  genPointMethod.value = "";
++  genPointLimit.value = DEFAULT_GEN_LIMIT;
++}
++
++function resetCaseParams() {
++  genCasePrefix.value = "";
++  genCaseMethod.value = "";
++  genCaseLimit.value = DEFAULT_GEN_LIMIT;
++}
+ const documents = ref<DocumentItem[]>([]);
+ const loading = ref(false);
+ const uploading = ref(false);
+@@ -161,6 +181,7 @@
+ async function handleUpload(options: any) {
+   if (!projectId.value) {
+     ElMessage.warning("请先选择项目");
++    options.onError?.(new Error("请先选择项目"));
+     return;
+   }
+   const form = new FormData();
+@@ -170,13 +191,22 @@
+     form.append("doc_type_hint", "api");
+   }
+   uploading.value = true;
++  let result: Record<string, any>;
+   try {
+-    const result = (await uploadDocument(form)) as Record<string, any>;
+-    await loadDocuments();
+-    await guideAfterUpload(result);
+-  } finally {
++    result = (await uploadDocument(form)) as Record<string, any>;
++  } catch (error) {
+     uploading.value = false;
++    options.onError?.(error as Error);
++    return;
+   }
++  uploading.value = false;
++  await loadDocuments();
++  options.onSuccess?.(result);
++  try {
++    await guideAfterUpload(result);
++  } catch {
++    /* 引导失败不影响已完成的上传 */
++  }
+ }
+ 
+ async function guideAfterUpload(result: Record<string, any>) {
+@@ -259,9 +289,9 @@
+   generatingId.value = row.id;
+   try {
+     const result: any = await generateApiPoints(row.id, true, true, {
+-      prefix: genPrefix.value || undefined,
+-      method: genMethod.value || undefined,
+-      limit: genLimit.value > 0 ? genLimit.value : undefined,
++      prefix: genPointPrefix.value || undefined,
++      method: genPointMethod.value || undefined,
++      limit: genPointLimit.value > 0 ? genPointLimit.value : undefined,
+     });
+     const stats = result.stats || result;
+     ElMessage.success(
+@@ -280,9 +310,9 @@
+   generatingId.value = row.id;
+   try {
+     const result: any = await generateApiCases(row.id, true, {
+-      prefix: genPrefix.value || undefined,
+-      method: genMethod.value || undefined,
+-      limit: genLimit.value > 0 ? genLimit.value : undefined,
++      prefix: genCasePrefix.value || undefined,
++      method: genCaseMethod.value || undefined,
++      limit: genCaseLimit.value > 0 ? genCaseLimit.value : undefined,
+     });
+     const stats = result.stats || result;
+     ElMessage.success(
+
+### diff -- frontend/src/views/TestpointsView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchA-baseline/TestpointsView.vue	2026-11-29 13:11:38
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/TestpointsView.vue	2026-11-29 13:11:47
+@@ -221,17 +221,25 @@
+   }
+ }
+ 
++function initRequirementIdFromQuery() {
++  const queryRequirementId = route.query.requirement_id;
++  if (queryRequirementId !== undefined && !Number.isNaN(Number(queryRequirementId))) {
++    requirementId.value = Number(queryRequirementId);
++  } else {
++    requirementId.value = null;
++  }
++}
++
+ async function loadRequirements() {
+   if (!projectId.value) {
+     requirements.value = [];
+-    requirementId.value = null;
+     return;
+   }
+   const page = await listRequirements({ project_id: projectId.value, page: 1, size: 500 });
+   requirements.value = page.items;
+-  const queryRequirementId = route.query.requirement_id;
+-  const target = queryRequirementId !== undefined ? Number(queryRequirementId) : null;
+-  requirementId.value = target && page.items.some((item) => item.id === target) ? target : null;
++  if (requirementId.value && !page.items.some((item) => item.id === requirementId.value)) {
++    requirementId.value = null;
++  }
+ }
+ 
+ async function loadPoints() {
+@@ -484,16 +492,21 @@
+       reviewStatus.value = nextReviewStatus;
+     }
+     const nextRequirement = q.requirement_id !== undefined ? Number(q.requirement_id) : null;
+-    if (
+-      nextRequirement !== requirementId.value &&
+-      (nextRequirement === null || requirements.value.some((item) => item.id === nextRequirement))
+-    ) {
+-      requirementId.value = nextRequirement;
++    if (nextRequirement !== requirementId.value) {
++      const canApply =
++        nextRequirement === null ||
++        (!projectId.value || projectId.value === 0
++          ? !Number.isNaN(nextRequirement)
++          : requirements.value.some((item) => item.id === nextRequirement));
++      if (canApply) {
++        requirementId.value = nextRequirement;
++      }
+     }
+   },
+ );
+ 
+ onMounted(async () => {
++  initRequirementIdFromQuery();
+   await loadProjects();
+   await loadRequirements();
+   await loadPoints();
+
+### diff -- frontend/src/views/TestcasesView.vue
+--- /var/folders/2r/p35h8csj0m74nwn969x5sxtw0000gn/T/opencode/batchA-baseline/TestcasesView.vue	2026-11-29 13:11:38
++++ /Users/wanghongjian/Documents/autotest-platform/frontend/src/views/TestcasesView.vue	2026-11-29 13:11:40
+@@ -151,7 +151,20 @@
+ const router = useRouter();
+ const projects = ref<Project[]>([]);
+ const projectId = ref<number | null>(null);
+-const caseType = ref((route.query.case_type as string) || "functional");
++
++function resolveCaseType(query: Record<string, unknown>): string {
++  if (query.case_type !== undefined) {
++    return typeof query.case_type === "string" ? query.case_type : "";
++  }
++  const hasDeepLink =
++    query.status !== undefined ||
++    query.requirement_id !== undefined ||
++    query.test_point_id !== undefined ||
++    query.project_id !== undefined;
++  return hasDeepLink ? "" : "functional";
++}
++
++const caseType = ref(resolveCaseType(route.query as Record<string, unknown>));
+ const status = ref((route.query.status as string) || "");
+ const requirementId = ref<number | null>(route.query.requirement_id ? Number(route.query.requirement_id) : null);
+ const testPointId = ref<number | null>(route.query.test_point_id ? Number(route.query.test_point_id) : null);
+@@ -361,7 +374,7 @@
+       projectId.value = nextProject;
+       requirementId.value = null;
+     }
+-    const nextCaseType = typeof q.case_type === "string" ? q.case_type : "functional";
++    const nextCaseType = resolveCaseType(q as Record<string, unknown>);
+     if (nextCaseType !== caseType.value) {
+       caseType.value = nextCaseType;
+     }
+

@@ -1,0 +1,170 @@
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.cache import sha256, sha256_bytes
+from app.core.db import release_content_hash
+from app.ingest import detect, extractors
+from app.models import Document, DocumentVersion
+from app.parsers.markdown_api import parse_markdown_document
+from app.parsers.openapi import parse_document
+
+
+def _to_text(data) -> str:
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data).decode("utf-8", "replace")
+    return str(data)
+
+
+def _to_bytes(data) -> bytes:
+    if isinstance(data, (bytes, bytearray)):
+        return bytes(data)
+    return str(data).encode("utf-8")
+
+
+def _extract(doc_type: str, filename: str, data, text: str):
+    if doc_type == "pdf":
+        parsed = extractors.extract_pdf(_to_bytes(data))
+        diagnosis = {"page_count": parsed["page_count"], "empty": not parsed["text"].strip()}
+        return parsed, diagnosis, {"page_count": parsed["page_count"]}, parsed["text"]
+    if doc_type == "docx":
+        parsed = extractors.extract_docx(_to_bytes(data))
+        diagnosis = {"paragraphs": len(parsed["paragraphs"]), "tables": len(parsed["tables"])}
+        return parsed, diagnosis, diagnosis, parsed["text"]
+    if doc_type == "spreadsheet":
+        parsed = extractors.extract_xlsx(_to_bytes(data))
+        names = [sheet["name"] for sheet in parsed["sheets"]]
+        diagnosis = {"sheet_count": parsed["sheet_count"], "sheets": names}
+        raw_text = "\n".join(
+            str(cell)
+            for sheet in parsed["sheets"]
+            for row in sheet["rows"]
+            for cell in row
+            if cell is not None
+        )
+        return parsed, diagnosis, diagnosis, raw_text
+    if doc_type == "db_schema":
+        parsed = extractors.extract_sql(text)
+        diagnosis = {
+            "table_count": parsed["table_count"],
+            "tables": [table["name"] for table in parsed["tables"]],
+            "parse_errors": parsed["errors"],
+        }
+        return parsed, diagnosis, {"table_count": parsed["table_count"]}, text
+    if doc_type == "image":
+        from pathlib import Path
+
+        mime = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+        }.get(Path(filename).suffix.lower(), "image/png")
+        parsed = extractors.extract_image(_to_bytes(data), mime=mime)
+        diagnosis = {"recognized": True, "chars": parsed["chars"]}
+        return parsed, diagnosis, diagnosis, parsed["text"]
+    if doc_type == "doc":
+        parsed = extractors.extract_legacy_doc(_to_bytes(data))
+        diagnosis = {"legacy_doc": True, "line_count": parsed["line_count"]}
+        return parsed, diagnosis, diagnosis, parsed["text"]
+    if doc_type == "markdown":
+        parsed = extractors.extract_markdown(text)
+        diagnosis = {"line_count": parsed["line_count"], "section_count": len(parsed["sections"])}
+        return parsed, diagnosis, diagnosis, text
+    parsed = extractors.extract_text(text)
+    diagnosis = {"line_count": parsed["line_count"]}
+    return parsed, diagnosis, diagnosis, text
+
+
+def ingest_document(
+    db: Session,
+    filename: str,
+    data,
+    project_id: int | None = None,
+    doc_type_hint: str | None = None,
+) -> tuple[Document, bool]:
+    text = _to_text(data)
+    doc_type = detect.detect_doc_type(filename, text)
+
+    if doc_type == "openapi":
+        return parse_document(db, filename, text, project_id=project_id)
+    if doc_type_hint == "api" and doc_type in {"markdown", "text"}:
+        return parse_markdown_document(db, filename, text, project_id=project_id)
+
+    is_binary = isinstance(data, (bytes, bytearray))
+    content_hash = sha256_bytes(_to_bytes(data)) if is_binary else sha256(text)
+    size_bytes = len(_to_bytes(data)) if is_binary else len(text.encode("utf-8"))
+
+    existing_query = select(Document).where(
+        Document.content_hash == content_hash, Document.deleted_at.is_(None)
+    )
+    if project_id is not None:
+        existing_query = existing_query.where(Document.project_id == project_id)
+    existing = db.execute(existing_query).scalars().first()
+    if existing is not None:
+        return existing, True
+    version_query = select(DocumentVersion).join(
+        Document, DocumentVersion.document_id == Document.id
+    ).where(DocumentVersion.content_hash == content_hash, Document.deleted_at.is_(None))
+    if project_id is not None:
+        version_query = version_query.where(Document.project_id == project_id)
+    existing_version = db.execute(version_query).scalars().first()
+    if existing_version is not None:
+        document = db.get(Document, existing_version.document_id)
+        if document is not None and document.deleted_at is None:
+            return document, True
+    release_content_hash(db, content_hash)
+
+    parsed, diagnosis, meta, raw_text = _extract(doc_type, filename, data, text)
+
+    logical = (
+        db.execute(
+            select(Document)
+            .where(Document.name == filename, Document.doc_type == doc_type, Document.deleted_at.is_(None))
+            .order_by(Document.id.desc())
+        )
+        .scalars()
+        .first()
+    )
+
+    if logical is None:
+        logical = Document(
+            name=filename,
+            fmt=doc_type,
+            content_hash=content_hash,
+            raw=raw_text,
+            diagnosis_report=diagnosis,
+            doc_type=doc_type,
+            source_filename=filename,
+            size_bytes=size_bytes,
+            meta=meta,
+            version=1,
+            project_id=project_id,
+        )
+        db.add(logical)
+        db.flush()
+        version = 1
+    else:
+        version = (logical.version or 1) + 1
+        logical.fmt = doc_type
+        logical.content_hash = content_hash
+        logical.raw = raw_text
+        logical.diagnosis_report = diagnosis
+        logical.size_bytes = size_bytes
+        logical.meta = meta
+        logical.version = version
+        if project_id is not None:
+            logical.project_id = project_id
+
+    db.add(
+        DocumentVersion(
+            document_id=logical.id,
+            version=version,
+            content_hash=content_hash,
+            raw=raw_text,
+            parsed=parsed,
+            diagnosis=diagnosis,
+        )
+    )
+    db.commit()
+    db.refresh(logical)
+    return logical, False

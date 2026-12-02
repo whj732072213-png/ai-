@@ -1,0 +1,122 @@
+import json
+
+from pydantic import ValidationError
+
+from app.core import fingerprint
+from app.core.cache import sha256
+from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
+from app.core.prompt import case_prompt, get_prompt_version
+from app.models import ApiSpec, TestPoint
+from app.schemas import LLMCaseList, TestCaseModel
+
+
+def _spec_payload(api: ApiSpec) -> dict:
+    return {
+        "method": api.method,
+        "path": api.path,
+        "summary": api.summary,
+        "parameters": api.params_schema,
+        "request_body": api.request_body_schema,
+        "responses": api.response_schema,
+        "auth_required": api.auth_required,
+    }
+
+
+def _to_row(point: TestPoint, model: TestCaseModel, status: str) -> dict:
+    name = model.name or point.title
+    return {
+        "test_point_id": point.id,
+        "name": name,
+        "request": model.request.model_dump(),
+        "assertions": [assertion.model_dump() for assertion in model.assertions],
+        "level": model.level,
+        "status": status,
+        "review_reason": None,
+        "prompt_version": point.prompt_version or get_prompt_version(),
+        "source_ref": point.source,
+        "project_id": point.project_id,
+        "requirement_id": point.requirement_id,
+        "module_name": point.module_name or "",
+        "fingerprint": fingerprint.build(
+            {"kind": "case", "point": point.id, "name": fingerprint.normalize_title(name), "level": model.level}
+        ),
+    }
+
+
+def _needs_review_case(point: TestPoint, reason: str = "schema_invalid") -> dict:
+    return {
+        "test_point_id": point.id,
+        "name": point.title,
+        "request": {},
+        "assertions": [],
+        "level": point.priority,
+        "status": "needs_review",
+        "review_reason": reason,
+        "prompt_version": point.prompt_version or get_prompt_version(),
+        "source_ref": point.source,
+        "project_id": point.project_id,
+        "requirement_id": point.requirement_id,
+        "module_name": point.module_name or "",
+        "fingerprint": fingerprint.build(
+            {"kind": "case", "point": point.id, "name": fingerprint.normalize_title(point.title), "level": point.priority}
+        ),
+    }
+
+
+def _from_structured_point(point: TestPoint) -> list[dict]:
+    extra = point.extra or {}
+    payload = {
+        "name": point.title,
+        "level": point.priority,
+        "type": point.category,
+        "request": extra.get("request"),
+        "assertions": extra.get("assertions") or [],
+        "preconditions": [],
+    }
+    try:
+        model = TestCaseModel.model_validate(payload)
+    except ValidationError:
+        return [_needs_review_case(point)]
+    return [_to_row(point, model, "draft")]
+
+
+def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
+    system, user = case_prompt(
+        json.dumps(_spec_payload(api), ensure_ascii=False),
+        f"{point.title}\n{point.description}",
+    )
+    # 缓存键必须含 prompt 内容指纹：同 id 测试点内容更新后不得命中旧缓存
+    content_fp = sha256(user)[:12]
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            LLMCaseList,
+            spec_hash=api.spec_hash,
+            operation_id=f"{api.operation_id}:case:{content_fp}:{point.id}",
+        )
+    except LLMUnavailableError:
+        return []
+    except LLMGenerationError:
+        return [_needs_review_case(point)]
+
+    rows: list[dict] = []
+    for case in result.cases:
+        try:
+            model = TestCaseModel.model_validate(case.model_dump())
+        except ValidationError:
+            continue
+        rows.append(_to_row(point, model, "draft"))
+    return rows or [_needs_review_case(point)]
+
+
+def generate_for_point(point: TestPoint, api: ApiSpec, *, use_llm: bool = True) -> list[dict]:
+    if point.review_status == "rejected":
+        return []
+    if point.review_status == "needs_review":
+        return [_needs_review_case(point, point.review_reason or "insufficient_info")]
+    if (point.extra or {}).get("request") is not None:
+        return _from_structured_point(point)
+    if not use_llm:
+        return []
+    return _from_llm_point(point, api)

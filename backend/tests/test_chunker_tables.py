@@ -1,0 +1,142 @@
+import io
+
+from app.requirement.chunker import _table_chunks, _table_to_markdown, chunk_document
+
+
+def test_table_to_markdown_basic():
+    md = _table_to_markdown([["字段", "说明"], ["name", "姓名"], ["age", "年龄"]])
+    assert "| 字段 | 说明 |" in md
+    assert "| --- | --- |" in md
+    assert "| name | 姓名 |" in md
+
+
+def test_table_to_markdown_empty_cells_and_none():
+    md = _table_to_markdown([["a", "b", "c"], [None, "x", ""]])
+    assert "|  | x |  |" in md
+
+
+def test_table_to_markdown_pipe_escaped():
+    md = _table_to_markdown([["字段"], ["a|b"]])
+    assert "a\\|b" in md
+
+
+def test_oversized_table_split_keeps_header():
+    rows = [["id", "name"]] + [[str(i), f"n{i}"] for i in range(1, 150)]
+    parts = _table_chunks(rows)
+    assert len(parts) > 1
+    for part in parts:
+        assert "| id | name |" in part
+        assert "| --- | --- |" in part
+
+
+def test_docx_ordered_blocks_interleaved():
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "段落A：说明字段。", "style": "Normal"},
+            {"type": "table", "rows": [["字段", "说明"], ["name", "姓名"]]},
+            {"type": "paragraph", "text": "段落B：后续说明。", "style": "Normal"},
+            {"type": "table", "rows": [["状态", "含义"], ["1", "启用"]]},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
+    # 小表格并入相邻段落块：总长未超限时全部合并为一块，顺序保持
+    assert len(chunks) == 1
+    text = chunks[0].text
+    assert "段落A：说明字段。" in text
+    assert "| 字段 | 说明 |" in text
+    assert "段落B：后续说明。" in text
+    assert "| 状态 | 含义 |" in text
+    assert text.index("段落A") < text.index("| 字段 |") < text.index("段落B") < text.index("| 状态 |")
+
+
+def test_docx_heading_section_kept():
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "支付模块", "style": "Heading 1"},
+            {"type": "paragraph", "text": "支付说明。", "style": "Normal"},
+            {"type": "table", "rows": [["渠道", "限额"], ["微信", "5000"]]},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
+    assert chunks[0].section == "支付模块"
+    table_chunk = next(c for c in chunks if "| 渠道 |" in c.text)
+    assert table_chunk.section == "支付模块"
+
+
+def test_docx_legacy_parsed_fallback():
+    parsed = {"paragraphs": [{"text": "旧段落", "style": "Normal"}]}
+    chunks = chunk_document(parsed, "docx")
+    assert chunks and chunks[0].text == "旧段落"
+
+
+def test_pdf_table_only_page_not_skipped():
+    parsed = {"pages": [{"page": 1, "text": "", "tables": [[["a", "b"], ["1", "2"]]]}]}
+    chunks = chunk_document(parsed, "pdf")
+    assert len(chunks) == 1
+    assert "| a | b |" in chunks[0].text
+    assert chunks[0].section == "第1页"
+
+
+def test_pdf_page_text_and_table():
+    parsed = {"pages": [{"page": 2, "text": "页面说明文字。", "tables": [[["x", "y"]]]}]}
+    chunks = chunk_document(parsed, "pdf")
+    texts = [c.text for c in chunks]
+    assert any("页面说明文字" in t for t in texts)
+    assert any("| x | y |" in t for t in texts)
+
+
+def test_pdf_blank_page_skipped():
+    parsed = {"pages": [{"page": 1, "text": "", "tables": []}, {"page": 2, "text": "有内容。", "tables": []}]}
+    chunks = chunk_document(parsed, "pdf")
+    assert len(chunks) == 1
+    assert chunks[0].text == "有内容。"
+
+
+def test_spreadsheet_empty_cell_positions():
+    parsed = {"sheets": [{"name": "s", "rows": [["A", "B", "C"], [None, "x", "z"]]}]}
+    chunks = chunk_document(parsed, "spreadsheet")
+    text = "\n".join(c.text for c in chunks)
+    assert "A | B | C" in text
+    assert " | x | z" in text
+
+
+def test_extract_docx_ordered_blocks_roundtrip():
+    from docx import Document
+
+    from app.ingest.extractors import extract_docx
+
+    doc = Document()
+    doc.add_heading("模块", level=1)
+    doc.add_paragraph("说明段落")
+    table = doc.add_table(rows=2, cols=2)
+    table.rows[0].cells[0].text = "字段"
+    table.rows[0].cells[1].text = "说明"
+    table.rows[1].cells[0].text = "name"
+    table.rows[1].cells[1].text = "姓名\n别名"
+    doc.add_paragraph("结尾段落")
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    parsed = extract_docx(buffer.getvalue())
+    types = [b["type"] for b in parsed["ordered_blocks"]]
+    assert types == ["paragraph", "paragraph", "table", "paragraph"]
+    table_block = parsed["ordered_blocks"][2]
+    assert table_block["rows"][1][1] == "姓名 别名"
+    assert parsed["paragraphs"][0]["style"] == "Heading 1"
+    assert len(parsed["tables"]) == 1
+
+
+def test_extract_docx_merged_cells_placeholder():
+    from docx import Document
+
+    from app.ingest.extractors import extract_docx
+
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    merged = table.rows[0].cells[0].merge(table.rows[1].cells[0])
+    merged.text = "合并"
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    parsed = extract_docx(buffer.getvalue())
+    rows = parsed["ordered_blocks"][0]["rows"]
+    assert rows[0][0] == "合并"
+    assert rows[1][0] == ""

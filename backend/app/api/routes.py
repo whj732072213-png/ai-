@@ -1,0 +1,2922 @@
+import threading
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, field_validator
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import Session
+
+from app.ai import config_service as ai_config
+from app.casegen import excel_export
+from app.casegen import functional as functional_casegen
+from app.casegen import service as casegen_service
+from app.casegen.exporter import export_pytest
+from app.casegen.service import generate_cases_and_store
+from app.evaluation import service as evaluation_service
+from app.evaluation.schemas import EvaluationReviewIn, EvaluationRunIn
+from app.core import settings_store
+from app.core.audit import record as record_review
+from app.core.config import settings
+from app.core.db import get_db
+from app.core.prompt import get_prompt_version
+from app.models import (
+    AiJob,
+    AnalysisChunkCheckpoint,
+    ApiSpec,
+    BusinessRule,
+    Clarification,
+    Document,
+    DocumentVersion,
+    Environment,
+    Evidence,
+    EvaluationRun,
+    EvaluationSampleResult,
+    GenerationBatch,
+    Requirement,
+    Execution,
+    ExecutionResult,
+    LlmCallLog,
+    Project,
+    PromptTemplate,
+    ReviewRecord,
+    TestCase,
+    TestCaseVersion,
+    TestPoint,
+)
+from app.ingest import service as ingest_service
+from app.ingest.service import ingest_document
+from app.parsers.openapi import parse_document
+from app.requirement import service as requirement_service
+from app.testpoint import requirement_rules
+from app.runner import service as runner_service
+from app.runner.service import run_execution
+from app.testpoint import service as testpoint_service
+from app.testpoint.service import generate_and_store
+
+router = APIRouter(prefix="/api")
+
+# ---- 枚举白名单：状态/等级取值必须受控，否则会破坏「人工资产保护」不变量 ----
+REVIEW_STATUSES = {"generated", "draft", "needs_review", "approved", "rejected"}
+CASE_STATUSES = {"draft", "needs_review", "generated", "approved", "rejected"}
+REQUIREMENT_STATUSES = {"draft", "needs_review", "generated", "approved", "rejected"}
+CLARIFICATION_STATUSES = {"open", "resolved", "closed"}
+PRIORITY_LEVELS = {"P0", "P1", "P2", "P3"}
+
+# ---- 数值上限：避免单次请求把整表拉进内存 ----
+MAX_PAGE_SIZE = 500
+MAX_PAGE = 100_000
+MAX_LIST_LIMIT = 200
+MAX_GEN_LIMIT = 5000
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_ENV_TIMEOUT = 600.0
+MAX_RESPONSE_BYTES_LIMIT = 100_000_000
+MAX_TEMPERATURE = 2.0
+
+
+def _ensure_allowed(value: str | None, allowed: set[str], field: str) -> None:
+    if value is None:
+        return
+    if value not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field} 取值非法：{value}；允许值：{'、'.join(sorted(allowed))}",
+        )
+
+
+def _paginate(page: int, size: int) -> tuple[int, int]:
+    """分页参数收敛到安全区间：page 落在 [1, MAX_PAGE]，size 上限 MAX_PAGE_SIZE。"""
+    safe_page = min(max(1, int(page or 1)), MAX_PAGE)
+    safe_size = min(max(1, int(size or 1)), MAX_PAGE_SIZE)
+    return safe_page, safe_size
+
+
+def _clamp(value: int | None, low: int, high: int) -> int | None:
+    if value is None:
+        return None
+    return min(max(int(value), low), high)
+
+
+class DocumentIn(BaseModel):
+    name: str
+    raw: str
+    project_id: int | None = None
+
+
+class RawDocumentIn(BaseModel):
+    name: str
+    raw: str
+    project_id: int | None = None
+
+
+class GenPointsIn(BaseModel):
+    use_schemathesis: bool = True
+    use_llm: bool = True
+    dry_run: bool = False
+    wait: bool = True
+    prefix: str | None = None
+    method: str | None = None
+    limit: int | None = None
+
+    @field_validator("limit")
+    @classmethod
+    def _limit_bound(cls, value: int | None) -> int | None:
+        return _clamp(value, 1, MAX_GEN_LIMIT)
+
+
+class GenCasesIn(BaseModel):
+    use_llm: bool = True
+    dry_run: bool = False
+    wait: bool = True
+    prefix: str | None = None
+    method: str | None = None
+    limit: int | None = None
+
+    @field_validator("limit")
+    @classmethod
+    def _limit_bound(cls, value: int | None) -> int | None:
+        return _clamp(value, 1, MAX_GEN_LIMIT)
+
+
+class ApproveIn(BaseModel):
+    what: str = "both"
+    status: str = "approved"
+
+
+class EnvironmentIn(BaseModel):
+    id: int | None = None
+    name: str
+    base_url: str
+    token: str = ""
+    allow_hosts: list[str] = []
+    timeout: float = 30.0
+    max_response_bytes: int = 2000000
+
+    @field_validator("timeout")
+    @classmethod
+    def _timeout_bound(cls, value: float) -> float:
+        return min(max(float(value), 1.0), MAX_ENV_TIMEOUT)
+
+    @field_validator("max_response_bytes")
+    @classmethod
+    def _bytes_bound(cls, value: int) -> int:
+        return min(max(int(value), 1024), MAX_RESPONSE_BYTES_LIMIT)
+
+
+class RunIn(BaseModel):
+    environment_id: int | None = None
+    levels: list[str] | None = None
+    statuses: list[str] = ["approved"]
+    wait: bool = True
+
+
+class ExportIn(BaseModel):
+    output: str
+    environment_id: int | None = None
+    statuses: list[str] = ["approved"]
+
+
+class SettingIn(BaseModel):
+    key: str
+    value: str
+
+
+def _document_or_404(db: Session, document_id: int) -> Document:
+    document = db.get(Document, document_id)
+    if document is None or document.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="document not found")
+    return document
+
+
+@router.get("/ping")
+def ping():
+    return {"pong": True}
+
+
+def _document_brief(document: Document, cache_hit: bool) -> dict:
+    return {
+        "document_id": document.id,
+        "cache_hit": cache_hit,
+        "name": document.name,
+        "doc_type": document.doc_type,
+        "version": document.version,
+        "size_bytes": document.size_bytes,
+        "specs": len(document.specs),
+        "diagnosis": document.diagnosis_report,
+        "meta": document.meta,
+    }
+
+
+@router.post("/documents")
+def create_document(payload: DocumentIn, db: Session = Depends(get_db)):
+    document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    return _document_brief(document, hit)
+
+
+@router.post("/documents/raw")
+def create_document_raw(payload: RawDocumentIn, db: Session = Depends(get_db)):
+    document, hit = ingest_document(db, payload.name, payload.raw, project_id=payload.project_id)
+    return _document_brief(document, hit)
+
+
+SUPPORTED_EXTENSIONS = {
+    ".md", ".markdown", ".txt", ".pdf", ".docx", ".doc",
+    ".xlsx", ".xlsm", ".png", ".jpg", ".jpeg", ".webp",
+    ".yaml", ".yml", ".json", ".sql",
+}
+
+
+@router.post("/documents/upload")
+def upload_document(
+    file: UploadFile = File(...),
+    project_id: int | None = Form(None),
+    doc_type_hint: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    """同步端点：解析（pdfplumber/python-docx/视觉转写等）是 CPU/IO 密集操作，
+    同步 def 由 FastAPI 自动丢线程池执行，避免阻塞唯一 worker 的事件循环。"""
+    filename = file.filename or "upload"
+    extension = Path(filename).suffix.lower()
+    if extension not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"不支持的文件格式「{extension or '未知'}」，支持："
+                "Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG/WEBP)/XLSX/OpenAPI(JSON/YAML)/SQL"
+            ),
+        )
+    # 限制单次上传体积，避免超大文件把进程内存打满
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件过大：单个文件不得超过 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB",
+        )
+    try:
+        document, hit = ingest_document(db, filename, data, project_id=project_id, doc_type_hint=doc_type_hint)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _document_brief(document, hit)
+
+
+@router.get("/documents")
+def list_documents(db: Session = Depends(get_db)):
+    documents = (
+        db.query(Document)
+        .filter(Document.deleted_at.is_(None))
+        .order_by(Document.id.desc())
+        .all()
+    )
+    # 预取 spec 计数：避免对每个文档懒加载 specs（N+1）
+    spec_counts = dict(
+        db.query(ApiSpec.document_id, func.count(ApiSpec.id))
+        .filter(ApiSpec.document_id.in_([d.id for d in documents] or [0]))
+        .group_by(ApiSpec.document_id)
+        .all()
+    )
+    return [
+        {
+            "id": d.id,
+            "name": d.name,
+            "doc_type": d.doc_type,
+            "version": d.version,
+            "specs": spec_counts.get(d.id, 0),
+            "diagnosis": d.diagnosis_report,
+        }
+        for d in documents
+    ]
+
+
+@router.get("/documents/{document_id}")
+def get_document(document_id: int, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    return _document_brief(document, False)
+
+
+@router.get("/documents/{document_id}/versions")
+def list_document_versions(document_id: int, db: Session = Depends(get_db)):
+    _document_or_404(db, document_id)
+    versions = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version.asc())
+        .all()
+    )
+    return [
+        {
+            "version": item.version,
+            "content_hash": item.content_hash,
+            "diagnosis": item.diagnosis,
+            "created_at": item.created_at,
+        }
+        for item in versions
+    ]
+
+
+@router.get("/documents/{document_id}/versions/{version}")
+def get_document_version(document_id: int, version: int, db: Session = Depends(get_db)):
+    _document_or_404(db, document_id)
+    item = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document_id, DocumentVersion.version == version)
+        .first()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="document version not found")
+    return {
+        "version": item.version,
+        "content_hash": item.content_hash,
+        "raw": item.raw,
+        "parsed": item.parsed,
+        "diagnosis": item.diagnosis,
+    }
+
+
+@router.post("/documents/{document_id}/points")
+def gen_points(document_id: int, payload: GenPointsIn, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    if payload.wait or payload.dry_run:
+        return generate_and_store(
+            db,
+            document,
+            use_schemathesis=payload.use_schemathesis,
+            use_llm=payload.use_llm,
+            dry_run=payload.dry_run,
+            prefix=payload.prefix,
+            method=payload.method,
+            limit=payload.limit,
+        )
+    job = AiJob(
+        type="point_gen",
+        status="running",
+        params=payload.model_dump(),
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    threading.Thread(
+        target=testpoint_service.run_generation_job,
+        args=(job.id, document.id),
+        kwargs={
+            "use_schemathesis": payload.use_schemathesis,
+            "use_llm": payload.use_llm,
+            "prefix": payload.prefix,
+            "method": payload.method,
+            "limit": payload.limit,
+        },
+        daemon=True,
+    ).start()
+    return {"job_id": job.id, "status": "running", "stats": {}}
+
+
+@router.post("/documents/{document_id}/cases")
+def gen_cases(document_id: int, payload: GenCasesIn, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    if payload.wait or payload.dry_run:
+        return generate_cases_and_store(
+            db,
+            document,
+            use_llm=payload.use_llm,
+            dry_run=payload.dry_run,
+            prefix=payload.prefix,
+            method=payload.method,
+            limit=payload.limit,
+        )
+    job = AiJob(
+        type="case_gen",
+        status="running",
+        params=payload.model_dump(),
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    threading.Thread(
+        target=casegen_service.run_generation_job,
+        args=(job.id, document.id),
+        kwargs={
+            "use_llm": payload.use_llm,
+            "prefix": payload.prefix,
+            "method": payload.method,
+            "limit": payload.limit,
+        },
+        daemon=True,
+    ).start()
+    return {"job_id": job.id, "status": "running", "stats": {}}
+
+
+@router.post("/documents/{document_id}/approve")
+def approve(document_id: int, payload: ApproveIn, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    _ensure_allowed(payload.status, CASE_STATUSES, "status")
+    spec_ids = [api.id for api in document.specs]
+    point_ids = [
+        point.id
+        for point in db.query(TestPoint)
+        .filter(TestPoint.api_spec_id.in_(spec_ids), TestPoint.deleted_at.is_(None))
+        .all()
+    ]
+    result = {}
+    if payload.what in ("points", "both"):
+        result["points"] = (
+            db.query(TestPoint)
+            .filter(
+                TestPoint.api_spec_id.in_(spec_ids),
+                TestPoint.deleted_at.is_(None),
+                TestPoint.review_status != "rejected",
+            )
+            .update({TestPoint.review_status: payload.status}, synchronize_session=False)
+        )
+    if payload.what in ("cases", "both"):
+        result["cases"] = (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(point_ids),
+                TestCase.deleted_at.is_(None),
+                TestCase.status != "rejected",
+            )
+            .update({TestCase.status: payload.status}, synchronize_session=False)
+        )
+    db.commit()
+    return result
+
+
+@router.get("/documents/{document_id}/stats")
+def document_stats(document_id: int, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    spec_ids = [api.id for api in document.specs]
+    points = (
+        db.query(TestPoint)
+        .filter(TestPoint.api_spec_id.in_(spec_ids), TestPoint.deleted_at.is_(None))
+        .all()
+    )
+    point_ids = [point.id for point in points]
+    cases = (
+        db.query(TestCase)
+        .filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None))
+        .all()
+        if point_ids
+        else []
+    )
+    return {
+        "points_total": len(points),
+        "points_by_source": dict(Counter(point.source for point in points)),
+        "points_by_priority": dict(Counter(point.priority for point in points)),
+        "points_by_review": dict(Counter(point.review_status for point in points)),
+        "points_multi_source": sum(1 for point in points if len(point.sources or []) > 1),
+        "cases_total": len(cases),
+        "cases_by_status": dict(Counter(case.status for case in cases)),
+        "cases_by_level": dict(Counter(case.level for case in cases)),
+    }
+
+
+@router.post("/environments")
+def create_environment(payload: EnvironmentIn, db: Session = Depends(get_db)):
+    base_url = (payload.base_url or "").strip()
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="base_url 必须以 http:// 或 https:// 开头")
+
+    environment: Environment | None = None
+    if payload.id is not None:
+        # 带 id = 编辑既有环境：按 id 定位，避免改名时误建重复记录
+        environment = db.get(Environment, payload.id)
+        if environment is None:
+            raise HTTPException(status_code=404, detail="environment not found")
+        if payload.name != environment.name:
+            duplicate = (
+                db.query(Environment)
+                .filter(Environment.name == payload.name, Environment.id != environment.id)
+                .first()
+            )
+            if duplicate is not None:
+                raise HTTPException(status_code=400, detail="环境名称已存在")
+    else:
+        environment = db.query(Environment).filter(Environment.name == payload.name).first()
+
+    if environment is None:
+        environment = Environment(
+            name=payload.name,
+            base_url=base_url,
+            static_token=payload.token,
+            allow_hosts=payload.allow_hosts,
+            timeout=payload.timeout,
+            max_response_bytes=payload.max_response_bytes,
+        )
+        db.add(environment)
+    else:
+        environment.name = payload.name
+        environment.base_url = base_url
+        if payload.token:
+            environment.static_token = payload.token
+        environment.allow_hosts = payload.allow_hosts
+        environment.timeout = payload.timeout
+        environment.max_response_bytes = payload.max_response_bytes
+    db.commit()
+    db.refresh(environment)
+    return {
+        "id": environment.id,
+        "environment_id": environment.id,
+        "name": environment.name,
+        "base_url": environment.base_url,
+        "allow_hosts": environment.allow_hosts,
+        "timeout": environment.timeout,
+        "max_response_bytes": environment.max_response_bytes,
+    }
+
+
+@router.get("/environments")
+def list_environments(db: Session = Depends(get_db)):
+    return [
+        {
+            "id": e.id,
+            "name": e.name,
+            "base_url": e.base_url,
+            "allow_hosts": e.allow_hosts,
+            "timeout": e.timeout,
+            "max_response_bytes": e.max_response_bytes,
+        }
+        for e in db.query(Environment).all()
+    ]
+
+
+@router.get("/executions")
+def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)):
+    page, size = _paginate(page, size)
+    # 僵尸执行兜底：后台线程丢失（平台重启/被关闭）后 running 永不收敛，读取时标记失败
+    stale_cutoff = datetime.utcnow() - timedelta(minutes=15)
+    db.query(Execution).filter(
+        Execution.status == "running",
+        Execution.started_at.isnot(None),
+        Execution.started_at < stale_cutoff,
+    ).update({Execution.status: "failed"}, synchronize_session=False)
+    db.commit()
+    query = db.query(Execution).order_by(Execution.id.desc())
+    total = query.count()
+    items = query.offset((page - 1) * size).limit(size).all()
+    environment_ids = {item.environment_id for item in items if item.environment_id is not None}
+    environment_names: dict[int, str] = {}
+    if environment_ids:
+        environment_names = {
+            env.id: env.name
+            for env in db.query(Environment).filter(Environment.id.in_(environment_ids)).all()
+        }
+    return {
+        "items": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "environment_id": item.environment_id,
+                "environment_name": environment_names.get(item.environment_id, ""),
+                "status": item.status,
+                "total": item.total,
+                "passed": item.passed,
+                "failed": item.failed,
+                "started_at": item.started_at,
+                "finished_at": item.finished_at,
+                "allure_dir": item.allure_dir,
+            }
+            for item in items
+        ],
+        "total": total,
+        "page": page,
+        "size": size,
+    }
+
+
+@router.post("/executions")
+def create_execution(payload: RunIn, db: Session = Depends(get_db)):
+    if payload.wait:
+        return run_execution(db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses))
+    return runner_service.start_execution(
+        db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses)
+    )
+
+
+@router.get("/executions/{execution_id}")
+def get_execution(execution_id: int, db: Session = Depends(get_db)):
+    execution = db.get(Execution, execution_id)
+    if execution is None:
+        raise HTTPException(status_code=404, detail="execution not found")
+    results = db.query(ExecutionResult).filter(ExecutionResult.execution_id == execution_id).all()
+    return {
+        "execution": {
+            "id": execution.id,
+            "status": execution.status,
+            "total": execution.total,
+            "passed": execution.passed,
+            "failed": execution.failed,
+            "allure_dir": execution.allure_dir,
+        },
+        "results": [
+            {
+                "case_id": r.case_id,
+                "status": r.status,
+                "level": r.level,
+                "source": r.source,
+                "duration_ms": r.duration_ms,
+                "error_message": r.error_message,
+                "request_snapshot": r.request_snapshot or {},
+                "response_snapshot": r.response_snapshot or {},
+            }
+            for r in results
+        ],
+    }
+
+
+@router.post("/exports")
+def export_scripts(payload: ExportIn, db: Session = Depends(get_db)):
+    try:
+        return export_pytest(db, output=payload.output, environment_id=payload.environment_id, statuses=tuple(payload.statuses))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------- AI 评测中心 ----------------
+
+def _evaluation_run_brief(run) -> dict:
+    return {
+        "id": run.id,
+        "project_id": run.project_id,
+        "name": run.name,
+        "target_type": run.target_type,
+        "source_type": run.source_type,
+        "source_ref": run.source_ref,
+        "dataset_id": run.dataset_id,
+        "dataset_version": run.dataset_version,
+        "status": run.status,
+        "config_snapshot": run.config_snapshot or {},
+        "total_samples": run.total_samples,
+        "completed_samples": run.completed_samples,
+        "failed_samples": run.failed_samples,
+        "skipped_samples": run.skipped_samples,
+        "metric_summary": run.metric_summary or {},
+        "error_message": run.error_message or "",
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+        "progress": round(run.completed_samples * 100 / run.total_samples, 1) if run.total_samples else 0,
+    }
+
+
+def _evaluation_sample_brief(row) -> dict:
+    return {
+        "id": row.id,
+        "run_id": row.run_id,
+        "target_ref": row.target_ref,
+        "target_snapshot": row.target_snapshot or {},
+        "rule_results": row.rule_results or {},
+        "overall_status": row.overall_status,
+        "issue_codes": row.issue_codes or [],
+        "human_review_status": row.human_review_status,
+        "human_review_note": row.human_review_note or "",
+    }
+
+
+@router.get("/evaluations/overview")
+def evaluation_overview(project_id: int | None = None, db: Session = Depends(get_db)):
+    run_query = db.query(EvaluationRun)
+    if project_id:
+        run_query = run_query.filter(EvaluationRun.project_id == project_id)
+    total_runs = run_query.count()
+    latest = run_query.order_by(EvaluationRun.id.desc()).first()
+    sample_query = db.query(EvaluationSampleResult)
+    if project_id:
+        run_ids = [row.id for row in run_query.all()]
+        if run_ids:
+            sample_query = sample_query.filter(EvaluationSampleResult.run_id.in_(run_ids))
+        else:
+            sample_query = sample_query.filter(False)
+    total_samples = sample_query.count()
+    return {
+        "total_runs": total_runs,
+        "total_samples": total_samples,
+        "latest_run": _evaluation_run_brief(latest) if latest else None,
+    }
+
+
+@router.get("/evaluations/batches")
+def list_evaluation_batches(project_id: int | None = None, db: Session = Depends(get_db)):
+    rows = (
+        db.query(TestCase.batch_id, func.count(TestCase.id), GenerationBatch.started_at)
+        .join(GenerationBatch, GenerationBatch.id == TestCase.batch_id)
+        .filter(
+            TestCase.case_type == "functional",
+            TestCase.deleted_at.is_(None),
+            TestCase.batch_id > 0,
+        )
+    )
+    if project_id:
+        rows = rows.filter(TestCase.project_id == project_id)
+    rows = rows.group_by(TestCase.batch_id).order_by(TestCase.batch_id.desc()).limit(200).all()
+    return [
+        {"id": row[0], "sample_count": row[1], "started_at": row[2]}
+        for row in rows
+    ]
+
+
+@router.get("/evaluations/runs")
+def list_evaluation_runs(project_id: int | None = None, page: int = 1, size: int = 20, db: Session = Depends(get_db)):
+    evaluation_service._restore_stale_running(db)
+    query = db.query(EvaluationRun)
+    if project_id:
+        query = query.filter(EvaluationRun.project_id == project_id)
+    total = query.count()
+    items = query.order_by(EvaluationRun.id.desc()).offset((page - 1) * min(max(size, 1), 500)).limit(min(max(size, 1), 500)).all()
+    return {"items": [_evaluation_run_brief(item) for item in items], "total": total, "page": page, "size": size}
+
+
+@router.post("/evaluations/runs")
+def create_evaluation_run(payload: EvaluationRunIn, db: Session = Depends(get_db)):
+    run, error = evaluation_service.create_run(db, payload)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return _evaluation_run_brief(run)
+
+
+@router.get("/evaluations/runs/{run_id}")
+def get_evaluation_run(run_id: int, db: Session = Depends(get_db)):
+    run = db.get(EvaluationRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="评测任务不存在")
+    return _evaluation_run_brief(run)
+
+
+@router.post("/evaluations/runs/{run_id}/execute")
+def execute_evaluation_run(run_id: int, wait: bool = False, db: Session = Depends(get_db)):
+    result, status_code = evaluation_service.execute_run(db, run_id, wait=wait)
+    if status_code != 200:
+        raise HTTPException(status_code=status_code, detail=result.get("error"))
+    return result
+
+
+@router.get("/evaluations/runs/{run_id}/report")
+def evaluation_run_report(run_id: int, db: Session = Depends(get_db)):
+    run = db.get(EvaluationRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="评测任务不存在")
+    brief = _evaluation_run_brief(run)
+    issue_distribution: dict[str, int] = {}
+    for row in db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run_id).all():
+        for issue in row.issue_codes or []:
+            issue_distribution[issue] = issue_distribution.get(issue, 0) + 1
+    brief["issue_distribution"] = issue_distribution
+    return brief
+
+
+@router.get("/evaluations/runs/{run_id}/samples")
+def list_evaluation_samples(
+    run_id: int,
+    overall_status: str | None = None,
+    issue: str | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    if db.get(EvaluationRun, run_id) is None:
+        raise HTTPException(status_code=404, detail="评测任务不存在")
+    query = db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run_id)
+    if overall_status:
+        query = query.filter(EvaluationSampleResult.overall_status == overall_status)
+    total = query.count()
+    items = query.order_by(EvaluationSampleResult.id).offset((page - 1) * min(max(size, 1), 500)).limit(min(max(size, 1), 500)).all()
+    payload = [_evaluation_sample_brief(item) for item in items]
+    if issue:
+        payload = [item for item in payload if issue in (item["issue_codes"] or [])]
+    return {"items": payload, "total": total, "page": page, "size": size}
+
+
+@router.get("/evaluations/runs/{run_id}/samples/{result_id}")
+def get_evaluation_sample(run_id: int, result_id: int, db: Session = Depends(get_db)):
+    row = db.query(EvaluationSampleResult).filter(
+        EvaluationSampleResult.id == result_id, EvaluationSampleResult.run_id == run_id
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="样本结果不存在")
+    return _evaluation_sample_brief(row)
+
+
+@router.patch("/evaluations/runs/{run_id}/samples/{result_id}/review")
+def review_evaluation_sample(run_id: int, result_id: int, payload: EvaluationReviewIn, db: Session = Depends(get_db)):
+    row = db.query(EvaluationSampleResult).filter(
+        EvaluationSampleResult.id == result_id, EvaluationSampleResult.run_id == run_id
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="样本结果不存在")
+    row.human_review_status = payload.human_review_status
+    row.human_review_note = payload.note
+    from app.core.audit import record
+
+    record(
+        db,
+        target_type="evaluation_result",
+        target_id=row.id,
+        action="review",
+        before={},
+        after={"human_review_status": payload.human_review_status, "note": payload.note},
+        reviewer="ui",
+        reason="evaluation_review",
+    )
+    db.commit()
+    return _evaluation_sample_brief(row)
+
+
+@router.get("/llm/logs")
+def llm_logs(limit: int = 20, db: Session = Depends(get_db)):
+    limit = min(max(int(limit or 1), 1), MAX_LIST_LIMIT)
+    logs = db.query(LlmCallLog).order_by(LlmCallLog.id.desc()).limit(limit).all()
+    return [
+        {
+            "id": log.id,
+            "status": log.status,
+            "cache_hit": log.cache_hit,
+            "model": log.model,
+            "prompt_version": log.prompt_version,
+            "tokens_in": log.tokens_in,
+            "tokens_out": log.tokens_out,
+            "cost": log.cost,
+            "latency_ms": log.latency_ms,
+        }
+        for log in logs
+    ]
+
+
+@router.get("/settings")
+def get_settings():
+    return {
+        "schemathesis_enabled": settings_store.get_bool_setting("schemathesis_enabled", True),
+        "schemathesis_max_examples": settings_store.get_int_setting("schemathesis_max_examples", 30),
+    }
+
+
+@router.post("/settings")
+def set_settings(payload: SettingIn):
+    settings_store.set_setting(payload.key, payload.value)
+    return {"key": payload.key, "value": payload.value}
+
+
+class PointPatch(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    review_status: str | None = None
+    review_reason: str | None = None
+    priority: str | None = None
+    category: str | None = None
+    module_name: str | None = None
+    expected_behavior: str | None = None
+    preconditions: list | None = None
+    reviewer: str = "system"
+    reason: str = ""
+
+
+class CasePatch(BaseModel):
+    status: str | None = None
+    name: str | None = None
+    request: dict | None = None
+    assertions: list | None = None
+    level: str | None = None
+    review_reason: str | None = None
+    preconditions: list | None = None
+    steps: list | None = None
+    test_data: dict | None = None
+    expected_result: str | None = None
+    module_name: str | None = None
+    requirement_id: int | None = None
+    project_id: int | None = None
+    case_type: str | None = None
+    reviewer: str = "system"
+    reason: str = ""
+
+
+class BulkReview(BaseModel):
+    ids: list[int]
+    action: str
+    reason: str = ""
+    reviewer: str = "system"
+    dry_run: bool = False
+
+
+class BulkDelete(BaseModel):
+    ids: list[int]
+    confirm: bool = False
+
+
+class MergeIn(BaseModel):
+    target_id: int
+
+
+def _point_brief(point: TestPoint) -> dict:
+    return {
+        "review_status": point.review_status,
+        "review_reason": point.review_reason,
+        "priority": point.priority,
+        "category": point.category,
+        "locked": bool(point.locked),
+        "manual_edited": bool(point.manual_edited),
+    }
+
+
+def _case_brief(case: TestCase) -> dict:
+    return {
+        "status": case.status,
+        "name": case.name,
+        "level": case.level,
+        "locked": bool(case.locked),
+        "manual_edited": bool(case.manual_edited),
+        "version": case.version,
+    }
+
+
+@router.patch("/testpoints/{point_id}")
+def patch_testpoint(point_id: int, payload: PointPatch, db: Session = Depends(get_db)):
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    _ensure_allowed(payload.review_status, REVIEW_STATUSES, "review_status")
+    _ensure_allowed(payload.priority, PRIORITY_LEVELS, "priority")
+    before = _point_brief(point)
+    changed = False
+    if payload.review_status is not None:
+        point.review_status = payload.review_status
+        if payload.review_status == "approved":
+            point.locked = True
+        changed = True
+    if payload.review_reason is not None:
+        point.review_reason = payload.review_reason
+        changed = True
+    if payload.priority is not None:
+        point.priority = payload.priority
+        point.manual_edited = True
+        changed = True
+    if payload.category is not None:
+        point.category = payload.category
+        point.manual_edited = True
+        changed = True
+    if payload.module_name is not None:
+        point.module_name = payload.module_name
+        point.manual_edited = True
+        changed = True
+    if payload.expected_behavior is not None:
+        point.expected_behavior = payload.expected_behavior
+        point.manual_edited = True
+        changed = True
+    if payload.preconditions is not None:
+        point.preconditions = payload.preconditions
+        point.manual_edited = True
+        changed = True
+    if payload.title is not None and payload.title != point.title:
+        point.title = payload.title
+        point.manual_edited = True
+        changed = True
+    if payload.description is not None and payload.description != point.description:
+        point.description = payload.description
+        point.manual_edited = True
+        changed = True
+    after = _point_brief(point)
+    if changed:
+        record_review(
+            db,
+            target_type="test_point",
+            target_id=point.id,
+            action="update",
+            before=before,
+            after=after,
+            reviewer=payload.reviewer,
+            reason=payload.reason,
+        )
+        db.commit()
+    return {"id": point.id, **after}
+
+
+@router.patch("/testcases/{case_id}")
+def patch_testcase(case_id: int, payload: CasePatch, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    _ensure_allowed(payload.status, CASE_STATUSES, "status")
+    _ensure_allowed(payload.level, PRIORITY_LEVELS, "level")
+    before = _case_brief(case)
+    content_changed = False
+    if payload.status is not None:
+        case.status = payload.status
+        if payload.status == "approved":
+            case.locked = True
+    if payload.review_reason is not None:
+        case.review_reason = payload.review_reason
+    if payload.name is not None and payload.name != case.name:
+        case.name = payload.name
+        content_changed = True
+    if payload.request is not None and payload.request != case.request:
+        case.request = payload.request
+        content_changed = True
+    if payload.assertions is not None and payload.assertions != case.assertions:
+        case.assertions = payload.assertions
+        content_changed = True
+    if payload.level is not None and payload.level != case.level:
+        case.level = payload.level
+        content_changed = True
+    if payload.preconditions is not None and payload.preconditions != case.preconditions:
+        case.preconditions = payload.preconditions
+        content_changed = True
+    if payload.steps is not None and payload.steps != case.steps:
+        case.steps = payload.steps
+        content_changed = True
+    if payload.test_data is not None and payload.test_data != case.test_data:
+        case.test_data = payload.test_data
+        content_changed = True
+    if payload.expected_result is not None and payload.expected_result != case.expected_result:
+        case.expected_result = payload.expected_result
+        content_changed = True
+    if payload.module_name is not None and payload.module_name != case.module_name:
+        case.module_name = payload.module_name
+        content_changed = True
+    if payload.requirement_id is not None and payload.requirement_id != case.requirement_id:
+        case.requirement_id = payload.requirement_id
+        content_changed = True
+    if payload.project_id is not None and payload.project_id != case.project_id:
+        case.project_id = payload.project_id
+        content_changed = True
+    if payload.case_type is not None and payload.case_type != case.case_type:
+        case.case_type = payload.case_type
+        content_changed = True
+    if content_changed:
+        case.manual_edited = True
+        if case.status in ("approved", "rejected"):
+            case.status = "draft"
+            case.review_reason = "modified_after_approval"
+        case.version = (case.version or 1) + 1
+        db.flush()
+        db.add(
+            TestCaseVersion(
+                case_id=case.id,
+                version=case.version,
+                snapshot={
+                    "name": case.name,
+                    "request": case.request,
+                    "assertions": case.assertions,
+                    "level": case.level,
+                    "status": case.status,
+                    "review_reason": case.review_reason,
+                    "case_type": case.case_type,
+                    "preconditions": case.preconditions,
+                    "steps": case.steps,
+                    "test_data": case.test_data,
+                    "expected_result": case.expected_result,
+                    "module_name": case.module_name,
+                    "version": case.version,
+                },
+                change_source="manual",
+                reason=payload.reason or "manual edit",
+            )
+        )
+    after = _case_brief(case)
+    record_review(
+        db,
+        target_type="test_case",
+        target_id=case.id,
+        action="update",
+        before=before,
+        after=after,
+        reviewer=payload.reviewer,
+        reason=payload.reason,
+    )
+    db.commit()
+    return {"id": case.id, **after}
+
+
+def _review_pending(item) -> bool:
+    """待复核状态判定：测试点看 review_status，用例看 status。"""
+    status = getattr(item, "review_status", None)
+    if status is None:
+        status = getattr(item, "status", "")
+    return status == "needs_review"
+
+
+@router.post("/testpoints/bulk-review")
+def bulk_review_points(payload: BulkReview, db: Session = Depends(get_db)):
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="invalid action")
+    points = db.query(TestPoint).filter(TestPoint.id.in_(payload.ids), TestPoint.deleted_at.is_(None)).all()
+    affected_items = points
+    pending_before = sum(1 for item in affected_items if _review_pending(item))
+    stale_before = sum(1 for item in affected_items if item.stale)
+    affected = []
+    for point in points:
+        if payload.dry_run:
+            affected.append(point.id)
+            continue
+        before = _point_brief(point)
+        point.review_status = "approved" if payload.action == "approve" else "rejected"
+        if payload.action == "approve":
+            point.locked = True
+        record_review(
+            db,
+            target_type="test_point",
+            target_id=point.id,
+            action=payload.action,
+            before=before,
+            after=_point_brief(point),
+            reviewer=payload.reviewer,
+            reason=payload.reason,
+        )
+        affected.append(point.id)
+    if not payload.dry_run:
+        db.commit()
+    return {
+        "affected": len(affected),
+        "ids": affected,
+        "dry_run": payload.dry_run,
+        "needs_review": pending_before,
+        "stale": stale_before,
+    }
+
+
+@router.post("/testcases/bulk-review")
+def bulk_review_cases(payload: BulkReview, db: Session = Depends(get_db)):
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="invalid action")
+    cases = db.query(TestCase).filter(TestCase.id.in_(payload.ids), TestCase.deleted_at.is_(None)).all()
+    affected_items = cases
+    pending_before = sum(1 for item in affected_items if _review_pending(item))
+    stale_before = sum(1 for item in affected_items if item.stale)
+    affected = []
+    for case in cases:
+        if payload.dry_run:
+            affected.append(case.id)
+            continue
+        before = _case_brief(case)
+        case.status = "approved" if payload.action == "approve" else "rejected"
+        if payload.action == "approve":
+            case.locked = True
+        record_review(
+            db,
+            target_type="test_case",
+            target_id=case.id,
+            action=payload.action,
+            before=before,
+            after=_case_brief(case),
+            reviewer=payload.reviewer,
+            reason=payload.reason,
+        )
+        affected.append(case.id)
+    if not payload.dry_run:
+        db.commit()
+    return {
+        "affected": len(affected),
+        "ids": affected,
+        "dry_run": payload.dry_run,
+        "needs_review": pending_before,
+        "stale": stale_before,
+    }
+
+
+@router.get("/review-records")
+@router.get("/review-records")
+def list_review_records(
+    target_type: str | None = None,
+    target_id: int | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+):
+    """审核审计记录：可按对象过滤；不带过滤时返回全局最近记录（工作台「最近操作」用）。"""
+    limit = min(max(int(limit or 10), 1), MAX_LIST_LIMIT)
+    query = db.query(ReviewRecord)
+    if target_type:
+        query = query.filter(ReviewRecord.target_type == target_type)
+    if target_id is not None:
+        query = query.filter(ReviewRecord.target_id == target_id)
+    rows = query.order_by(ReviewRecord.id.desc()).limit(limit).all()
+    return [
+        {
+            "id": row.id,
+            "target_type": row.target_type,
+            "target_id": row.target_id,
+            "action": row.action,
+            "before": row.before,
+            "after": row.after,
+            "reviewer": row.reviewer,
+            "reason": row.reason,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+class RollbackIn(BaseModel):
+    version: int
+    reviewer: str = "system"
+    reason: str = ""
+
+
+CASE_FIELDS = ["name", "request", "assertions", "level", "status", "review_reason"]
+
+
+def _diff_snapshots(before: dict, after: dict) -> dict:
+    changes = {}
+    for field in CASE_FIELDS:
+        if before.get(field) != after.get(field):
+            changes[field] = {"from": before.get(field), "to": after.get(field)}
+    return changes
+
+
+def _case_snapshot(case: TestCase) -> dict:
+    return {
+        "name": case.name,
+        "request": case.request,
+        "assertions": case.assertions,
+        "level": case.level,
+        "status": case.status,
+        "review_reason": case.review_reason,
+        "version": case.version,
+    }
+
+
+@router.get("/testcases/{case_id}/versions")
+def list_case_versions(case_id: int, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    rows = (
+        db.query(TestCaseVersion)
+        .filter(TestCaseVersion.case_id == case_id)
+        .order_by(TestCaseVersion.version.asc())
+        .all()
+    )
+    return [
+        {
+            "version": row.version,
+            "change_source": row.change_source,
+            "reason": row.reason,
+            "snapshot": row.snapshot,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+@router.get("/testcases/{case_id}/versions/diff")
+def diff_case_versions(case_id: int, from_version: int, to_version: int, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    left = (
+        db.query(TestCaseVersion)
+        .filter(TestCaseVersion.case_id == case_id, TestCaseVersion.version == from_version)
+        .first()
+    )
+    right = (
+        db.query(TestCaseVersion)
+        .filter(TestCaseVersion.case_id == case_id, TestCaseVersion.version == to_version)
+        .first()
+    )
+    if left is None or right is None:
+        raise HTTPException(status_code=404, detail="version not found")
+    return {
+        "from": from_version,
+        "to": to_version,
+        "changes": _diff_snapshots(left.snapshot or {}, right.snapshot or {}),
+    }
+
+
+@router.post("/testcases/{case_id}/rollback")
+def rollback_case(case_id: int, payload: RollbackIn, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    target = (
+        db.query(TestCaseVersion)
+        .filter(TestCaseVersion.case_id == case_id, TestCaseVersion.version == payload.version)
+        .first()
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="version not found")
+    snapshot = target.snapshot or {}
+    before = _case_brief(case)
+    for field in CASE_FIELDS:
+        if field in snapshot:
+            setattr(case, field, snapshot[field])
+    case.manual_edited = True
+    case.version = (case.version or 1) + 1
+    db.flush()
+    db.add(
+        TestCaseVersion(
+            case_id=case.id,
+            version=case.version,
+            snapshot=_case_snapshot(case),
+            change_source="rollback",
+            reason=payload.reason or f"rollback to v{payload.version}",
+        )
+    )
+    record_review(
+        db,
+        target_type="test_case",
+        target_id=case.id,
+        action="rollback",
+        before=before,
+        after=_case_brief(case),
+        reviewer=payload.reviewer,
+        reason=payload.reason or f"rollback to v{payload.version}",
+    )
+    db.commit()
+    return {"id": case.id, **_case_brief(case)}
+
+
+class GeneratePointsJob(BaseModel):
+    document_id: int
+    use_schemathesis: bool = True
+    use_llm: bool = True
+    dry_run: bool = False
+    wait: bool = True
+
+
+class GenerateCasesJob(BaseModel):
+    document_id: int
+    use_llm: bool = True
+    point_ids: list[int] | None = None
+    dry_run: bool = False
+    wait: bool = True
+
+
+def _job_last_active(job: AiJob):
+    return job.updated_at or job.created_at
+
+
+def _job_is_stalled(job: AiJob | None) -> bool:
+    if job is None or job.status != "running":
+        return False
+    # 本进程内线程仍存活说明只是某个慢块暂时没有心跳，不是僵尸任务
+    if requirement_service.analysis_thread_alive(job.id):
+        return False
+    last = _job_last_active(job)
+    if last is None:
+        return True
+    return last < datetime.utcnow() - timedelta(seconds=settings.analysis_stall_seconds)
+
+
+def _latest_running_analysis(db: Session, document_id: int) -> AiJob | None:
+    jobs = (
+        db.query(AiJob)
+        .filter(AiJob.type == "requirement_analysis", AiJob.status == "running")
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    for job in jobs:
+        if (job.params or {}).get("document_id") == document_id:
+            return job
+    return None
+
+
+def _latest_resumable_analysis(db: Session, document_id: int) -> AiJob | None:
+    jobs = (
+        db.query(AiJob)
+        .filter(
+            AiJob.type == "requirement_analysis",
+            AiJob.status.in_(("running", "failed", "partial_succeeded")),
+        )
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    for job in jobs:
+        if (job.params or {}).get("document_id") == document_id:
+            return job
+    return None
+
+
+def _job_brief(job: AiJob) -> dict:
+    return {
+        "id": job.id,
+        "type": job.type,
+        "status": job.status,
+        "progress": job.progress,
+        "params": job.params,
+        "result": job.result,
+        "prompt_version": job.prompt_version,
+        "error": job.error,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "is_stalled": _job_is_stalled(job),
+        "finished_at": job.finished_at,
+    }
+
+
+@router.post("/testpoints/generate")
+def generate_points_job(payload: GeneratePointsJob, db: Session = Depends(get_db)):
+    document = _document_or_404(db, payload.document_id)
+    if payload.dry_run:
+        stats = generate_and_store(
+            db,
+            document,
+            use_schemathesis=payload.use_schemathesis,
+            use_llm=payload.use_llm,
+            dry_run=True,
+        )
+        return {"job_id": None, "dry_run": True, "stats": stats}
+
+    job = AiJob(type="point_gen", status="running", params=payload.model_dump(), prompt_version=get_prompt_version())
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    if not payload.wait:
+        threading.Thread(
+            target=testpoint_service.run_generation_job,
+            args=(job.id, document.id),
+            kwargs={"use_schemathesis": payload.use_schemathesis, "use_llm": payload.use_llm},
+            daemon=True,
+        ).start()
+        return {"job_id": job.id, "status": "running", "stats": {}}
+    try:
+        stats = generate_and_store(
+            db,
+            document,
+            use_schemathesis=payload.use_schemathesis,
+            use_llm=payload.use_llm,
+            job_id=job.id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        job.status = "failed"
+        job.error = str(exc)
+        job.finished_at = datetime.utcnow()
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"generation failed: {exc}") from exc
+    testpoint_service.finalize_generation_job(job, stats)
+    db.commit()
+    return {"job_id": job.id, "stats": stats}
+
+
+@router.post("/testcases/generate")
+def generate_cases_job(payload: GenerateCasesJob, db: Session = Depends(get_db)):
+    document = _document_or_404(db, payload.document_id)
+    if payload.dry_run:
+        stats = generate_cases_and_store(
+            db,
+            document,
+            use_llm=payload.use_llm,
+            point_ids=payload.point_ids,
+            dry_run=True,
+        )
+        return {"job_id": None, "dry_run": True, "stats": stats}
+
+    job = AiJob(type="case_gen", status="running", params=payload.model_dump(), prompt_version=get_prompt_version())
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    if not payload.wait:
+        threading.Thread(
+            target=casegen_service.run_generation_job,
+            args=(job.id, document.id),
+            kwargs={"use_llm": payload.use_llm, "point_ids": payload.point_ids},
+            daemon=True,
+        ).start()
+        return {"job_id": job.id, "status": "running", "stats": {}}
+    try:
+        stats = generate_cases_and_store(
+            db,
+            document,
+            use_llm=payload.use_llm,
+            point_ids=payload.point_ids,
+            job_id=job.id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        job.status = "failed"
+        job.error = str(exc)
+        job.finished_at = datetime.utcnow()
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"generation failed: {exc}") from exc
+    casegen_service.finalize_generation_job(job, stats)
+    db.commit()
+    return {"job_id": job.id, "stats": stats}
+
+
+@router.post("/jobs/recover")
+def recover_jobs(document_id: int | None = None, db: Session = Depends(get_db)):
+    return requirement_service.recover_stalled_jobs(db, document_id=document_id)
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: int, db: Session = Depends(get_db)):
+    job = db.get(AiJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return _job_brief(job)
+
+
+@router.get("/jobs")
+def list_jobs(limit: int = 20, db: Session = Depends(get_db)):
+    limit = min(max(int(limit or 1), 1), MAX_LIST_LIMIT)
+    jobs = db.query(AiJob).order_by(AiJob.id.desc()).limit(limit).all()
+    return [_job_brief(job) for job in jobs]
+
+
+class AnalyzeIn(BaseModel):
+    dry_run: bool = False
+    wait: bool = False
+    retry_failed: bool = False
+    resume: bool = False
+    restart: bool = False
+
+
+class RequirementPatch(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    module_name: str | None = None
+    priority: str | None = None
+    preconditions: list | None = None
+    postconditions: list | None = None
+    review_status: str | None = None
+    reviewer: str = "system"
+    reason: str = ""
+
+
+class ClarificationPatch(BaseModel):
+    status: str
+
+
+def _requirement_brief(requirement: Requirement) -> dict:
+    meta = requirement.meta or {}
+    return {
+        "id": requirement.id,
+        "project_id": requirement.project_id,
+        "document_id": requirement.document_id,
+        "document_version_id": requirement.document_version_id,
+        "module_name": requirement.module_name,
+        "title": requirement.title,
+        "description": requirement.description,
+        "preconditions": requirement.preconditions,
+        "postconditions": requirement.postconditions,
+        "priority": requirement.priority,
+        "confidence": requirement.confidence,
+        "reasoning_type": requirement.reasoning_type,
+        "review_status": requirement.review_status,
+        "locked": bool(requirement.locked),
+        "manual_edited": bool(requirement.manual_edited),
+        "stale": bool(requirement.stale),
+        "superseded_by": meta.get("superseded_by"),
+        "created_at": requirement.created_at,
+        "updated_at": requirement.updated_at,
+    }
+
+
+def _requirement_links(db: Session, items: list[Requirement]) -> dict[int, dict]:
+    ids = [item.id for item in items]
+    if not ids:
+        return {}
+    doc_ids = {item.document_id for item in items if item.document_id}
+    doc_names: dict[int, str] = {}
+    if doc_ids:
+        for doc in db.query(Document).filter(Document.id.in_(doc_ids)).all():
+            doc_names[doc.id] = doc.name
+    testpoint_counts = dict(
+        db.query(TestPoint.requirement_id, func.count(TestPoint.id))
+        .filter(TestPoint.requirement_id.in_(ids), TestPoint.deleted_at.is_(None))
+        .group_by(TestPoint.requirement_id)
+        .all()
+    )
+    case_counts = dict(
+        db.query(TestCase.requirement_id, func.count(TestCase.id))
+        .filter(TestCase.requirement_id.in_(ids), TestCase.deleted_at.is_(None))
+        .group_by(TestCase.requirement_id)
+        .all()
+    )
+    # 待处理质疑点/澄清数量（列表页徽标用）
+    clarification_counts = dict(
+        db.query(Clarification.requirement_id, func.count(Clarification.id))
+        .filter(
+            Clarification.requirement_id.in_(ids),
+            Clarification.kind.in_(["inconsistency", "ambiguity", "infeasible", "incomplete", "duplicate"]),
+            or_(
+                Clarification.status.is_(None),
+                ~Clarification.status.in_(["resolved", "closed"]),
+            ),
+        )
+        .group_by(Clarification.requirement_id)
+        .all()
+    )
+    return {
+        item.id: {
+            "document_name": doc_names.get(item.document_id, ""),
+            "testpoint_count": testpoint_counts.get(item.id, 0),
+            "case_count": case_counts.get(item.id, 0),
+            "pending_clarification_count": clarification_counts.get(item.id, 0),
+        }
+        for item in items
+    }
+
+
+def _requirement_with_links(db: Session, requirement: Requirement) -> dict:
+    brief = _requirement_brief(requirement)
+    brief.update(_requirement_links(db, [requirement]).get(requirement.id, {}))
+    return brief
+
+
+def _rule_brief(rule: BusinessRule) -> dict:
+    return {
+        "id": rule.id,
+        "name": rule.name,
+        "description": rule.description,
+        "rule_type": rule.rule_type,
+        "is_explicit": bool(rule.is_explicit),
+        "needs_confirmation": bool(rule.needs_confirmation),
+        "reasoning_type": rule.reasoning_type,
+        "review_status": rule.review_status,
+    }
+
+
+def _evidence_brief(item: Evidence) -> dict:
+    return {
+        "id": item.id,
+        "section": item.section,
+        "page": item.page,
+        "paragraph": item.paragraph,
+        "quote": item.quote,
+    }
+
+
+def _clarification_brief(item: Clarification) -> dict:
+    return {"id": item.id, "question": item.question, "reason": item.reason, "kind": item.kind or "general", "status": item.status}
+
+
+_ANALYSIS_LOCK = threading.Lock()
+
+
+def _start_analysis_thread(job_id: int, document_id: int, retry_chunk_indexes: list[int] | None) -> None:
+    thread = threading.Thread(
+        target=requirement_service.run_analysis_job,
+        args=(job_id, document_id, retry_chunk_indexes),
+        daemon=True,
+    )
+    requirement_service.register_analysis_thread(job_id, thread)
+    thread.start()
+
+
+def _resume_job(db: Session, job: AiJob) -> AiJob:
+    job.status = "running"
+    job.error = ""
+    job.finished_at = None
+    job.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def _resume_version_conflict(db: Session, job: AiJob, document_id: int) -> bool:
+    """待恢复任务的检查点若来自非当前最新文档版本，则不能复用（否则旧内容混入新版分析）。"""
+    latest = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version.desc())
+        .first()
+    )
+    if latest is None:
+        return False
+    used = {
+        version_id
+        for (version_id,) in db.query(AnalysisChunkCheckpoint.document_version_id)
+        .filter(AnalysisChunkCheckpoint.job_id == job.id)
+        .all()
+        if version_id is not None
+    }
+    return bool(used) and used != {latest.id}
+
+
+@router.get("/documents/{document_id}/analyze/preview")
+def preview_analysis(document_id: int, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    return requirement_service.preview_document(db, document)
+
+
+def _latest_failed_chunks(db: Session, document_id: int) -> list[int]:
+    job = (
+        db.query(AiJob)
+        .filter(AiJob.type == "requirement_analysis", AiJob.status == "partial_succeeded")
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    for item in job:
+        if (item.params or {}).get("document_id") != document_id:
+            continue
+        failed = (item.result or {}).get("failed_chunks") or []
+        indexes = [entry.get("index") for entry in failed if isinstance(entry, dict) and entry.get("index") is not None]
+        if indexes:
+            return indexes
+        break
+    return []
+
+
+@router.post("/documents/{document_id}/analyze")
+def analyze_document(document_id: int, payload: AnalyzeIn, db: Session = Depends(get_db)):
+    document = _document_or_404(db, document_id)
+    retry_chunk_indexes: list[int] | None = None
+    if payload.retry_failed:
+        retry_chunk_indexes = _latest_failed_chunks(db, document_id)
+        if not retry_chunk_indexes:
+            return {"job_id": None, "status": "nothing_to_retry", "stats": {}}
+    if payload.dry_run or payload.wait:
+        stats = requirement_service.analyze_document(
+            db, document, dry_run=payload.dry_run, retry_chunk_indexes=retry_chunk_indexes
+        )
+        return {"job_id": stats.get("job_id"), "status": "done", "stats": stats}
+    if (document.doc_type or "") == "openapi":
+        return {"job_id": None, "status": "skipped", "stats": {"errors": ["OpenAPI 文档不参与需求分析"]}}
+
+    with _ANALYSIS_LOCK:
+        running = _latest_running_analysis(db, document_id)
+        if payload.restart and running is not None:
+            running.status = "failed"
+            running.error = "已放弃并重新分析"
+            running.finished_at = datetime.utcnow()
+            db.commit()
+            running = None
+
+        target = None
+        if payload.resume:
+            if running is not None and not _job_is_stalled(running):
+                return {"job_id": running.id, "status": "running", "stats": {}}
+            target = _latest_resumable_analysis(db, document_id)
+        elif running is not None and _job_is_stalled(running):
+            target = running
+        elif running is not None:
+            return {"job_id": running.id, "status": "running", "stats": {}}
+
+        if target is not None:
+            if _resume_version_conflict(db, target, document_id):
+                target.status = "failed"
+                target.error = "文档已更新版本，检查点失效，请重新分析"
+                target.finished_at = datetime.utcnow()
+                db.commit()
+                return {"job_id": None, "status": "document_changed", "stats": {}}
+            _resume_job(db, target)
+            _start_analysis_thread(target.id, document_id, retry_chunk_indexes)
+            return {"job_id": target.id, "status": "resumed", "stats": {}}
+
+        job = AiJob(
+            type="requirement_analysis",
+            status="running",
+            params={"document_id": document_id, "retry_chunk_indexes": retry_chunk_indexes},
+            prompt_version=get_prompt_version(),
+            updated_at=datetime.utcnow(),
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        _start_analysis_thread(job.id, document_id, retry_chunk_indexes)
+        return {"job_id": job.id, "status": "running", "stats": {}}
+
+
+@router.get("/documents/{document_id}/analyze/status")
+def analyze_status(document_id: int, db: Session = Depends(get_db)):
+    _document_or_404(db, document_id)
+    jobs = (
+        db.query(AiJob)
+        .filter(AiJob.type == "requirement_analysis")
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    latest = None
+    for item in jobs:
+        if (item.params or {}).get("document_id") == document_id:
+            latest = item
+            break
+    if latest is None:
+        return {"job": None, "is_stalled": False, "checkpoints": {"total": 0, "succeeded": 0, "failed": 0}}
+    rows = db.query(AnalysisChunkCheckpoint).filter(AnalysisChunkCheckpoint.job_id == latest.id).all()
+    return {
+        "job": _job_brief(latest),
+        "is_stalled": _job_is_stalled(latest),
+        "checkpoints": {
+            "total": len(rows),
+            "succeeded": sum(1 for row in rows if row.status == "succeeded"),
+            "failed": sum(1 for row in rows if row.status == "failed"),
+        },
+    }
+
+
+@router.get("/sample-reviews")
+def sample_reviews(
+    target_type: str,
+    count: int = 5,
+    status: str = "approved",
+    project_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """随机抽验：从指定类型、指定审核状态的资产里随机抽取若干条供人工复核。"""
+    if target_type not in ("requirement", "testpoint", "testcase"):
+        raise HTTPException(status_code=400, detail="target_type 仅支持 requirement/testpoint/testcase")
+    count = min(max(int(count or 1), 1), 20)
+    if target_type == "requirement":
+        if status not in REQUIREMENT_STATUSES:
+            raise HTTPException(status_code=400, detail=f"status 仅支持：{sorted(REQUIREMENT_STATUSES)}")
+        query = db.query(Requirement).filter(Requirement.deleted_at.is_(None), Requirement.review_status == status)
+        if project_id:
+            query = query.filter(Requirement.project_id == project_id)
+        rows = query.order_by(func.random()).limit(count).all()
+        items = [
+            {
+                "id": row.id,
+                "title": row.title,
+                "module_name": row.module_name,
+                "priority": row.priority,
+                "reasoning_type": row.reasoning_type,
+                "review_status": row.review_status,
+            }
+            for row in rows
+        ]
+    elif target_type == "testpoint":
+        if status not in REVIEW_STATUSES:
+            raise HTTPException(status_code=400, detail=f"status 仅支持：{sorted(REVIEW_STATUSES)}")
+        query = db.query(TestPoint).filter(TestPoint.deleted_at.is_(None), TestPoint.review_status == status)
+        if project_id:
+            query = query.filter(TestPoint.project_id == project_id)
+        rows = query.order_by(func.random()).limit(count).all()
+        items = [
+            {
+                "id": row.id,
+                "title": row.title,
+                "priority": row.priority,
+                "source": row.source,
+                "reasoning_type": row.reasoning_type,
+                "review_status": row.review_status,
+            }
+            for row in rows
+        ]
+    else:
+        if status not in CASE_STATUSES:
+            raise HTTPException(status_code=400, detail=f"status 仅支持：{sorted(CASE_STATUSES)}")
+        query = db.query(TestCase).filter(TestCase.deleted_at.is_(None), TestCase.status == status)
+        if project_id:
+            query = query.filter(TestCase.project_id == project_id)
+        rows = query.order_by(func.random()).limit(count).all()
+        items = [
+            {
+                "id": row.id,
+                "name": row.name,
+                "level": row.level,
+                "case_type": row.case_type,
+                "reasoning_type": row.reasoning_type,
+                "status": row.status,
+            }
+            for row in rows
+        ]
+    return {"items": items, "count": len(items)}
+
+
+@router.get("/requirements")
+def list_requirements(
+    project_id: int | None = None,
+    document_id: int | None = None,
+    review_status: str | None = None,
+    stale: bool | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    page, size = _paginate(page, size)
+    items, total = requirement_service.list_requirements(
+        db,
+        project_id=project_id,
+        document_id=document_id,
+        review_status=review_status,
+        stale=stale,
+        page=page,
+        size=size,
+    )
+    links = _requirement_links(db, items)
+    payload = []
+    for item in items:
+        brief = _requirement_brief(item)
+        brief.update(links.get(item.id, {}))
+        payload.append(brief)
+    return {"items": payload, "total": total, "page": page, "size": size}
+
+
+@router.post("/requirements/bulk-delete")
+def bulk_delete_requirements(payload: BulkDelete, db: Session = Depends(get_db)):
+    return requirement_service.bulk_delete(db, payload.ids, confirm=payload.confirm)
+
+
+@router.post("/requirements/{requirement_id}/merge")
+def merge_requirement_endpoint(requirement_id: int, payload: MergeIn, db: Session = Depends(get_db)):
+    return requirement_service.merge_requirement(db, requirement_id, payload.target_id)
+
+
+@router.post("/requirements/{requirement_id}/review")
+def review_requirement_endpoint(requirement_id: int, db: Session = Depends(get_db)):
+    return requirement_service.review_requirement(db, requirement_id)
+
+
+@router.get("/requirements/{requirement_id}")
+def get_requirement(requirement_id: int, db: Session = Depends(get_db)):
+    data = requirement_service.get_requirement(db, requirement_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    return {
+        "requirement": _requirement_with_links(db, data["requirement"]),
+        "rules": [_rule_brief(item) for item in data["rules"]],
+        "evidence": [_evidence_brief(item) for item in data["evidence"]],
+        "clarifications": [_clarification_brief(item) for item in data["clarifications"]],
+    }
+
+
+@router.patch("/requirements/{requirement_id}")
+def update_requirement(requirement_id: int, payload: RequirementPatch, db: Session = Depends(get_db)):
+    _ensure_allowed(payload.review_status, REQUIREMENT_STATUSES, "review_status")
+    _ensure_allowed(payload.priority, PRIORITY_LEVELS, "priority")
+    requirement = requirement_service.update_requirement(
+        db, requirement_id, payload.model_dump(exclude_unset=True), reviewer=payload.reviewer
+    )
+    if requirement is None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    return _requirement_brief(requirement)
+
+
+@router.delete("/requirements/{requirement_id}")
+def delete_requirement(requirement_id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    return requirement_service.delete_requirement(db, requirement_id, confirm=confirm)
+
+
+@router.post("/requirements/bulk-review")
+def bulk_review_requirements(payload: BulkReview, db: Session = Depends(get_db)):
+    try:
+        return requirement_service.bulk_review(
+            db,
+            payload.ids,
+            payload.action,
+            reason=payload.reason,
+            reviewer=payload.reviewer,
+            dry_run=payload.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/requirements/{requirement_id}/evidence")
+def list_requirement_evidence(requirement_id: int, db: Session = Depends(get_db)):
+    return [_evidence_brief(item) for item in requirement_service.list_evidence(db, requirement_id)]
+
+
+@router.get("/requirements/{requirement_id}/clarifications")
+def list_requirement_clarifications(requirement_id: int, db: Session = Depends(get_db)):
+    return [_clarification_brief(item) for item in requirement_service.list_clarifications(db, requirement_id)]
+
+
+@router.get("/clarifications/summary")
+def clarification_summary(project_id: int | None = None, db: Session = Depends(get_db)):
+    """待处理质疑点/澄清汇总（工作台待办用）。"""
+    query = (
+        db.query(Clarification)
+        .outerjoin(Requirement, Requirement.id == Clarification.requirement_id)
+        .filter(
+            Clarification.kind.in_(["inconsistency", "ambiguity", "infeasible", "incomplete", "duplicate"]),
+            or_(Clarification.status.is_(None), ~Clarification.status.in_(["resolved", "closed"])),
+            # 已删除需求的澄清不再计入待办（幽灵待办）
+            or_(Clarification.requirement_id.is_(None), Requirement.deleted_at.is_(None)),
+        )
+    )
+    if project_id is not None:
+        query = query.filter(Requirement.project_id == project_id)
+    rows = query.all()
+    return {
+        "pending": len(rows),
+        "by_kind": dict(Counter(item.kind or "general" for item in rows)),
+    }
+
+
+@router.patch("/clarifications/{clarification_id}")
+def update_clarification(clarification_id: int, payload: ClarificationPatch, db: Session = Depends(get_db)):
+    _ensure_allowed(payload.status, CLARIFICATION_STATUSES, "status")
+    item = requirement_service.update_clarification(db, clarification_id, payload.status)
+    if item is None:
+        raise HTTPException(status_code=404, detail="clarification not found")
+    return _clarification_brief(item)
+
+
+class GenCasesForPoints(BaseModel):
+    test_point_ids: list[int]
+    use_llm: bool = True
+    dry_run: bool = False
+    wait: bool = False
+
+
+class ExportExcelIn(BaseModel):
+    project_id: int | None = None
+    output: str = "storage/exports/testcases.xlsx"
+    statuses: list[str] = ["approved"]
+    case_type: str = "functional"
+
+
+def _testpoint_brief(point: TestPoint) -> dict:
+    return {
+        "id": point.id,
+        "api_spec_id": point.api_spec_id,
+        "project_id": point.project_id,
+        "requirement_id": point.requirement_id,
+        "module_name": point.module_name,
+        "title": point.title,
+        "description": point.description,
+        "source": point.source,
+        "category": point.category,
+        "priority": point.priority,
+        "expected_behavior": point.expected_behavior,
+        "preconditions": point.preconditions,
+        "review_status": point.review_status,
+        "review_reason": point.review_reason or "",
+        "reasoning_type": point.reasoning_type or "",
+        "locked": bool(point.locked),
+        "manual_edited": bool(point.manual_edited),
+        "stale": bool(point.stale),
+        "version": point.version,
+    }
+
+
+def _testcase_brief(case: TestCase) -> dict:
+    return {
+        "id": case.id,
+        "test_point_id": case.test_point_id,
+        "project_id": case.project_id,
+        "requirement_id": case.requirement_id,
+        "module_name": case.module_name,
+        "name": case.name,
+        "case_type": case.case_type,
+        "level": case.level,
+        "status": case.status,
+        "preconditions": case.preconditions,
+        "steps": case.steps,
+        "test_data": case.test_data,
+        "expected_result": case.expected_result,
+        "request": case.request,
+        "assertions": case.assertions,
+        "review_reason": case.review_reason,
+        "locked": bool(case.locked),
+        "manual_edited": bool(case.manual_edited),
+        "stale": bool(case.stale),
+        "version": case.version,
+        "rule_refs": case.rule_refs or [],
+        "scenario_type": case.scenario_type or "",
+        "quality_issues": case.quality_issues or [],
+        "reasoning_type": case.reasoning_type or "",
+        "evidence": case.evidence or [],
+    }
+
+
+def _run_generation_job(db: Session, job_type: str, params: dict, fn):
+    job = AiJob(type=job_type, status="running", params=params, prompt_version=get_prompt_version())
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    try:
+        stats = fn()
+    except Exception as exc:  # noqa: BLE001
+        job.status = "failed"
+        job.error = str(exc)
+        job.finished_at = datetime.utcnow()
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"{job_type} failed: {exc}") from exc
+
+    functional_casegen.finalize_generation_job(job, stats)
+    db.commit()
+    return {"job_id": job.id, "stats": stats}
+
+
+@router.get("/testpoints")
+def list_testpoints(
+    project_id: int | None = None,
+    requirement_id: int | None = None,
+    requirement_ids: str | None = None,
+    review_status: str | None = None,
+    stale: bool | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    page, size = _paginate(page, size)
+    query = db.query(TestPoint).filter(TestPoint.deleted_at.is_(None))
+    if project_id:
+        query = query.filter(TestPoint.project_id == project_id)
+    if requirement_id:
+        query = query.filter(TestPoint.requirement_id == requirement_id)
+    if requirement_ids:
+        try:
+            rid_list = [int(part) for part in requirement_ids.split(",") if part.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="requirement_ids 格式错误，应为逗号分隔的整数")
+        if rid_list:
+            query = query.filter(TestPoint.requirement_id.in_(rid_list))
+    if review_status:
+        query = query.filter(TestPoint.review_status == review_status)
+    if stale is not None:
+        query = query.filter(TestPoint.stale == stale)
+    total = query.count()
+    status_rank = case(
+        (TestPoint.review_status == "needs_review", 0),
+        (TestPoint.review_status == "draft", 1),
+        (TestPoint.review_status == "generated", 1),
+        (TestPoint.review_status == "approved", 2),
+        else_=3,
+    )
+    reasoning_rank = case(
+        (TestPoint.reasoning_type == "unknown", 0),
+        (TestPoint.reasoning_type == "inferred", 1),
+        (TestPoint.reasoning_type == "explicit", 2),
+        else_=3,
+    )
+    items = (
+        query.order_by(status_rank, reasoning_rank, TestPoint.priority.asc(), TestPoint.id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+    return {"items": [_testpoint_brief(item) for item in items], "total": total, "page": page, "size": size}
+
+
+
+
+@router.post("/testpoints/generate-cases")
+def generate_functional_cases(payload: GenCasesForPoints, db: Session = Depends(get_db)):
+    if payload.dry_run:
+        stats = functional_casegen.generate_cases_for_points(db, payload.test_point_ids, dry_run=True)
+        return {"job_id": None, "stats": stats}
+    if payload.wait:
+        return _run_generation_job(
+            db,
+            "functional_case",
+            {"test_point_ids": payload.test_point_ids},
+            lambda: functional_casegen.generate_cases_for_points(db, payload.test_point_ids),
+        )
+    job = AiJob(
+        type="functional_case",
+        status="running",
+        params={"test_point_ids": payload.test_point_ids},
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    threading.Thread(
+        target=functional_casegen.run_generation_job,
+        args=(job.id, payload.test_point_ids),
+        daemon=True,
+    ).start()
+    return {"job_id": job.id, "status": "running", "stats": {}}
+
+@router.post("/testpoints/bulk-delete")
+def bulk_delete_testpoints(payload: BulkDelete, db: Session = Depends(get_db)):
+    points = db.query(TestPoint).filter(TestPoint.id.in_(payload.ids), TestPoint.deleted_at.is_(None)).all()
+    now = datetime.utcnow()
+    affected = {"testpoints_removed": 0, "cases_removed": 0}
+    for point in points:
+        removed = (
+            _soft_delete_point(db, point, now)
+            if payload.confirm
+            else db.query(TestCase)
+            .filter(TestCase.test_point_id == point.id, TestCase.deleted_at.is_(None))
+            .count()
+        )
+        affected["testpoints_removed"] += 1
+        affected["cases_removed"] += removed
+    if payload.confirm:
+        db.commit()
+        return {"deleted": True, "affected": affected}
+    return {"requires_confirm": True, "affected": affected}
+
+@router.get("/testpoints/{point_id}")
+def get_testpoint(point_id: int, db: Session = Depends(get_db)):
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    brief = _testpoint_brief(point)
+    brief.update(
+        {
+            "sources": point.sources or [],
+            "rule_refs": point.rule_refs or [],
+            "evidence": point.evidence or [],
+            "reasoning_type": point.reasoning_type or "",
+            "requirement_title": "",
+        }
+    )
+    if point.requirement_id:
+        requirement = db.get(Requirement, point.requirement_id)
+        if requirement is not None:
+            brief["requirement_title"] = requirement.title
+    return brief
+
+
+class GenerateReqPointsIn(BaseModel):
+    dry_run: bool = False
+    wait: bool = True
+
+
+@router.post("/requirements/{requirement_id}/testpoints/generate")
+def generate_requirement_testpoints(requirement_id: int, payload: GenerateReqPointsIn, db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    if requirement.stale:
+        # 失效需求（已被合并/上游规则失效）不再产出测试点，明确告知去哪儿改
+        target = (requirement.meta or {}).get("superseded_by")
+        detail = "该需求已失效（上游规则变更或已被合并），不能再生成测试点"
+        if target:
+            detail += f"；请改用需求 #{target}"
+        raise HTTPException(status_code=409, detail=detail)
+    if requirement.review_status == "needs_review":
+        raise HTTPException(status_code=400, detail="需求待复核，请先确认（通过/驳回）后再生成测试点")
+    if payload.dry_run:
+        stats = requirement_rules.regenerate_for_requirement(db, requirement_id, dry_run=True)
+        return {"job_id": None, "stats": stats}
+    if payload.wait:
+        return _run_generation_job(
+            db,
+            "requirement_testpoint",
+            {"requirement_id": requirement_id},
+            lambda: requirement_rules.regenerate_for_requirement(db, requirement_id),
+        )
+    job = AiJob(
+        type="requirement_testpoint",
+        status="running",
+        params={"requirement_id": requirement_id},
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    threading.Thread(
+        target=requirement_rules.run_requirement_testpoint_job,
+        args=(job.id, requirement_id),
+        daemon=True,
+    ).start()
+    return {"job_id": job.id, "status": "running", "stats": {}}
+
+
+@router.post("/requirements/{requirement_id}/testpoints/regenerate")
+def regenerate_requirement_testpoints(requirement_id: int, payload: GenerateReqPointsIn, db: Session = Depends(get_db)):
+    return generate_requirement_testpoints(requirement_id, payload, db)
+
+
+class BulkGeneratePointsIn(BaseModel):
+    requirement_ids: list[int] = []
+    dry_run: bool = False
+    wait: bool = True
+
+
+BULK_GENERATE_LIMIT = 5
+
+
+def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
+    """后台线程执行批量需求测试点生成（每需求一次 LLM 调用，最长 5 个，不阻塞请求）。"""
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        total = len(ids)
+        results = []
+        succeeded = failed = skipped = 0
+        for index, rid in enumerate(ids):
+            requirement = db.get(Requirement, rid)
+            if requirement is None or requirement.deleted_at is not None:
+                results.append({"requirement_id": rid, "status": "not_found"})
+                skipped += 1
+                continue
+            if requirement.stale:
+                results.append({"requirement_id": rid, "status": "stale"})
+                skipped += 1
+                continue
+            if requirement.review_status == "needs_review":
+                results.append({"requirement_id": rid, "status": "needs_review"})
+                skipped += 1
+                continue
+            try:
+                stats = requirement_rules.regenerate_for_requirement(db, rid)
+                results.append({"requirement_id": rid, "status": "ok", "stats": stats})
+                succeeded += 1
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
+                failed += 1
+            done = index + 1
+            job.progress = max(0, min(99, int(done * 99 / max(1, total))))
+            job.result = {
+                "stage": "generating",
+                "done": done,
+                "total": total,
+                "succeeded": succeeded,
+                "failed": failed,
+                "skipped": skipped,
+            }
+            db.commit()
+
+        if failed == 0:
+            job.status = "succeeded"
+        elif succeeded == 0:
+            job.status = "failed"
+            job.error = "全部需求生成失败"
+        else:
+            job.status = "partial_succeeded"
+        job.progress = 100
+        job.result = {
+            "stage": "done",
+            "results": results,
+            "succeeded": succeeded,
+            "failed": failed,
+            "skipped": skipped,
+        }
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        if job is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.error = str(exc)[:500]
+                job.finished_at = datetime.utcnow()
+                db.commit()
+    finally:
+        db.close()
+
+
+@router.post("/requirements/testpoints/generate-bulk")
+def generate_requirement_testpoints_bulk(payload: BulkGeneratePointsIn, db: Session = Depends(get_db)):
+    ids = list(dict.fromkeys(payload.requirement_ids or []))
+    if not ids:
+        raise HTTPException(status_code=400, detail="请至少选择一个需求")
+    if len(ids) > BULK_GENERATE_LIMIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"一次最多生成 {BULK_GENERATE_LIMIT} 个需求的测试点，请分批进行",
+        )
+    if payload.dry_run:
+        results = []
+        for rid in ids:
+            try:
+                stats = requirement_rules.regenerate_for_requirement(db, rid, dry_run=True)
+                results.append({"requirement_id": rid, "status": "ok", "stats": stats})
+            except Exception as exc:  # noqa: BLE001
+                results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
+        db.rollback()
+        return {"job_id": None, "results": results}
+
+    job = AiJob(
+        type="requirement_testpoint_bulk",
+        status="running",
+        params={"requirement_ids": ids},
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    if not payload.wait:
+        threading.Thread(target=_run_bulk_testpoint_generation, args=(job.id, ids), daemon=True).start()
+        return {"job_id": job.id, "status": "running", "results": []}
+
+    results = []
+    succeeded = failed = skipped = 0
+    for rid in ids:
+        requirement = db.get(Requirement, rid)
+        if requirement is None or requirement.deleted_at is not None:
+            results.append({"requirement_id": rid, "status": "not_found"})
+            skipped += 1
+            continue
+        if requirement.stale:
+            results.append({"requirement_id": rid, "status": "stale"})
+            skipped += 1
+            continue
+        if requirement.review_status == "needs_review":
+            results.append({"requirement_id": rid, "status": "needs_review"})
+            skipped += 1
+            continue
+        try:
+            stats = requirement_rules.regenerate_for_requirement(db, rid)
+            results.append({"requirement_id": rid, "status": "ok", "stats": stats})
+            succeeded += 1
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
+            failed += 1
+
+    if failed == 0:
+        job.status = "succeeded"
+    elif succeeded == 0:
+        job.status = "failed"
+        job.error = "全部需求生成失败"
+    else:
+        job.status = "partial_succeeded"
+    job.progress = 100
+    job.result = {
+        "results": results,
+        "succeeded": succeeded,
+        "failed": failed,
+        "skipped": skipped,
+    }
+    job.finished_at = datetime.utcnow()
+    db.commit()
+    return {
+        "job_id": job.id,
+        "succeeded": succeeded,
+        "failed": failed,
+        "skipped": skipped,
+        "results": results,
+    }
+
+
+def _soft_delete_point(db: Session, point: TestPoint, now: datetime) -> int:
+    cases = db.query(TestCase).filter(TestCase.test_point_id == point.id, TestCase.deleted_at.is_(None)).all()
+    point.deleted_at = now
+    removed = 0
+    for case in cases:
+        case.deleted_at = now
+        removed += 1
+    return removed
+
+
+@router.delete("/testpoints/{point_id}")
+def delete_testpoint(point_id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    cases = db.query(TestCase).filter(TestCase.test_point_id == point_id, TestCase.deleted_at.is_(None)).all()
+    if not confirm:
+        return {"deleted": False, "requires_confirm": True, "affected": {"cases": len(cases)}}
+    removed = _soft_delete_point(db, point, datetime.utcnow())
+    db.commit()
+    return {"deleted": True, "affected": {"cases_removed": removed}}
+
+
+
+@router.get("/testcases")
+def list_testcases(
+    project_id: int | None = None,
+    test_point_id: int | None = None,
+    requirement_id: int | None = None,
+    case_type: str | None = None,
+    status: str | None = None,
+    stale: bool | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    page, size = _paginate(page, size)
+    query = db.query(TestCase).filter(TestCase.deleted_at.is_(None))
+    if project_id:
+        query = query.filter(TestCase.project_id == project_id)
+    if test_point_id:
+        query = query.filter(TestCase.test_point_id == test_point_id)
+    if requirement_id:
+        query = query.filter(TestCase.requirement_id == requirement_id)
+    if case_type:
+        query = query.filter(TestCase.case_type == case_type)
+    if status:
+        query = query.filter(TestCase.status == status)
+    if stale is not None:
+        query = query.filter(TestCase.stale == stale)
+    total = query.count()
+    status_rank = case(
+        (TestCase.status == "needs_review", 0),
+        (TestCase.status == "draft", 1),
+        (TestCase.status == "generated", 1),
+        (TestCase.status == "approved", 2),
+        else_=3,
+    )
+    reasoning_rank = case(
+        (TestCase.reasoning_type == "unknown", 0),
+        (TestCase.reasoning_type == "inferred", 1),
+        (TestCase.reasoning_type == "explicit", 2),
+        else_=3,
+    )
+    items = (
+        query.order_by(status_rank, reasoning_rank, TestCase.level.asc(), TestCase.id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+    return {"items": [_testcase_brief(item) for item in items], "total": total, "page": page, "size": size}
+
+
+@router.post("/testcases/bulk-delete")
+def bulk_delete_testcases(payload: BulkDelete, db: Session = Depends(get_db)):
+    cases = db.query(TestCase).filter(TestCase.id.in_(payload.ids), TestCase.deleted_at.is_(None)).all()
+    if payload.confirm:
+        now = datetime.utcnow()
+        for case in cases:
+            case.deleted_at = now
+        db.commit()
+        return {"deleted": True, "affected": {"cases_removed": len(cases)}}
+    return {"requires_confirm": True, "affected": {"cases_removed": len(cases)}}
+
+
+@router.get("/testcases/{case_id}")
+def get_testcase(case_id: int, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    brief = _testcase_brief(case)
+    brief["requirement_title"] = ""
+    brief["testpoint_title"] = ""
+    brief["requirement_document_name"] = ""
+    if case.test_point_id:
+        point = db.get(TestPoint, case.test_point_id)
+        if point is not None:
+            brief["testpoint_title"] = point.title
+            if point.requirement_id:
+                requirement = db.get(Requirement, point.requirement_id)
+                if requirement is not None:
+                    brief["requirement_title"] = requirement.title
+    if case.requirement_id:
+        requirement = db.get(Requirement, case.requirement_id)
+        if requirement is not None:
+            brief["requirement_title"] = requirement.title
+    return brief
+
+
+@router.delete("/testcases/{case_id}")
+def delete_testcase(case_id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    if not confirm:
+        return {"deleted": False, "requires_confirm": True}
+    case.deleted_at = datetime.utcnow()
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/testcases/export-excel")
+def export_testcases_excel(payload: ExportExcelIn, db: Session = Depends(get_db)):
+    return excel_export.export_cases_excel(
+        db,
+        project_id=payload.project_id,
+        output=payload.output,
+        statuses=tuple(payload.statuses),
+        case_type=payload.case_type,
+    )
+
+
+class AIConfigIn(BaseModel):
+    provider: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    temperature: float | None = None
+    embedding_model: str | None = None
+
+    @field_validator("temperature")
+    @classmethod
+    def _temperature_bound(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        return min(max(float(value), 0.0), MAX_TEMPERATURE)
+
+
+class PromptIn(BaseModel):
+    name: str = ""
+    task_type: str = ""
+    version: str = "v1"
+    content: str = ""
+    is_active: bool = True
+
+
+def _prompt_brief(row: PromptTemplate) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "task_type": row.task_type,
+        "version": row.version,
+        "content": row.content,
+        "is_active": bool(row.is_active),
+    }
+
+
+def _log_brief(row: LlmCallLog) -> dict:
+    return {
+        "id": row.id,
+        "model": row.model,
+        "task_type": row.task_type,
+        "prompt_version": row.prompt_version,
+        "operation_id": row.operation_id,
+        "cache_hit": bool(row.cache_hit),
+        "tokens_in": row.tokens_in,
+        "tokens_out": row.tokens_out,
+        "cost": row.cost,
+        "latency_ms": row.latency_ms,
+        "status": row.status,
+        "created_at": row.created_at,
+    }
+
+
+@router.get("/ai/config")
+def get_ai_config(db: Session = Depends(get_db)):
+    return ai_config.config_brief(ai_config.get_model_config(db))
+
+
+@router.put("/ai/config")
+def put_ai_config(payload: AIConfigIn, db: Session = Depends(get_db)):
+    try:
+        config = ai_config.save_model_config(db, payload.model_dump(exclude_unset=True))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ai_config.config_brief(config)
+
+
+@router.post("/ai/test-connection")
+def test_ai_connection(payload: AIConfigIn | None = None):
+    overrides = payload.model_dump(exclude_unset=True) if payload else {}
+    return ai_config.test_connection(overrides)
+
+
+@router.get("/ai/prompts")
+def list_ai_prompts(task_type: str | None = None, db: Session = Depends(get_db)):
+    return [_prompt_brief(row) for row in ai_config.list_prompts(db, task_type=task_type)]
+
+
+@router.post("/ai/prompts")
+def create_ai_prompt(payload: PromptIn, db: Session = Depends(get_db)):
+    row = ai_config.save_prompt(db, payload.model_dump())
+    return _prompt_brief(row)
+
+
+@router.patch("/ai/prompts/{prompt_id}")
+def update_ai_prompt(prompt_id: int, payload: PromptIn, db: Session = Depends(get_db)):
+    row = ai_config.save_prompt(db, payload.model_dump(exclude_unset=True), prompt_id=prompt_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="prompt not found")
+    return _prompt_brief(row)
+
+
+@router.get("/ai/call-logs")
+def list_ai_call_logs(
+    task_type: str | None = None,
+    status: str | None = None,
+    page: int = 1,
+    size: int = 20,
+    db: Session = Depends(get_db),
+):
+    page, size = _paginate(page, size)
+    items, total = ai_config.list_call_logs(db, task_type=task_type, status=status, page=page, size=size)
+    return {"items": [_log_brief(row) for row in items], "total": total, "page": page, "size": size}
+
+
+class ProjectIn(BaseModel):
+    name: str
+    description: str = ""
+    system_url: str = ""
+    status: str = "active"
+
+
+def _project_brief(db: Session, project: Project) -> dict:
+    return {
+        "id": project.id,
+        "name": project.name,
+        "description": project.description,
+        "system_url": project.system_url,
+        "status": project.status,
+        "created_at": project.created_at,
+        "updated_at": project.updated_at,
+        "documents": db.query(Document)
+        .filter(Document.project_id == project.id, Document.deleted_at.is_(None))
+        .count(),
+        "requirements": db.query(Requirement)
+        .filter(Requirement.project_id == project.id, Requirement.deleted_at.is_(None))
+        .count(),
+        "testpoints": db.query(TestPoint)
+        .filter(TestPoint.project_id == project.id, TestPoint.deleted_at.is_(None))
+        .count(),
+        "testcases": db.query(TestCase)
+        .filter(TestCase.project_id == project.id, TestCase.deleted_at.is_(None))
+        .count(),
+    }
+
+
+@router.get("/projects")
+def list_projects(keyword: str | None = None, page: int = 1, size: int = 20, db: Session = Depends(get_db)):
+    page, size = _paginate(page, size)
+    query = db.query(Project).filter(Project.status != "archived")
+    if keyword:
+        query = query.filter(Project.name.like(f"%{keyword}%"))
+    total = query.count()
+    items = query.order_by(Project.id.desc()).offset((page - 1) * size).limit(size).all()
+    return {"items": [_project_brief(db, item) for item in items], "total": total, "page": page, "size": size}
+
+
+@router.post("/projects")
+def create_project(payload: ProjectIn, db: Session = Depends(get_db)):
+    if db.query(Project).filter(Project.name == payload.name).first() is not None:
+        raise HTTPException(status_code=400, detail="project name already exists")
+    project = Project(
+        name=payload.name,
+        description=payload.description,
+        system_url=payload.system_url,
+        status=payload.status or "active",
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return _project_brief(db, project)
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: int, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return _project_brief(db, project)
+
+
+@router.get("/projects/{project_id}/stats")
+def project_stats(project_id: int, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    brief = _project_brief(db, project)
+    return {key: brief[key] for key in ("documents", "requirements", "testpoints", "testcases")}
+
+
+@router.patch("/projects/{project_id}")
+def update_project(project_id: int, payload: ProjectIn, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    if payload.name and payload.name != project.name:
+        if db.query(Project).filter(Project.name == payload.name, Project.id != project_id).first() is not None:
+            raise HTTPException(status_code=400, detail="project name already exists")
+        project.name = payload.name
+    project.description = payload.description
+    project.system_url = payload.system_url
+    project.status = payload.status or project.status
+    db.commit()
+    db.refresh(project)
+    return _project_brief(db, project)
+
+
+def _protected_point(point: TestPoint) -> bool:
+    return bool(point.locked) or bool(point.manual_edited) or point.review_status in ("approved", "rejected")
+
+
+def _protected_case(case: TestCase) -> bool:
+    return bool(case.locked) or bool(case.manual_edited) or case.status in ("approved", "rejected")
+
+
+@router.delete("/projects/{project_id}")
+def delete_project(project_id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    documents = db.query(Document).filter(Document.project_id == project_id, Document.deleted_at.is_(None)).all()
+    requirements = (
+        db.query(Requirement).filter(Requirement.project_id == project_id, Requirement.deleted_at.is_(None)).all()
+    )
+    points = db.query(TestPoint).filter(TestPoint.project_id == project_id, TestPoint.deleted_at.is_(None)).all()
+    cases = db.query(TestCase).filter(TestCase.project_id == project_id, TestCase.deleted_at.is_(None)).all()
+    affected = {
+        "documents": len(documents),
+        "requirements": len(requirements),
+        "testpoints": len(points),
+        "testcases": len(cases),
+    }
+    if not confirm:
+        return {"deleted": False, "requires_confirm": True, "affected": affected}
+
+    now = datetime.utcnow()
+    project.status = "archived"
+    for document in documents:
+        document.deleted_at = now
+    for requirement in requirements:
+        requirement.deleted_at = now
+    for point in points:
+        point.deleted_at = now
+    for case in cases:
+        case.deleted_at = now
+    db.commit()
+    return {"deleted": True, "affected": affected}
+
+
+@router.get("/projects/{project_id}/documents")
+def list_project_documents(project_id: int, db: Session = Depends(get_db)):
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    documents = (
+        db.query(Document)
+        .filter(Document.project_id == project_id, Document.deleted_at.is_(None))
+        .order_by(Document.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": document.id,
+            "name": document.name,
+            "doc_type": document.doc_type,
+            "version": document.version,
+            "size_bytes": document.size_bytes,
+            "diagnosis": document.diagnosis_report,
+            "created_at": document.created_at,
+        }
+        for document in documents
+    ]
+
+
+class DocumentsSummaryIn(BaseModel):
+    project_ids: list[int] = []
+
+
+@router.post("/projects/documents-summary")
+def documents_summary(payload: DocumentsSummaryIn, db: Session = Depends(get_db)):
+    """工作台批量口径：一次查询返回各项目的文档类型摘要，避免前端按项目逐个请求（扇出）。"""
+    project_ids = list(dict.fromkeys(payload.project_ids or []))[:200]
+    if not project_ids:
+        return {"projects": {}}
+    rows = (
+        db.query(Document.project_id, Document.doc_type, func.count(Document.id))
+        .filter(
+            Document.project_id.in_(project_ids),
+            Document.deleted_at.is_(None),
+        )
+        .group_by(Document.project_id, Document.doc_type)
+        .all()
+    )
+    result: dict[str, list] = {}
+    for project_id, doc_type, count in rows:
+        key = str(project_id)
+        result.setdefault(key, [])
+        result[key].append({"doc_type": doc_type or "", "count": count})
+    return {"projects": result}
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(document_id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    document = db.get(Document, document_id)
+    if document is None or document.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="document not found")
+    requirements = (
+        db.query(Requirement)
+        .filter(Requirement.document_id == document_id, Requirement.deleted_at.is_(None))
+        .all()
+    )
+    requirement_ids = [item.id for item in requirements]
+    requirement_points = (
+        db.query(TestPoint)
+        .filter(TestPoint.requirement_id.in_(requirement_ids), TestPoint.deleted_at.is_(None))
+        .all()
+        if requirement_ids
+        else []
+    )
+    spec_ids = [spec.id for spec in document.specs]
+    spec_points = (
+        db.query(TestPoint)
+        .filter(TestPoint.api_spec_id.in_(spec_ids), TestPoint.deleted_at.is_(None))
+        .all()
+        if spec_ids
+        else []
+    )
+    points = {item.id: item for item in [*requirement_points, *spec_points]}
+    point_ids = list(points)
+    cases = (
+        db.query(TestCase)
+        .filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None))
+        .all()
+        if point_ids
+        else []
+    )
+    affected = {"requirements": len(requirements), "testpoints": len(points), "testcases": len(cases)}
+    if not confirm:
+        return {"deleted": False, "requires_confirm": True, "affected": affected}
+
+    now = datetime.utcnow()
+    document.deleted_at = now
+    for requirement in requirements:
+        requirement.deleted_at = now
+    for point in points.values():
+        point.deleted_at = now
+    for case in cases:
+        case.deleted_at = now
+    db.commit()
+    return {"deleted": True, "affected": affected}
+
+
+@router.post("/documents/{document_id}/reparse")
+def reparse_document(document_id: int, db: Session = Depends(get_db)):
+    document = db.get(Document, document_id)
+    if document is None or document.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="document not found")
+    if document.doc_type in ("pdf", "docx", "spreadsheet"):
+        raise HTTPException(status_code=400, detail="二进制文档请删除后重新上传（本地仅保存解析文本）")
+    if document.doc_type == "openapi":
+        return {"ok": True, "reparsed": False, "message": "OpenAPI 内容未变化，无需重新解析"}
+    parsed, diagnosis, meta, _ = ingest_service._extract(
+        document.doc_type or "text", document.name, document.raw, document.raw
+    )
+    version = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version.desc())
+        .first()
+    )
+    if version is not None:
+        version.parsed = parsed
+        version.diagnosis = diagnosis
+    document.diagnosis_report = diagnosis
+    document.meta = meta
+    db.commit()
+    return {"ok": True, "reparsed": True}

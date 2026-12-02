@@ -1,0 +1,128 @@
+openapi: 3.0.3
+info:
+  title: Advanced API
+  version: 1.0.0
+servers:
+  - url: https://api.demo.test
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    BaseUser:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: integer
+    Department:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+          nullable: true
+    Employee:
+      allOf:
+        - $ref: '#/components/schemas/BaseUser'
+        - type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+            dept:
+              $ref: '#/components/schemas/Department'
+    CardPayment:
+      type: object
+      properties:
+        cardNo:
+          type: string
+    CashPayment:
+      type: object
+      properties:
+        amount:
+          type: number
+    Payment:
+      oneOf:
+        - $ref: '#/components/schemas/CardPayment'
+        - $ref: '#/components/schemas/CashPayment'
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+security:
+  - bearerAuth: []
+paths:
+  /employees/{employeeId}:
+    get:
+      operationId: getEmployee
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: verbose
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Employee'
+        '404':
+          description: not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /payments:
+    post:
+      operationId: createPayment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Payment'
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          description: bad request
+  /external:
+    get:
+      operationId: externalRef
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: 'https://example.com/defs.yaml#/User'

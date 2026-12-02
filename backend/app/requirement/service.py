@@ -1,0 +1,1308 @@
+import hashlib
+import math
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta
+from typing import Callable
+
+from sqlalchemy import case, or_
+from sqlalchemy.orm import Session
+
+from app.core import fingerprint
+from app.core import llm_client
+from app.core.audit import record as record_review
+from app.core.cache import sha256
+from app.core.config import settings
+from app.core.eta import estimate_eta as _estimate_eta
+from app.core.prompt import get_prompt_version
+from app.models import (
+    AiJob,
+    AnalysisChunkCheckpoint,
+    BusinessRule,
+    Clarification,
+    Document,
+    DocumentVersion,
+    Evidence,
+    Requirement,
+    RequirementEmbedding,
+    TestCase,
+    TestPoint,
+)
+from app.requirement.chunker import chunk_document
+from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
+
+PROTECTED_STATUSES = {"approved", "rejected"}
+
+# 进程内活跃分析线程注册表：用于区分「真僵尸（进程重启）」与「慢块仍在跑」，
+# 避免心跳阈值小于单块 LLM 最坏耗时时把正在运行的任务误判为中断而重复起线程。
+_ACTIVE_THREADS: dict[int, threading.Thread] = {}
+_ACTIVE_THREADS_LOCK = threading.Lock()
+
+
+def register_analysis_thread(job_id: int, thread: threading.Thread) -> None:
+    with _ACTIVE_THREADS_LOCK:
+        _ACTIVE_THREADS[job_id] = thread
+
+
+def unregister_analysis_thread(job_id: int) -> None:
+    with _ACTIVE_THREADS_LOCK:
+        _ACTIVE_THREADS.pop(job_id, None)
+
+
+def analysis_thread_alive(job_id: int) -> bool:
+    with _ACTIVE_THREADS_LOCK:
+        thread = _ACTIVE_THREADS.get(job_id)
+    return thread is not None and thread.is_alive()
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _quote_ok(quote: str, source: str) -> bool:
+    quote_norm = _normalize(quote)
+    return bool(quote_norm) and quote_norm in _normalize(source)
+
+
+def _is_too_coarse(chunk_text: str, produced: list) -> bool:
+    """长块拆解颗粒度判定：只看产出条数（<2 条视为偏粗）。
+    不以首条描述长度判定——「逐条拆细」语义下每条需求描述天然较短，长度判定会产生误报。"""
+    return len(chunk_text) > 800 and len(produced) < 2
+
+
+def _requirement_fp(document_id: int, module: str, title: str) -> str:
+    return fingerprint.build(
+        {
+            "kind": "requirement",
+            "document_id": document_id,
+            "module": module or "",
+            "title": fingerprint.normalize_title(title),
+        }
+    )
+
+
+def _load_checkpoints(db: Session, job_id: int) -> dict[int, AnalysisChunkCheckpoint]:
+    rows = db.query(AnalysisChunkCheckpoint).filter(AnalysisChunkCheckpoint.job_id == job_id).all()
+    return {row.chunk_index: row for row in rows}
+
+
+def _record_checkpoint(
+    db: Session,
+    row: AnalysisChunkCheckpoint | None,
+    *,
+    job: AiJob | None,
+    document: Document,
+    version: DocumentVersion,
+    chunk,
+    status: str,
+    result_obj: RequirementExtractionResult | None = None,
+    error: str = "",
+) -> AnalysisChunkCheckpoint | None:
+    if job is None:
+        return None
+    if row is None:
+        row = AnalysisChunkCheckpoint(job_id=job.id, chunk_index=chunk.index)
+        db.add(row)
+    row.document_id = document.id
+    row.document_version_id = version.id
+    row.section = chunk.section or ""
+    row.status = status
+    if result_obj is not None:
+        row.result = result_obj.model_dump()
+    row.error = error
+    row.updated_at = datetime.utcnow()
+    return row
+
+
+def _job_snapshot(
+    stats: dict,
+    stage: str,
+    done: int,
+    total: int,
+    *,
+    elapsed_ms: int | None = None,
+    avg_chunk_ms: int | None = None,
+    eta_ms: int | None = None,
+) -> dict:
+    return {
+        "stage": stage,
+        "chunks_total": total,
+        "chunks_done": done,
+        "chunks_succeeded": stats.get("chunks_succeeded", 0),
+        "chunks_failed": stats.get("chunks_failed", 0),
+        "requirements_inserted": stats.get("requirements_inserted", 0),
+        "requirements_updated": stats.get("requirements_updated", 0),
+        "needs_review": stats.get("needs_review", 0),
+        "errors_count": len(stats.get("errors") or []),
+        "last_error": (stats.get("errors") or [""])[-1],
+        "failed_chunks": stats.get("failed_chunks") or [],
+        "quality_warnings_count": len(stats.get("quality_warnings") or []),
+        "quality_warnings": stats.get("quality_warnings") or [],
+        "elapsed_ms": elapsed_ms,
+        "avg_chunk_ms": avg_chunk_ms,
+        "eta_ms": eta_ms,
+    }
+
+
+def _final_result(
+    stats: dict,
+    total: int,
+    *,
+    elapsed_ms: int | None = None,
+    avg_chunk_ms: int | None = None,
+) -> dict:
+    result = {k: v for k, v in stats.items() if k != "dry_run"}
+    result.update(_job_snapshot(stats, "done", total, total, elapsed_ms=elapsed_ms, avg_chunk_ms=avg_chunk_ms, eta_ms=0))
+    return result
+
+
+def preview_document(db: Session, document: Document) -> dict:
+    if (document.doc_type or "") == "openapi":
+        return {"supported": False, "message": "OpenAPI 文档不参与需求分析"}
+    version = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.version.desc())
+        .first()
+    )
+    threshold = {"chunks": 60, "chars": 80000}
+    if version is None:
+        return {"supported": True, "chunks": 0, "chars": 0, "estimated_calls": 0, "large": False, "threshold": threshold}
+    chunks = chunk_document(version.parsed or {}, document.doc_type or "")
+    chars = sum(len(chunk.text) for chunk in chunks)
+    return {
+        "supported": True,
+        "chunks": len(chunks),
+        "chars": chars,
+        "estimated_calls": len(chunks),
+        "large": len(chunks) > threshold["chunks"] or chars > threshold["chars"],
+        "threshold": threshold,
+    }
+
+
+def analyze_document(
+    db: Session,
+    document: Document,
+    *,
+    dry_run: bool = False,
+    job_id: int | None = None,
+    progress_cb: Callable[[str, int, int, dict], None] | None = None,
+    retry_chunk_indexes: list[int] | None = None,
+) -> dict:
+    stats = {
+        "chunks": 0,
+        "chunks_succeeded": 0,
+        "chunks_failed": 0,
+        "failed_chunks": [],
+        "requirements_inserted": 0,
+        "requirements_updated": 0,
+        "skipped_protected": 0,
+        "needs_review": 0,
+        "rules": 0,
+        "evidence": 0,
+        "clarifications": 0,
+        "errors": [],
+        "quality_warnings": [],
+        "fine_retried": 0,
+        "dry_run": dry_run,
+    }
+    if (document.doc_type or "") == "openapi":
+        stats["errors"].append("OpenAPI 文档不参与需求分析")
+        return stats
+
+    version = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.version.desc())
+        .first()
+    )
+    if version is None:
+        stats["errors"].append("文档无解析版本，请先解析")
+        return stats
+
+    chunks = chunk_document(version.parsed or {}, document.doc_type or "")
+    if retry_chunk_indexes is not None:
+        retry_set = set(retry_chunk_indexes)
+        chunks = [chunk for chunk in chunks if chunk.index in retry_set]
+    stats["chunks"] = len(chunks)
+    if not chunks:
+        if not dry_run and job_id is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "succeeded"
+                job.progress = 100
+                job.result = _final_result(stats, 0)
+                job.finished_at = datetime.utcnow()
+                db.commit()
+        return stats
+
+    total = len(chunks)
+    prior_elapsed_ms = 0
+    job = None
+    checkpoints: dict[int, AnalysisChunkCheckpoint] = {}
+    if not dry_run:
+        if job_id is not None:
+            job = db.get(AiJob, job_id)
+        if job is None:
+            job = AiJob(
+                type="requirement_analysis",
+                status="running",
+                params={"document_id": document.id, "version": version.version},
+                prompt_version=get_prompt_version(),
+            )
+            db.add(job)
+            db.flush()
+        else:
+            # 续跑：沿用中断前的累计耗时，避免“已用时/预计剩余”从 0 重新起算
+            prior_elapsed_ms = int(((job.result or {}).get("elapsed_ms")) or 0)
+        checkpoints = _load_checkpoints(db, job.id)
+        already_done = sum(
+            1
+            for chunk in chunks
+            if checkpoints.get(chunk.index) is not None and checkpoints[chunk.index].status == "succeeded"
+        )
+        job.status = "running"
+        job.progress = int(already_done * 85 / max(1, total))
+        job.error = ""
+        job.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(job)
+        stats["job_id"] = job.id
+
+    started = time.monotonic()
+
+    def emit(stage: str, done: int, phase_total: int) -> None:
+        elapsed_ms = prior_elapsed_ms + int((time.monotonic() - started) * 1000)
+        avg_chunk_ms = int(elapsed_ms / done) if stage == "extracting" and done > 0 else None
+        eta_ms = _estimate_eta(elapsed_ms, done if stage == "extracting" else 0, phase_total, stage)
+        if job is not None:
+            job.updated_at = datetime.utcnow()
+            if stage == "extracting":
+                pct = int(done * 85 / max(1, phase_total))
+            else:
+                pct = 85 + int(done * 14 / max(1, phase_total))
+            job.progress = max(job.progress or 0, min(99, pct))
+            snapshot = _job_snapshot(
+                stats,
+                stage,
+                done if stage == "extracting" else total,
+                total,
+                elapsed_ms=elapsed_ms,
+                avg_chunk_ms=avg_chunk_ms,
+                eta_ms=eta_ms,
+            )
+            if stage == "persisting":
+                snapshot["persist_done"] = done
+                snapshot["persist_total"] = phase_total
+            job.result = snapshot
+            db.commit()
+        if progress_cb is not None:
+            progress_cb(stage, done, phase_total, stats)
+
+    emit("extracting", 0, total)
+
+    extracted = []
+    extracted_ok = 0
+    # 第一遍：复用同文档版本已完成检查点（断点续跑语义），其余进入并发抽取。
+    # 并发约束：worker 只调 extract_from_chunk（其内部缓存/日志均自建 SessionLocal，不共享主线程 Session）；
+    # 检查点、统计、进度、持久化全部由主线程按完成顺序执行，最终需求按原始 chunk 顺序组装。
+    results_by_index: dict[int, tuple[RequirementExtractionResult | None, Exception | None]] = {}
+    pending_chunks: list[Chunk] = []
+    for chunk in chunks:
+        checkpoint = checkpoints.get(chunk.index)
+        # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取
+        if (
+            checkpoint is not None
+            and checkpoint.status == "succeeded"
+            and checkpoint.result
+            and checkpoint.document_version_id == version.id
+        ):
+            try:
+                result = RequirementExtractionResult.model_validate(checkpoint.result)
+            except Exception:  # noqa: BLE001
+                result = None
+            if result is not None:
+                results_by_index[chunk.index] = (result, None)
+                continue
+        pending_chunks.append(chunk)
+
+    done = 0
+    for chunk in chunks:
+        if chunk.index not in results_by_index:
+            continue
+        done += 1
+        extracted_ok += 1
+        stats["chunks_succeeded"] += 1
+        emit("extracting", done, total)
+
+    workers = max(1, min(int(settings.analyze_concurrency or 1), 8))
+    window = workers * 2  # 提交窗口：限制在途任务数量，避免一次性提交全部块
+    executor = ThreadPoolExecutor(max_workers=workers)
+    try:
+        pending_iter = iter(pending_chunks)
+        futures: dict = {}
+        for chunk in pending_iter:
+            futures[executor.submit(extract_from_chunk, chunk, title=document.name, spec_hash=document.content_hash)] = chunk
+            if len(futures) >= window:
+                break
+        while futures:
+            for future in as_completed(tuple(futures)):
+                chunk = futures.pop(future)
+                try:
+                    result = future.result()
+                    error = None
+                except Exception as exc:  # noqa: BLE001
+                    result = None
+                    error = exc
+                results_by_index[chunk.index] = (result, error)
+                done += 1
+                checkpoint = checkpoints.get(chunk.index)
+                if error is not None:
+                    stats["errors"].append(f"chunk {chunk.index}: {error}")
+                    stats["chunks_failed"] += 1
+                    stats["failed_chunks"].append(
+                        {"index": chunk.index, "section": chunk.section or "", "error": str(error)[:300]}
+                    )
+                    _record_checkpoint(
+                        db,
+                        checkpoint,
+                        job=job,
+                        document=document,
+                        version=version,
+                        chunk=chunk,
+                        status="failed",
+                        error=str(error)[:500],
+                    )
+                else:
+                    extracted_ok += 1
+                    stats["chunks_succeeded"] += 1
+                    _record_checkpoint(
+                        db,
+                        checkpoint,
+                        job=job,
+                        document=document,
+                        version=version,
+                        chunk=chunk,
+                        status="succeeded",
+                        result_obj=result,
+                    )
+                emit("extracting", done, total)
+                # 完成一个补一个，保持提交窗口大小
+                try:
+                    next_chunk = next(pending_iter)
+                except StopIteration:
+                    continue
+                futures[executor.submit(extract_from_chunk, next_chunk, title=document.name, spec_hash=document.content_hash)] = next_chunk
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+    # 按原始 chunk 顺序组装：持久化、拆解质量告警、语义去重均保持与串行一致
+    for chunk in chunks:
+        entry = results_by_index.get(chunk.index)
+        if entry is None:
+            continue
+        result, error = entry
+        if error is not None or result is None:
+            continue
+        for requirement in result.requirements:
+            extracted.append((chunk, requirement))
+
+    coarse_chunks: list[Chunk] = []
+    # O(块数×产出数) → O(产出数)：按 chunk index 预分组，避免每个块全量扫描 extracted
+    extracted_by_index: dict[int, list] = {}
+    for source, requirement in extracted:
+        extracted_by_index.setdefault(source.index, []).append(requirement)
+    for chunk in chunks:
+        produced = extracted_by_index.get(chunk.index, [])
+        if _is_too_coarse(chunk.text, produced):
+            coarse_chunks.append(chunk)
+            stats["quality_warnings"].append(
+                {
+                    "index": chunk.index,
+                    "kind": "too_coarse",
+                    "message": "分块文本较长但拆解粒度偏粗，可能遗漏业务点，请人工确认",
+                }
+            )
+        elif len(chunk.text) < 200 and len(produced) > 8:
+            stats["quality_warnings"].append(
+                {
+                    "index": chunk.index,
+                    "kind": "too_fine",
+                    "message": "短文本拆出需求偏多，可能存在过度拆分",
+                }
+            )
+
+    # 细化重抽：too_coarse 块用细粒度 prompt 重新抽取一轮，成功后替换该块结果。
+    # 持久化按指纹幂等 upsert，替换不产生重复需求、不物理删除旧需求；
+    # 细化失败保留第一轮结果与告警（不丢产出、不判失败）。
+    if coarse_chunks:
+        fine_workers = max(1, min(int(settings.analyze_concurrency or 1), 8))
+        fine_results: dict[int, tuple[RequirementExtractionResult | None, Exception | None]] = {}
+        fine_executor = ThreadPoolExecutor(max_workers=fine_workers)
+        try:
+            fine_iter = iter(coarse_chunks)
+            fine_futures: dict = {}
+            fine_window = fine_workers * 2
+            for chunk in fine_iter:
+                fine_futures[
+                    fine_executor.submit(
+                        extract_from_chunk,
+                        chunk,
+                        title=document.name,
+                        spec_hash=document.content_hash,
+                        fine_grained=True,
+                    )
+                ] = chunk
+                if len(fine_futures) >= fine_window:
+                    break
+            while fine_futures:
+                for future in as_completed(tuple(fine_futures)):
+                    chunk = fine_futures.pop(future)
+                    try:
+                        fine_results[chunk.index] = (future.result(), None)
+                    except Exception as exc:  # noqa: BLE001
+                        fine_results[chunk.index] = (None, exc)
+                    # 细化阶段心跳：细粒度抽取单块可达分钟级，持续刷新 updated_at 防僵尸误判
+                    if job is not None:
+                        job.updated_at = datetime.utcnow()
+                        db.commit()
+                    try:
+                        next_chunk = next(fine_iter)
+                    except StopIteration:
+                        continue
+                    fine_futures[
+                        fine_executor.submit(
+                            extract_from_chunk,
+                            next_chunk,
+                            title=document.name,
+                            spec_hash=document.content_hash,
+                            fine_grained=True,
+                        )
+                    ] = next_chunk
+        finally:
+            fine_executor.shutdown(wait=False, cancel_futures=True)
+
+        # 按 chunk 顺序应用替换（与串行语义一致）
+        for chunk in coarse_chunks:
+            entry = fine_results.get(chunk.index)
+            if entry is None:
+                continue
+            fine_result, fine_error = entry
+            if fine_error is not None or fine_result is None or not fine_result.requirements:
+                if fine_error is not None:
+                    stats["errors"].append(f"chunk {chunk.index} 细化重抽失败：{fine_error}")
+                continue
+            stats["fine_retried"] += 1
+            extracted = [(source, requirement) for source, requirement in extracted if source.index != chunk.index]
+            for requirement in fine_result.requirements:
+                extracted.append((chunk, requirement))
+            extracted.sort(key=lambda item: item[0].index)
+            # 该块在主分析阶段已写过检查点，需按 job+chunk 重新取行更新，避免唯一约束冲突
+            checkpoint = (
+                db.query(AnalysisChunkCheckpoint)
+                .filter(AnalysisChunkCheckpoint.job_id == job.id, AnalysisChunkCheckpoint.chunk_index == chunk.index)
+                .first()
+            ) if job is not None else None
+            _record_checkpoint(
+                db,
+                checkpoint,
+                job=job,
+                document=document,
+                version=version,
+                chunk=chunk,
+                status="succeeded",
+                result_obj=fine_result,
+            )
+            refined = [requirement for source, requirement in extracted if source.index == chunk.index]
+            if not _is_too_coarse(chunk.text, refined):
+                stats["quality_warnings"] = [
+                    warning
+                    for warning in stats["quality_warnings"]
+                    if not (warning.get("index") == chunk.index and warning.get("kind") == "too_coarse")
+                ]
+            emit("extracting", total, total)
+
+    persist_total = len(extracted)
+    for index, (chunk, requirement) in enumerate(extracted, start=1):
+        _persist_requirement(db, document, version, chunk, requirement, stats)
+        emit("persisting", index, persist_total)
+
+    touched_ids = set(stats.pop("_touched_requirement_ids", None) or [])
+    for requirement_id in touched_ids:
+        _expire_stale_rules(db, requirement_id, version.version)
+    if not dry_run:
+        _detect_duplicates(db, touched_ids)
+
+    final_elapsed_ms = prior_elapsed_ms + int((time.monotonic() - started) * 1000)
+    final_avg_chunk_ms = int(final_elapsed_ms / total) if total > 0 else None
+    if dry_run:
+        db.rollback()
+    else:
+        if stats["chunks_failed"] == 0:
+            job.status = "succeeded"
+        elif stats["chunks_succeeded"] == 0:
+            job.status = "failed"
+            job.error = stats["errors"][0] if stats["errors"] else "全部 chunk 失败"
+        else:
+            job.status = "partial_succeeded"
+        job.progress = 100
+        job.result = _final_result(stats, total, elapsed_ms=final_elapsed_ms, avg_chunk_ms=final_avg_chunk_ms)
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    return stats
+
+
+def run_analysis_job(job_id: int, document_id: int, retry_chunk_indexes: list[int] | None = None) -> None:
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        document = db.get(Document, document_id)
+        if document is None or document.deleted_at is not None:
+            job = db.get(AiJob, job_id)
+            if job is not None:
+                job.status = "failed"
+                job.error = "文档不存在或已删除"
+                job.finished_at = datetime.utcnow()
+                db.commit()
+            return
+        analyze_document(db, document, job_id=job_id, retry_chunk_indexes=retry_chunk_indexes)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        job = db.get(AiJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            job.error = str(exc)
+            job.finished_at = datetime.utcnow()
+            db.commit()
+    finally:
+        unregister_analysis_thread(job_id)
+        db.close()
+
+
+def recover_stalled_jobs(db: Session, *, document_id: int | None = None) -> dict:
+    """把停滞（心跳超时）的 running 分析任务标记为 failed，使其可重新分析。"""
+    now = datetime.utcnow()
+    cutoff = now - timedelta(seconds=settings.analysis_stall_seconds)
+    jobs = (
+        db.query(AiJob)
+        .filter(AiJob.type == "requirement_analysis", AiJob.status == "running")
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    recovered: list[int] = []
+    for job in jobs:
+        if document_id is not None and (job.params or {}).get("document_id") != document_id:
+            continue
+        # 线程仍存活说明只是某个慢块暂时没有心跳，不能当僵尸清理
+        if analysis_thread_alive(job.id):
+            continue
+        last = job.updated_at or job.created_at
+        if last is not None and last >= cutoff:
+            continue
+        job.status = "failed"
+        job.error = "分析中断（进程重启或平台关闭）"
+        job.finished_at = now
+        recovered.append(job.id)
+    if recovered:
+        db.commit()
+    return {"recovered": len(recovered), "job_ids": recovered}
+
+
+def _cosine_similarity(a: list, b: list) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if not norm_a or not norm_b:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _add_duplicate_clarification(db: Session, requirement_id: int, other_id: int, score: float) -> None:
+    reason = f"duplicate_of={other_id}"
+    exists = (
+        db.query(Clarification)
+        .filter(
+            Clarification.requirement_id == requirement_id,
+            Clarification.kind == "duplicate",
+            Clarification.reason == reason,
+        )
+        .first()
+    )
+    if exists is not None:
+        return
+    db.add(
+        Clarification(
+            requirement_id=requirement_id,
+            kind="duplicate",
+            question=f"疑似与需求 #{other_id} 重复（相似度 {score:.2f}），请人工确认后合并或忽略",
+            reason=reason,
+        )
+    )
+
+
+def _detect_duplicates(db: Session, requirement_ids: set[int]) -> None:
+    """D2：用 embedding 语义相似度检测疑似重复需求；未配置 embedding 时用字面相似度兜底。失败静默降级，不阻断分析。"""
+    import difflib
+
+    if not requirement_ids:
+        return
+    requirements = (
+        db.query(Requirement)
+        .filter(Requirement.id.in_(requirement_ids), Requirement.deleted_at.is_(None))
+        .all()
+    )
+    if not requirements:
+        return
+    texts = {requirement.id: f"{requirement.title}\n{requirement.description or ''}" for requirement in requirements}
+    model = ""
+    vectors_by_id: dict[int, list | None] = {}
+    try:
+        config = llm_client._resolve_config()
+        model = config.get("embedding_model") or ""
+        if model:
+            ordered_ids = list(texts)
+            batch = [texts[rid] for rid in ordered_ids]
+            vectors = llm_client.embed_texts(batch, model=model)
+            vectors_by_id = {rid: vectors[index] for index, rid in enumerate(ordered_ids)}
+    except Exception:
+        model = ""
+        vectors_by_id = {}
+
+    for requirement in requirements:
+        text = texts[requirement.id]
+        text_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        vector = vectors_by_id.get(requirement.id)
+        existing_emb = (
+            db.query(RequirementEmbedding)
+            .filter(RequirementEmbedding.requirement_id == requirement.id)
+            .first()
+        )
+        if existing_emb is None:
+            db.add(
+                RequirementEmbedding(
+                    requirement_id=requirement.id,
+                    model=model or "none",
+                    text_hash=text_hash,
+                    vector=vector,
+                )
+            )
+        else:
+            existing_emb.model = model or "none"
+            existing_emb.text_hash = text_hash
+            existing_emb.vector = vector
+    db.flush()
+
+    for requirement in requirements:
+        vector = vectors_by_id.get(requirement.id)
+        if vector is not None:
+            for other in (
+                db.query(RequirementEmbedding)
+                .join(Requirement, Requirement.id == RequirementEmbedding.requirement_id)
+                .filter(
+                    RequirementEmbedding.model == model,
+                    RequirementEmbedding.requirement_id != requirement.id,
+                    RequirementEmbedding.vector.isnot(None),
+                    Requirement.project_id == requirement.project_id,
+                    Requirement.deleted_at.is_(None),
+                )
+                .all()
+            ):
+                similarity = _cosine_similarity(vector, other.vector or [])
+                if similarity >= settings.embedding_dup_threshold:
+                    _add_duplicate_clarification(db, requirement.id, other.requirement_id, similarity)
+        else:
+            for other in (
+                db.query(Requirement)
+                .filter(
+                    Requirement.project_id == requirement.project_id,
+                    Requirement.id != requirement.id,
+                    Requirement.deleted_at.is_(None),
+                )
+                .all()
+            ):
+                ratio = difflib.SequenceMatcher(None, other.title or "", requirement.title or "").ratio()
+                if ratio >= 0.85:
+                    _add_duplicate_clarification(db, requirement.id, other.id, ratio)
+    db.commit()
+
+
+def review_requirement(db: Session, requirement_id: int) -> dict:
+    """D3：AI 需求评审，输出矛盾/歧义/不可行/不完整质疑点写入 Clarification（kind 分类）。LLM 不可用时本地规则兜底。"""
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        return {"ok": False, "error": "requirement not found"}
+    rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
+        .all()
+    )
+    rules_text = "\n".join(f"- {rule.name}：{rule.description or ''}" for rule in rules) or "无"
+    findings: list[dict] = []
+    llm_status = {"called": False, "status": "skipped", "error": ""}
+    try:
+        from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
+        from app.core.prompt import requirement_review_prompt
+        from app.schemas import RequirementReviewResult
+
+        system, user = requirement_review_prompt(requirement.title, requirement.description or "", rules_text)
+        # 缓存键必须含 prompt 内容指纹：需求/规则内容更新（同 id）后不得命中旧评审缓存
+        content_fp = sha256(user)[:12]
+        result, _ = call_structured(
+            system,
+            user,
+            RequirementReviewResult,
+            spec_hash=requirement.fingerprint or str(requirement.id),
+            operation_id=f"requirement_review:{content_fp}:{requirement.id}",
+            task_type="requirement_review",
+        )
+        llm_status = {"called": True, "status": "ok", "error": ""}
+        findings = [item.model_dump() for item in result.findings]
+    except (LLMUnavailableError, LLMGenerationError) as exc:
+        llm_status = {"called": True, "status": "unavailable", "error": str(exc)[:200]}
+        findings = _local_review_findings(requirement, rules)
+
+    inserted = 0
+    for finding in findings:
+        kind = (
+            finding.get("kind")
+            if finding.get("kind") in ("inconsistency", "ambiguity", "infeasible", "incomplete")
+            else "incomplete"
+        )
+        exists = (
+            db.query(Clarification)
+            .filter(
+                Clarification.requirement_id == requirement_id,
+                Clarification.kind == kind,
+                Clarification.question == finding.get("question", ""),
+            )
+            .first()
+        )
+        if exists is not None:
+            continue
+        db.add(
+            Clarification(
+                requirement_id=requirement_id,
+                kind=kind,
+                question=finding.get("question", ""),
+                reason=finding.get("reason", ""),
+            )
+        )
+        inserted += 1
+    db.commit()
+    degraded = llm_status.get("status") != "ok"
+    result = {"ok": True, "findings": findings, "inserted": inserted, "llm": llm_status}
+    if degraded:
+        # 模型不可用时本地兜底能力有限，必须让调用方知道「这次没真正评审过」
+        result["degraded"] = True
+        result["degraded_message"] = (
+            "模型不可用，本次未完成 AI 质疑评审；"
+            + ("已用本地规则做基础检查" if inserted else "本地规则也未发现可自动提示的问题，请配置模型后重试或人工复核")
+        )
+    return result
+
+
+def _local_review_findings(requirement: Requirement, rules: list[BusinessRule]) -> list[dict]:
+    findings: list[dict] = []
+    description = (requirement.description or "").strip()
+    if not description or len(description) <= 6 or description.startswith("需求文本仅包含章节标题"):
+        findings.append(
+            {
+                "kind": "incomplete",
+                "question": "需求缺少可验证的业务内容",
+                "reason": "需求描述为空或仅包含标题性文字，无法支撑测试设计，请补充业务动作与可观察结果",
+                "severity": "high",
+            }
+        )
+    if not rules:
+        findings.append(
+            {
+                "kind": "incomplete",
+                "question": "需求未提取到任何业务规则",
+                "reason": "缺少明确规则时无法生成有依据的测试点，请补充规则或人工确认",
+                "severity": "medium",
+            }
+        )
+    return findings
+
+
+def merge_requirement(db: Session, source_id: int, target_id: int) -> dict:
+    """人工合并重复需求：源需求置 stale 并指向目标，下游资产标 stale 待复核（不搬资产、不物理删）。"""
+    source = db.get(Requirement, source_id)
+    target = db.get(Requirement, target_id)
+    if source is None or source.deleted_at is not None:
+        return {"merged": False, "error": "源需求不存在"}
+    if target is None or target.deleted_at is not None:
+        return {"merged": False, "error": "目标需求不存在"}
+    if source_id == target_id:
+        return {"merged": False, "error": "不能合并到自身"}
+    if source.project_id and target.project_id and source.project_id != target.project_id:
+        return {"merged": False, "error": "仅允许合并同一项目的需求"}
+
+    source.stale = True
+    meta = dict(source.meta or {})
+    meta["superseded_by"] = target_id
+    source.meta = meta
+    staled_rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == source_id, BusinessRule.stale.is_(False))
+        .update({"stale": True, "superseded_by": target_id}, synchronize_session=False)
+    )
+    points = (
+        db.query(TestPoint)
+        .filter(TestPoint.requirement_id == source_id, TestPoint.deleted_at.is_(None))
+        .all()
+    )
+    point_ids = []
+    for point in points:
+        point.stale = True
+        point_ids.append(point.id)
+    staled_cases = 0
+    if point_ids:
+        staled_cases = (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(point_ids),
+                TestCase.deleted_at.is_(None),
+                TestCase.stale.is_(False),
+            )
+            .update({TestCase.stale: True}, synchronize_session=False)
+        )
+    # 破坏性操作必须写审计记录（AGENTS.md 硬约束 4e）
+    record_review(
+        db,
+        target_type="requirement",
+        target_id=source_id,
+        action="merge",
+        before={"title": source.title, "id": source_id},
+        after={
+            "title": source.title,
+            "id": source_id,
+            "superseded_by": target_id,
+            "staled_rules": staled_rules,
+            "staled_points": len(point_ids),
+            "staled_cases": staled_cases,
+        },
+        reviewer="system",
+        reason=f"merged_into_{target_id}",
+    )
+    db.commit()
+    return {
+        "merged": True,
+        "source_id": source_id,
+        "target_id": target_id,
+        "staled_points": len(point_ids),
+        "staled_cases": staled_cases,
+        "staled_rules": staled_rules,
+    }
+
+
+def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None:
+    stale_rules = (
+        db.query(BusinessRule)
+        .filter(
+            BusinessRule.requirement_id == requirement_id,
+            BusinessRule.analysis_revision != revision,
+            BusinessRule.stale.is_(False),
+        )
+        .all()
+    )
+    rule_ids = [rule.id for rule in stale_rules]
+    for rule in stale_rules:
+        rule.stale = True
+    if not rule_ids:
+        return
+    points = (
+        db.query(TestPoint)
+        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
+        .all()
+    )
+    stale_point_ids = [
+        point.id
+        for point in points
+        if any((ref.get("rule_id") in rule_ids) for ref in (point.rule_refs or []))
+    ]
+    for point in points:
+        if point.id in stale_point_ids:
+            point.stale = True
+    if stale_point_ids:
+        db.query(TestCase).filter(
+            TestCase.test_point_id.in_(stale_point_ids), TestCase.deleted_at.is_(None)
+        ).update({TestCase.stale: True}, synchronize_session=False)
+
+
+def _persist_requirement(db: Session, document: Document, version: DocumentVersion, chunk, data, stats: dict) -> None:
+    fp = _requirement_fp(document.id, data.module_name, data.title)
+
+    valid_evidence = [item for item in data.evidence if _quote_ok(item.quote, chunk.text)]
+    dropped_evidence = len(data.evidence) - len(valid_evidence)
+
+    original_reasoning = data.reasoning_type
+    reasoning = data.reasoning_type
+    confidence = data.confidence or 0.0
+    if reasoning == "explicit" and (not valid_evidence or dropped_evidence):
+        reasoning = "inferred"
+        confidence = min(confidence, 0.5)
+    needs_review = reasoning == "unknown" or (original_reasoning == "explicit" and not valid_evidence)
+
+    existing = (
+        db.query(Requirement)
+        .filter(Requirement.document_id == document.id, Requirement.fingerprint == fp, Requirement.deleted_at.is_(None))
+        .first()
+    )
+    if existing is not None and (existing.locked or existing.manual_edited or existing.review_status in PROTECTED_STATUSES):
+        stats["skipped_protected"] += 1
+        return
+
+    if existing is None:
+        stats["requirements_inserted"] += 1
+        row = Requirement(
+            project_id=document.project_id,
+            document_id=document.id,
+            document_version_id=version.id,
+            module_name=data.module_name or "",
+            title=data.title,
+            description=data.description or "",
+            preconditions=list(data.preconditions or []),
+            postconditions=list(data.postconditions or []),
+            priority=data.priority if data.priority in {"P0", "P1", "P2", "P3"} else "P2",
+            confidence=confidence,
+            reasoning_type=reasoning,
+            review_status="needs_review" if needs_review else "draft",
+            clarifications=list(data.clarifications or []),
+            meta={},
+            fingerprint=fp,
+        )
+        db.add(row)
+        db.flush()
+    else:
+        if existing.reasoning_type == "explicit" and reasoning != "explicit":
+            return
+        stats["requirements_updated"] += 1
+        if not needs_review and existing.review_status == "needs_review":
+            existing.review_status = "draft"
+        existing.document_version_id = version.id
+        existing.module_name = data.module_name or existing.module_name
+        existing.description = data.description or existing.description
+        existing.preconditions = list(data.preconditions or [])
+        existing.postconditions = list(data.postconditions or [])
+        existing.priority = data.priority if data.priority in {"P0", "P1", "P2", "P3"} else existing.priority
+        existing.confidence = confidence
+        existing.reasoning_type = reasoning
+        existing.clarifications = list(data.clarifications or [])
+        if needs_review:
+            existing.review_status = "needs_review"
+        row = existing
+        row.fingerprint = fp
+        db.flush()
+
+    if needs_review:
+        stats["needs_review"] += 1
+
+    db.query(Evidence).filter(
+        Evidence.target_type == "requirement", Evidence.target_id == row.id
+    ).delete(synchronize_session=False)
+    for item in valid_evidence:
+        db.add(
+            Evidence(
+                project_id=document.project_id,
+                document_id=document.id,
+                document_version_id=version.id,
+                target_type="requirement",
+                target_id=row.id,
+                section=item.section or chunk.section or "",
+                page=item.page if item.page is not None else chunk.page,
+                paragraph=item.paragraph if item.paragraph is not None else chunk.paragraph_start,
+                quote=item.quote,
+            )
+        )
+        stats["evidence"] += 1
+
+    is_explicit_context = reasoning == "explicit" and bool(valid_evidence)
+    for rule in data.rules:
+        rule_fp = fingerprint.build(
+            {"kind": "rule", "requirement": fp, "name": fingerprint.normalize_title(rule.name)}
+        )
+        rule_row = (
+            db.query(BusinessRule)
+            .filter(BusinessRule.requirement_id == row.id, BusinessRule.fingerprint == rule_fp)
+            .first()
+        )
+        explicit = bool(rule.is_explicit) and is_explicit_context
+        needs_confirmation = bool(rule.needs_confirmation) or not explicit
+        if rule_row is None:
+            db.add(
+                BusinessRule(
+                    project_id=document.project_id,
+                    requirement_id=row.id,
+                    name=rule.name,
+                    description=rule.description or "",
+                    rule_type=rule.rule_type or "business",
+                    is_explicit=explicit,
+                    needs_confirmation=needs_confirmation,
+                    reasoning_type=rule.reasoning_type,
+                    review_status="draft",
+                    fingerprint=rule_fp,
+                    analysis_revision=version.version,
+                    stale=False,
+                )
+            )
+        else:
+            rule_row.name = rule.name
+            rule_row.description = rule.description or rule_row.description
+            rule_row.rule_type = rule.rule_type or rule_row.rule_type
+            rule_row.is_explicit = explicit
+            rule_row.needs_confirmation = needs_confirmation
+            rule_row.reasoning_type = rule.reasoning_type
+            rule_row.analysis_revision = version.version
+            rule_row.stale = False
+        stats["rules"] += 1
+    stats.setdefault("_touched_requirement_ids", []).append(row.id)
+
+    if needs_review:
+        questions = list(data.clarifications or [])
+        if not questions:
+            questions = [f"需求信息不足，请确认：{data.title}"]
+        existing_questions = {
+            item.question
+            for item in db.query(Clarification).filter(Clarification.requirement_id == row.id).all()
+        }
+        for question in questions:
+            if question in existing_questions:
+                continue
+            db.add(
+                Clarification(
+                    requirement_id=row.id,
+                    question=question,
+                    reason="reasoning_type=unknown 或缺少需求证据",
+                )
+            )
+            stats["clarifications"] += 1
+
+
+def list_requirements(
+    db: Session,
+    *,
+    project_id: int | None = None,
+    document_id: int | None = None,
+    review_status: str | None = None,
+    page: int = 1,
+    size: int = 20,
+    stale: bool | None = None,
+) -> tuple[list[Requirement], int]:
+    query = db.query(Requirement).filter(Requirement.deleted_at.is_(None))
+    if project_id:
+        query = query.filter(Requirement.project_id == project_id)
+    if document_id:
+        query = query.filter(Requirement.document_id == document_id)
+    if review_status:
+        query = query.filter(Requirement.review_status == review_status)
+    if stale is not None:
+        query = query.filter(Requirement.stale == stale)
+    total = query.count()
+    # 未通过（待复核/草稿）优先，其次已通过、已驳回；同档按优先级 P0→P3、再按最新
+    status_rank = case(
+        (Requirement.review_status == "needs_review", 0),
+        (Requirement.review_status == "draft", 1),
+        (Requirement.review_status == "generated", 1),
+        (Requirement.review_status == "approved", 2),
+        else_=3,
+    )
+    reasoning_rank = case(
+        (Requirement.reasoning_type == "unknown", 0),
+        (Requirement.reasoning_type == "inferred", 1),
+        (Requirement.reasoning_type == "explicit", 2),
+        else_=3,
+    )
+    items = (
+        query.order_by(status_rank, reasoning_rank, Requirement.priority.asc(), Requirement.id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+    return items, total
+
+
+def get_requirement(db: Session, requirement_id: int) -> dict | None:
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        return None
+    rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
+    evidence = db.query(Evidence).filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id).all()
+    clarifications = db.query(Clarification).filter(Clarification.requirement_id == requirement.id).all()
+    return {
+        "requirement": requirement,
+        "rules": rules,
+        "evidence": evidence,
+        "clarifications": clarifications,
+    }
+
+
+def update_requirement(db: Session, requirement_id: int, payload: dict, reviewer: str = "system") -> Requirement | None:
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        return None
+    before = {
+        "title": requirement.title,
+        "module_name": requirement.module_name,
+        "priority": requirement.priority,
+        "review_status": requirement.review_status,
+    }
+    for field in ("title", "description", "module_name", "priority", "review_status"):
+        if field in payload and payload[field] is not None:
+            setattr(requirement, field, payload[field])
+            requirement.manual_edited = True
+    if "preconditions" in payload and payload["preconditions"] is not None:
+        requirement.preconditions = payload["preconditions"]
+        requirement.manual_edited = True
+    if "postconditions" in payload and payload["postconditions"] is not None:
+        requirement.postconditions = payload["postconditions"]
+        requirement.manual_edited = True
+    if payload.get("review_status") == "approved":
+        requirement.locked = True
+    record_review(
+        db,
+        target_type="requirement",
+        target_id=requirement.id,
+        action="update",
+        before=before,
+        after={
+            "title": requirement.title,
+            "module_name": requirement.module_name,
+            "priority": requirement.priority,
+            "review_status": requirement.review_status,
+        },
+        reviewer=reviewer,
+        reason=payload.get("reason", ""),
+    )
+    db.commit()
+    db.refresh(requirement)
+    return requirement
+
+
+def bulk_review(db: Session, ids: list[int], action: str, reason: str = "", reviewer: str = "system", dry_run: bool = False) -> dict:
+    if action not in ("approve", "reject"):
+        raise ValueError("invalid action")
+    requirements = db.query(Requirement).filter(Requirement.id.in_(ids), Requirement.deleted_at.is_(None)).all()
+    touched = []
+    for requirement in requirements:
+        touched.append(requirement.id)
+        if dry_run:
+            continue
+        before = {"review_status": requirement.review_status}
+        requirement.review_status = "approved" if action == "approve" else "rejected"
+        if action == "approve":
+            requirement.locked = True
+        record_review(
+            db,
+            target_type="requirement",
+            target_id=requirement.id,
+            action=action,
+            before=before,
+            after={"review_status": requirement.review_status},
+            reviewer=reviewer,
+            reason=reason,
+        )
+    if not dry_run:
+        db.commit()
+    return {
+        "affected": len(touched),
+        "ids": touched,
+        "dry_run": dry_run,
+        "needs_review": sum(1 for item in requirements if item.review_status == "needs_review"),
+        "stale": sum(1 for item in requirements if item.stale),
+    }
+
+
+def _soft_delete_requirement_chain(db: Session, requirement: Requirement, points: list, cases: list, now: datetime) -> None:
+    requirement.deleted_at = now
+    for point in points:
+        point.deleted_at = now
+    for case in cases:
+        case.deleted_at = now
+
+
+def delete_requirement(db: Session, requirement_id: int, *, confirm: bool = False) -> dict:
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        return {"deleted": False, "error": "requirement not found"}
+    point_query = db.query(TestPoint).filter(
+        TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None)
+    )
+    points = point_query.all()
+    point_ids = [point.id for point in points]
+    cases = (
+        db.query(TestCase).filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None)).all()
+        if point_ids
+        else []
+    )
+    affected = {"testpoints": len(points), "cases": len(cases)}
+    if not confirm:
+        return {"deleted": False, "requires_confirm": True, "affected": affected}
+
+    now = datetime.utcnow()
+    _soft_delete_requirement_chain(db, requirement, points, cases, now)
+    db.commit()
+    return {
+        "deleted": True,
+        "affected": {
+            "testpoints_removed": len(points),
+            "testpoints_kept": 0,
+            "cases_removed": len(cases),
+        },
+    }
+
+
+def bulk_delete(db: Session, ids: list[int], *, confirm: bool = False) -> dict:
+    requirements = (
+        db.query(Requirement).filter(Requirement.id.in_(ids), Requirement.deleted_at.is_(None)).all()
+        if ids
+        else []
+    )
+    affected = {"requirements_removed": 0, "testpoints_removed": 0, "cases_removed": 0}
+    now = datetime.utcnow()
+    chains = []
+    for requirement in requirements:
+        points = (
+            db.query(TestPoint)
+            .filter(TestPoint.requirement_id == requirement.id, TestPoint.deleted_at.is_(None))
+            .all()
+        )
+        point_ids = [point.id for point in points]
+        cases = (
+            db.query(TestCase).filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None)).all()
+            if point_ids
+            else []
+        )
+        chains.append((requirement, points, cases))
+        affected["requirements_removed"] += 1
+        affected["testpoints_removed"] += len(points)
+        affected["cases_removed"] += len(cases)
+    if confirm:
+        for requirement, points, cases in chains:
+            _soft_delete_requirement_chain(db, requirement, points, cases, now)
+        db.commit()
+        return {"deleted": True, "affected": affected}
+    return {"requires_confirm": True, "affected": affected}
+
+
+def list_evidence(db: Session, requirement_id: int) -> list[Evidence]:
+    return db.query(Evidence).filter(Evidence.target_type == "requirement", Evidence.target_id == requirement_id).all()
+
+
+def list_clarifications(db: Session, requirement_id: int) -> list[Clarification]:
+    return db.query(Clarification).filter(Clarification.requirement_id == requirement_id).all()
+
+
+def update_clarification(db: Session, clarification_id: int, status: str) -> Clarification | None:
+    clarification = db.get(Clarification, clarification_id)
+    if clarification is None:
+        return None
+    clarification.status = status
+    db.commit()
+    db.refresh(clarification)
+    return clarification
