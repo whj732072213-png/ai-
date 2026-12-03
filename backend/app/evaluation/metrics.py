@@ -92,3 +92,78 @@ def overall_status(results: list[dict]) -> str:
     if statuses and all(status == "skipped" for status in statuses):
         return "skipped"
     return "passed"
+
+
+# ---------------------------------------------------------------- docs/17 阶段三：API 用例 + 金标对照
+
+
+def metric_contract(snapshot: dict, spec) -> dict:
+    """API 用例契约一致性：复用 casegen.contract_guard（方法/路径/参数/必填/断言状态码）；
+    契约缺失（无 ApiSpec）标 skipped，不伪造结论。"""
+    from app.casegen import contract_guard
+
+    if spec is None:
+        return {"code": "contract_conformance", "status": "skipped", "issues": ["spec_missing"]}
+    issues = contract_guard.validate_case(spec, snapshot.get("request") or {}, snapshot.get("assertions") or [])
+    return {"code": "contract_conformance", "status": "failed" if issues else "passed", "issues": issues}
+
+
+def metric_request(snapshot: dict) -> dict:
+    request = snapshot.get("request") or {}
+    issues = []
+    if not request.get("method"):
+        issues.append("empty_method")
+    if not request.get("path"):
+        issues.append("empty_path")
+    return {"code": "request_completeness", "status": "failed" if issues else "passed", "issues": issues}
+
+
+def _canonical_assertions(assertions) -> set[str]:
+    import json
+
+    result = set()
+    for assertion in assertions or []:
+        if not isinstance(assertion, dict):
+            continue
+        result.add(
+            json.dumps(
+                {
+                    "type": assertion.get("type"),
+                    "path": assertion.get("path"),
+                    "expect": assertion.get("expect"),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        )
+    return result
+
+
+def metric_reference(snapshot: dict, reference: dict | None) -> dict:
+    """金标对照：目标用例 vs 人工金标参考快照（docs/17 阶段三）。
+    功能：标题/步骤数/预期结果；API：方法/路径/断言集合。参考缺失标 skipped。"""
+    if not reference:
+        return {"code": "reference_match", "status": "skipped", "issues": ["reference_missing"]}
+    issues: list[str] = []
+    if snapshot.get("case_type") == "api":
+        if _norm((snapshot.get("request") or {}).get("method")) != _norm((reference.get("request") or {}).get("method")):
+            issues.append("method_changed")
+        if _norm((snapshot.get("request") or {}).get("path")) != _norm((reference.get("request") or {}).get("path")):
+            issues.append("path_changed")
+        current = _canonical_assertions(snapshot.get("assertions"))
+        golden = _canonical_assertions(reference.get("assertions"))
+        missing = golden - current
+        if missing:
+            issues.append(f"assertions_missing:{len(missing)}")
+    else:
+        if _norm(snapshot.get("name")) != _norm(reference.get("name")):
+            issues.append("title_changed")
+        current_steps = len([step for step in (snapshot.get("steps") or []) if (step or "").strip()])
+        golden_steps = len([step for step in (reference.get("steps") or []) if (step or "").strip()])
+        if current_steps < golden_steps:
+            issues.append("steps_missing")
+        expected_current = _norm(snapshot.get("expected_result"))
+        expected_golden = _norm(reference.get("expected_result"))
+        if expected_golden and expected_current != expected_golden and expected_golden not in expected_current:
+            issues.append("expected_changed")
+    return {"code": "reference_match", "status": "failed" if issues else "passed", "issues": issues}

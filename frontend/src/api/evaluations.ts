@@ -26,10 +26,23 @@ export interface EvaluationSample {
   target_ref: string;
   target_snapshot: Record<string, any>;
   rule_results: Record<string, any>;
+  reference_results: Record<string, any>;
+  judge_results: Record<string, any>;
   overall_status: string;
   issue_codes: string[];
   human_review_status: string | null;
   human_review_note: string;
+}
+
+export interface EvaluationDataset {
+  id: number;
+  project_id: number | null;
+  name: string;
+  description: string;
+  target_type: string;
+  version: number;
+  status: string;
+  created_at: string;
 }
 
 export function evaluationOverview(projectId?: number) {
@@ -82,4 +95,16 @@ export function listEvaluationSamples(id: number, params?: Record<string, unknow
 
 export function reviewEvaluationSample(runId: number, sampleId: number, data: Record<string, unknown>) {
   return http.patch(`/evaluations/runs/${runId}/samples/${sampleId}/review`, data) as unknown as Promise<EvaluationSample>;
+}
+
+export function createEvaluationDataset(data: Record<string, unknown>) {
+  return http.post("/evaluations/datasets", data) as unknown as Promise<EvaluationDataset>;
+}
+
+export function listEvaluationDatasets(params?: Record<string, unknown>) {
+  return http.get("/evaluations/datasets", { params }) as unknown as Promise<{ items: EvaluationDataset[]; total: number }>;
+}
+
+export function getEvaluationDataset(id: number) {
+  return http.get(`/evaluations/datasets/${id}`) as unknown as Promise<EvaluationDataset & { samples: Record<string, any>[] }>;
 }

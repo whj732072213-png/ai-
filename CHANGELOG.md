@@ -4,6 +4,21 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · docs/17 阶段三：人工金标评测闭环
+
+**新增**
+- 评测支持功能 + 接口用例：`EvaluationRunIn.target_type`（默认 functional 兼容旧行为）；接口指标复用 `contract_guard`（`contract_conformance` 契约一致性——无 ApiSpec 标 skipped 不伪造 / `request_completeness` / `association` / `traceability`）。
+- 金标数据集闭环（复用 Evaluation 四表，无迁移）：`POST/GET /evaluations/datasets[/{id}]`——人工确认用例快照为参考基准（含证据/规则关联/断言/请求，`is_verified=1`）；`source_type=dataset` 评测复用 run.dataset_id/dataset_version 做逐样本漂移对照（`reference_match`：功能比标题/步骤/预期，API 比方法/路径/断言集合）。
+- LLM 评审（`judge.enabled` 开关）：findings 必须携带**逐字原文依据**（规范化空白后在快照原文中完整出现，非法引文丢弃）；结论存 `judge_results` 仅作复核建议——不自动批准、不改资产；LLM 不可用优雅降级不阻断评测。
+- 评测快照补全 `rule_refs`/`evidence`（API 用例另含 `request`/`assertions`/`api_spec_id`）。
+- 前端评测中心：创建任务加用例类型/数据集来源/LLM 评审开关；新增「金标数据集」页签；样本抽屉展示 LLM 复核建议。
+
+**兼容性说明**：无数据库迁移（JSON 加性字段 + 既有列）；既有评测任务/接口行为不变（默认 functional）；样本 brief 新增 `judge_results`/`reference_results` 字段（加性兼容）；评测仍然只读，不修改正式用例。
+
+**基线**：pytest **535 passed**（524 + 11 新增）；前端 build（含 vue-tsc）通过。
+
+---
+
 ## 2026-12-03 · docs/17 阶段二：API 用例生成前接口契约校验
 
 **新增**

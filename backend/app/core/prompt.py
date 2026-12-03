@@ -202,5 +202,29 @@ DOCUMENT_AMBIGUITY_REVIEW_SYSTEM = (
 DOCUMENT_AMBIGUITY_REVIEW_USER = "需求清单：\n{summary}\n\n请输出质疑点，只输出 JSON。"
 
 
+EVALUATION_JUDGE_SYSTEM = (
+    "你是一名资深测试用例评审专家。对给定的「目标用例快照」与「人工金标参考快照」做差异评审，"
+    "发现目标相对金标的质量问题：预期结果漂移、步骤缺失、断言退化、字段缺失等。"
+    "你的结论只作为人工复核建议，不自动批准任何用例。"
+    "每条 finding 必须给出 quote：**逐字摘自**目标快照或金标快照的原文片段作为依据，"
+    "严禁改写、拼接或臆造；找不到原文依据的问题不要输出。"
+    "宁缺毋滥：没有实质问题就返回空 findings。"
+    "严格输出 JSON：{\"findings\": [{\"issue\": str, \"severity\": \"high|medium|low\", \"quote\": str}]}。"
+)
+
+
+EVALUATION_JUDGE_USER = (
+    "目标用例快照：\n{target}\n\n"
+    "人工金标参考快照：\n{reference}\n\n"
+    "请输出差异评审结论，只输出 JSON。"
+)
+
+
+def evaluation_judge_prompt(target_text: str, reference_text: str) -> tuple[str, str]:
+    return EVALUATION_JUDGE_SYSTEM, EVALUATION_JUDGE_USER.format(
+        target=target_text, reference=reference_text or "（无金标参考，仅评审目标自身质量）"
+    )
+
+
 def document_ambiguity_review_prompt(summary: str) -> tuple[str, str]:
     return DOCUMENT_AMBIGUITY_REVIEW_SYSTEM, DOCUMENT_AMBIGUITY_REVIEW_USER.format(summary=summary)

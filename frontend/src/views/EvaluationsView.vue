@@ -38,7 +38,8 @@
         <el-card shadow="never" style="margin-top: 16px">
           <template #header>本版本评测说明</template>
           <div class="muted">
-            第一版仅评测<strong>功能测试用例</strong>的规则型质量：结构完整性、需求/测试点关联、预期结果可验证性、重复用例、需求追溯。
+            评测<strong>功能用例</strong>（结构完整性、关联、预期可验证性、重复、追溯）与<strong>接口用例</strong>（契约一致性、请求完整性、关联、追溯）；
+            支持<strong>人工金标数据集</strong>逐样本对照（漂移检测）与可选 <strong>LLM 评审</strong>（结论携带逐字原文依据，仅作复核建议、不自动批准）。
             评测是<strong>只读</strong>的，不会修改正式用例；分数不可计算时显示「未计算/无基准」，不默认给 0 分或 100 分。
           </div>
         </el-card>
@@ -84,6 +85,33 @@
           @current-change="loadRuns"
           @size-change="loadRuns"
         />
+      </el-tab-pane>
+
+      <el-tab-pane label="金标数据集" name="datasets">
+        <div class="toolbar">
+          <el-select v-model="datasetProjectId" placeholder="选择项目" style="width: 220px">
+            <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+          <el-button type="primary" @click="openCreateDataset">创建金标数据集</el-button>
+          <el-button @click="loadDatasets">刷新</el-button>
+        </div>
+        <el-table :data="datasets" v-loading="datasetsLoading" size="small">
+          <el-table-column prop="id" label="ID" width="60" />
+          <el-table-column prop="name" label="名称" min-width="180" show-overflow-tooltip />
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">{{ row.target_type === "api_testcase" ? "接口" : "功能" }}</template>
+          </el-table-column>
+          <el-table-column prop="sample_count" label="样本数" width="80" />
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openDataset(row)">查看</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="muted" style="margin-top: 8px; line-height: 1.6">
+          金标数据集 = 人工审核通过用例的参考快照（保留证据、规则关联、断言）。创建后可在「创建评测任务」中以「金标数据集」为来源，
+          对后续重新生成的用例做逐样本对照（标题/步骤/预期/断言漂移检测），并可开启 LLM 评审。
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="评测报告" name="report" :disabled="!currentRun">
@@ -167,11 +195,18 @@
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="用例类型" required>
+          <el-radio-group v-model="createForm.target_type">
+            <el-radio value="functional_testcase">功能用例</el-radio>
+            <el-radio value="api_testcase">接口用例</el-radio>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="评测来源" required>
           <el-radio-group v-model="createForm.source_type">
-            <el-radio value="generation_batch">生成批次</el-radio>
+            <el-radio value="generation_batch" :disabled="createForm.target_type === 'api_testcase'">生成批次</el-radio>
             <el-radio value="requirement">按需求</el-radio>
             <el-radio value="manual_selection">手动选择用例</el-radio>
+            <el-radio value="dataset">金标数据集</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="createForm.source_type === 'generation_batch'" label="生成批次">
@@ -188,18 +223,53 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="createForm.source_type === 'manual_selection'" label="选择用例">
-          <el-select v-model="createForm.case_ids" multiple filterable style="width: 100%" placeholder="仅显示未删除、未失效的功能用例">
-            <el-option v-for="item in functionalCases" :key="item.id" :label="item.name" :value="item.id" />
+          <el-select
+            v-model="createForm.case_ids"
+            multiple
+            filterable
+            style="width: 100%"
+            :placeholder="`仅显示未删除、未失效的${createForm.target_type === 'api_testcase' ? '接口' : '功能'}用例`"
+          >
+            <el-option v-for="item in caseOptions" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
+        </el-form-item>
+        <el-form-item v-if="createForm.source_type === 'dataset'" label="金标数据集">
+          <el-select v-model="createForm.dataset_id" placeholder="选择人工金标数据集" style="width: 100%">
+            <el-option
+              v-for="item in datasets"
+              :key="item.id"
+              :label="`${item.name}（${item.target_type === 'api_testcase' ? '接口' : '功能'}）`"
+              :value="item.id"
+            />
+          </el-select>
+          <div v-if="datasets.length === 0" class="muted" style="width: 100%; line-height: 1.6">
+            暂无金标数据集。可先在「测试用例管理」页把人工审核通过的用例导出为金标：手动选择用例创建数据集（另见使用说明 §8.2）。
+          </div>
         </el-form-item>
         <el-form-item label="评测指标">
           <el-checkbox-group v-model="createForm.metrics_list">
-            <el-checkbox value="structure_completeness">结构完整性</el-checkbox>
-            <el-checkbox value="association">需求/测试点关联</el-checkbox>
-            <el-checkbox value="expected_verifiability">预期结果可验证</el-checkbox>
-            <el-checkbox value="duplicate_detection">重复用例</el-checkbox>
-            <el-checkbox value="traceability">需求追溯</el-checkbox>
+            <template v-if="createForm.target_type === 'functional_testcase'">
+              <el-checkbox value="structure_completeness">结构完整性</el-checkbox>
+              <el-checkbox value="association">需求/测试点关联</el-checkbox>
+              <el-checkbox value="expected_verifiability">预期结果可验证</el-checkbox>
+              <el-checkbox value="duplicate_detection">重复用例</el-checkbox>
+              <el-checkbox value="traceability">需求追溯</el-checkbox>
+              <el-checkbox v-if="createForm.source_type === 'dataset'" value="reference_match">金标对照</el-checkbox>
+            </template>
+            <template v-else>
+              <el-checkbox value="contract_conformance">接口契约一致性</el-checkbox>
+              <el-checkbox value="request_completeness">请求完整性</el-checkbox>
+              <el-checkbox value="association">需求/测试点关联</el-checkbox>
+              <el-checkbox value="traceability">需求追溯</el-checkbox>
+              <el-checkbox v-if="createForm.source_type === 'dataset'" value="reference_match">金标对照</el-checkbox>
+            </template>
           </el-checkbox-group>
+        </el-form-item>
+        <el-form-item label="LLM 评审">
+          <el-switch v-model="createForm.judge_enabled" />
+          <div class="muted" style="margin-left: 8px; line-height: 1.6">
+            开启后调用大模型对比目标与金标，结论仅作<strong>复核建议</strong>（必须携带逐字原文依据），不自动批准任何用例；需真实 LLM 调用。
+          </div>
         </el-form-item>
         <el-form-item label="任务名称">
           <el-input v-model="createForm.name" placeholder="留空自动生成" />
@@ -231,6 +301,14 @@
           </el-table-column>
           <el-table-column prop="issues" label="问题" min-width="200" />
         </el-table>
+        <template v-if="judgeFindings.length > 0">
+          <h4 style="margin-top: 16px">LLM 复核建议（不自动批准，仅供人工参考）</h4>
+          <el-table :data="judgeFindings" size="small">
+            <el-table-column prop="severity" label="级别" width="80" />
+            <el-table-column prop="issue" label="问题" min-width="200" />
+            <el-table-column prop="quote" label="原文依据（逐字引用）" min-width="200" />
+          </el-table>
+        </template>
         <h4 style="margin-top: 16px">人工复核（仅修改评测记录，不改正式用例）</h4>
         <el-radio-group v-model="reviewForm.human_review_status" style="margin-bottom: 8px">
           <el-radio value="approved">认可结论</el-radio>
@@ -242,6 +320,54 @@
         <el-button type="primary" size="small" @click="submitReview">保存复核</el-button>
       </template>
     </el-drawer>
+    <el-dialog v-model="createDatasetVisible" title="创建金标数据集" width="560px">
+      <el-form :model="datasetForm" label-width="110px">
+        <el-form-item label="项目" required>
+          <el-select v-model="datasetForm.project_id" style="width: 100%">
+            <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="用例类型" required>
+          <el-radio-group v-model="datasetForm.target_type">
+            <el-radio value="functional_testcase">功能用例</el-radio>
+            <el-radio value="api_testcase">接口用例</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="选择用例" required>
+          <el-select v-model="datasetForm.case_ids" multiple filterable style="width: 100%" :placeholder="`选择已人工确认的${datasetForm.target_type === 'api_testcase' ? '接口' : '功能'}用例作为金标`">
+            <el-option v-for="item in datasetCaseOptions" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="名称">
+          <el-input v-model="datasetForm.name" placeholder="留空自动生成" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createDatasetVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creatingDataset" @click="submitCreateDataset">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="datasetVisible" title="金标数据集详情" size="55%">
+      <template v-if="currentDataset">
+        <el-descriptions :column="2" border size="small" style="margin-bottom: 12px">
+          <el-descriptions-item label="名称" :span="2">{{ currentDataset.name }}</el-descriptions-item>
+          <el-descriptions-item label="类型" :span="2">{{ currentDataset.target_type === "api_testcase" ? "接口用例" : "功能用例" }}</el-descriptions-item>
+        </el-descriptions>
+        <el-table :data="currentDataset.samples || []" size="small">
+          <el-table-column prop="id" label="ID" width="60" />
+          <el-table-column label="金标用例" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.reference_case_snapshot?.name || row.sample_key }}</template>
+          </el-table-column>
+          <el-table-column label="快照完整性" min-width="200">
+            <template #default="{ row }">
+              {{ row.reference_case_snapshot?.rule_refs?.length ? `规则关联 ${row.reference_case_snapshot.rule_refs.length} 条` : "无规则关联" }} ·
+              {{ row.reference_case_snapshot?.evidence?.length ? `证据 ${row.reference_case_snapshot.evidence.length} 条` : "无证据" }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -250,15 +376,19 @@ import { ElMessage } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import {
+  createEvaluationDataset,
   createEvaluationRun,
   evaluationOverview,
   executeEvaluationRun,
+  getEvaluationDataset,
   getEvaluationReport,
   getEvaluationRun,
   listEvaluationBatches,
+  listEvaluationDatasets,
   listEvaluationRuns,
   listEvaluationSamples,
   reviewEvaluationSample,
+  type EvaluationDataset,
   type EvaluationRunSummary,
   type EvaluationSample,
 } from "@/api/evaluations";
@@ -272,6 +402,7 @@ const projects = ref<Project[]>([]);
 const projectId = ref<number | null>(null);
 const requirements = ref<any[]>([]);
 const functionalCases = ref<any[]>([]);
+const apiCases = ref<any[]>([]);
 const batches = ref<{ id: number; sample_count: number; started_at: string | null }[]>([]);
 const runs = ref<EvaluationRunSummary[]>([]);
 const loading = ref(false);
@@ -292,13 +423,19 @@ const currentSample = ref<EvaluationSample | null>(null);
 const reviewForm = ref({ human_review_status: "approved", note: "" });
 const issueDistribution = ref<Record<string, number>>({});
 
+const FUNCTIONAL_METRICS = ["structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability"];
+const API_METRICS = ["contract_conformance", "request_completeness", "association", "traceability"];
+
 const createForm = ref<any>({
   project_id: null,
+  target_type: "functional_testcase",
   source_type: "generation_batch",
   source_ref: "",
   batch_id: null,
+  dataset_id: null,
   case_ids: [],
-  metrics_list: ["structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability"],
+  metrics_list: [...FUNCTIONAL_METRICS],
+  judge_enabled: false,
   name: "",
 });
 
@@ -317,6 +454,9 @@ const METRIC_LABELS: Record<string, string> = {
   expected_verifiability: "预期结果可验证性",
   traceability: "需求追溯率",
   duplicate_detection: "重复用例率",
+  contract_conformance: "接口契约一致率",
+  request_completeness: "请求完整率",
+  reference_match: "金标对照一致率",
 };
 
 function statusLabel(status: string): string {
@@ -328,7 +468,7 @@ function statusTagType(status: string): string {
   return map[status] || "info";
 }
 function sourceLabel(source: string): string {
-  const map: Record<string, string> = { generation_batch: "生成批次", requirement: "按需求", manual_selection: "手动选择" };
+  const map: Record<string, string> = { generation_batch: "生成批次", requirement: "按需求", manual_selection: "手动选择", dataset: "金标数据集" };
   return map[source] || source;
 }
 function sampleStatusLabel(status: string): string {
@@ -485,20 +625,52 @@ async function loadFunctionalCases() {
   functionalCases.value = page.items;
 }
 
+async function loadApiCases() {
+  if (!createForm.value.project_id) {
+    apiCases.value = [];
+    return;
+  }
+  const page = await listTestcases({ project_id: createForm.value.project_id, case_type: "api", page: 1, size: 500 });
+  apiCases.value = page.items;
+}
+
+const caseOptions = computed(() =>
+  createForm.value.target_type === "api_testcase" ? apiCases.value : functionalCases.value,
+);
+
+async function loadDatasets() {
+  if (!datasetProjectId.value) {
+    datasets.value = [];
+    return;
+  }
+  datasetsLoading.value = true;
+  try {
+    const page = await listEvaluationDatasets({ project_id: datasetProjectId.value });
+    datasets.value = page.items as any[];
+  } finally {
+    datasetsLoading.value = false;
+  }
+}
+
 function openCreate() {
   createForm.value = {
     project_id: projectId.value,
+    target_type: "functional_testcase",
     source_type: "generation_batch",
     source_ref: "",
     batch_id: null,
+    dataset_id: null,
     case_ids: [],
-    metrics_list: ["structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability"],
+    metrics_list: [...FUNCTIONAL_METRICS],
+    judge_enabled: false,
     name: "",
   };
   createVisible.value = true;
   loadBatches();
   loadRequirements();
   loadFunctionalCases();
+  loadApiCases();
+  loadDatasets();
 }
 
 async function submitCreate(executeAfter = false) {
@@ -506,23 +678,32 @@ async function submitCreate(executeAfter = false) {
     ElMessage.warning("请选择项目");
     return;
   }
+  if (createForm.value.source_type === "dataset" && !createForm.value.dataset_id) {
+    ElMessage.warning("请选择金标数据集");
+    return;
+  }
   const metrics: Record<string, boolean> = {};
-  for (const code of ["structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability"]) {
+  const available = createForm.value.target_type === "api_testcase" ? API_METRICS : FUNCTIONAL_METRICS;
+  for (const code of [...available, "reference_match"]) {
     metrics[code] = createForm.value.metrics_list.includes(code);
   }
   creating.value = true;
   try {
     const run = await createEvaluationRun({
       project_id: createForm.value.project_id,
+      target_type: createForm.value.target_type,
       source_type: createForm.value.source_type,
       source_ref:
         createForm.value.source_type === "generation_batch"
           ? createForm.value.batch_id
             ? `generation_batch:${createForm.value.batch_id}`
             : undefined
-          : createForm.value.source_ref || undefined,
+          : createForm.value.source_type === "dataset"
+            ? `dataset:${createForm.value.dataset_id}`
+            : createForm.value.source_ref || undefined,
       case_ids: createForm.value.case_ids,
       metrics,
+      judge: { enabled: createForm.value.judge_enabled },
       name: createForm.value.name,
     });
     ElMessage.success(`任务已创建：${run.total_samples} 条样本${executeAfter ? "，开始执行" : ""}`);
@@ -579,12 +760,81 @@ function openSample(row: EvaluationSample) {
   sampleVisible.value = true;
 }
 
+const judgeFindings = computed(() => {
+  const judge = currentSample.value?.judge_results;
+  if (!judge || judge.status !== "ok") return [];
+  return judge.findings || [];
+});
+
 async function submitReview() {
   if (!currentSample.value || !currentRun.value) return;
   await reviewEvaluationSample(currentRun.value.id, currentSample.value.id, reviewForm.value);
   ElMessage.success("复核已保存");
   sampleVisible.value = false;
   await loadSamples();
+}
+
+// ---------------- docs/17 阶段三：金标数据集
+
+const datasetProjectId = ref<number | null>(null);
+const datasets = ref<any[]>([]);
+const datasetsLoading = ref(false);
+const createDatasetVisible = ref(false);
+const creatingDataset = ref(false);
+const datasetVisible = ref(false);
+const currentDataset = ref<Record<string, any> | null>(null);
+const datasetCaseOptions = ref<any[]>([]);
+const datasetForm = ref<any>({
+  project_id: null,
+  target_type: "functional_testcase",
+  case_ids: [],
+  name: "",
+});
+
+async function loadDatasetCases() {
+  if (!datasetForm.value.project_id) {
+    datasetCaseOptions.value = [];
+    return;
+  }
+  const page = await listTestcases({
+    project_id: datasetForm.value.project_id,
+    case_type: datasetForm.value.target_type === "api_testcase" ? "api" : "functional",
+    page: 1,
+    size: 500,
+  });
+  datasetCaseOptions.value = page.items;
+}
+
+function openCreateDataset() {
+  datasetForm.value = { project_id: datasetProjectId.value, target_type: "functional_testcase", case_ids: [], name: "" };
+  createDatasetVisible.value = true;
+  loadDatasetCases();
+}
+
+async function submitCreateDataset() {
+  if (!datasetForm.value.project_id || datasetForm.value.case_ids.length === 0) {
+    ElMessage.warning("请选择项目与至少一条用例");
+    return;
+  }
+  creatingDataset.value = true;
+  try {
+    await createEvaluationDataset({
+      project_id: datasetForm.value.project_id,
+      target_type: datasetForm.value.target_type,
+      case_ids: datasetForm.value.case_ids,
+      name: datasetForm.value.name,
+    });
+    ElMessage.success("金标数据集已创建（人工确认用例已快照为参考基准）");
+    createDatasetVisible.value = false;
+    await loadDatasets();
+  } finally {
+    creatingDataset.value = false;
+  }
+}
+
+async function openDataset(row: Record<string, any>) {
+  currentDataset.value = await getEvaluationDataset(row.id);
+  datasetVisible.value = true;
 }
 
 watch(projectId, () => {
@@ -595,10 +845,40 @@ watch(sampleFilter, () => {
   samplePage.value = 1;
   void loadSamples();
 });
+watch(
+  () => createForm.value.target_type,
+  (type) => {
+    createForm.value.metrics_list = [...(type === "api_testcase" ? API_METRICS : FUNCTIONAL_METRICS)];
+    if (type === "api_testcase" && createForm.value.source_type === "generation_batch") {
+      createForm.value.source_type = "manual_selection";
+    }
+  },
+);
+watch(
+  () => createForm.value.source_type,
+  (source) => {
+    if (source === "dataset" && !createForm.value.metrics_list.includes("reference_match")) {
+      createForm.value.metrics_list = [...createForm.value.metrics_list, "reference_match"];
+    }
+  },
+);
+watch(datasetProjectId, () => {
+  void loadDatasets();
+});
+watch(
+  () => datasetForm.value.target_type,
+  () => void loadDatasetCases(),
+);
+watch(
+  () => datasetForm.value.project_id,
+  () => void loadDatasetCases(),
+);
 
 onMounted(async () => {
   await loadProjects();
+  datasetProjectId.value = projectId.value;
   await loadRuns();
+  await loadDatasets();
 });
 
 onUnmounted(() => {

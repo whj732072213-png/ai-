@@ -68,3 +68,14 @@ class RequirementReviewFinding(BaseModel):
 
 class RequirementReviewResult(BaseModel):
     findings: list[RequirementReviewFinding] = Field(default_factory=list)
+
+
+class EvaluationJudgeFinding(BaseModel):
+    """docs/17 阶段三：LLM 评审结论条目——quote 必须逐字摘自目标/金标快照原文，否则丢弃。"""
+    issue: str
+    severity: Literal["high", "medium", "low"] = "medium"
+    quote: str = ""
+
+
+class EvaluationJudgeResult(BaseModel):
+    findings: list[EvaluationJudgeFinding] = Field(default_factory=list)

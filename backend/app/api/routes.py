@@ -15,7 +15,7 @@ from app.casegen import service as casegen_service
 from app.casegen.exporter import export_pytest
 from app.casegen.service import generate_cases_and_store
 from app.evaluation import service as evaluation_service
-from app.evaluation.schemas import EvaluationReviewIn, EvaluationRunIn
+from app.evaluation.schemas import EvaluationDatasetIn, EvaluationReviewIn, EvaluationRunIn
 from app.core import settings_store
 from app.core.audit import record as record_review
 from app.core.config import settings
@@ -678,11 +678,37 @@ def _evaluation_sample_brief(row) -> dict:
         "target_ref": row.target_ref,
         "target_snapshot": row.target_snapshot or {},
         "rule_results": row.rule_results or {},
+        "reference_results": row.reference_results or {},
+        "judge_results": row.judge_results or {},
         "overall_status": row.overall_status,
         "issue_codes": row.issue_codes or [],
         "human_review_status": row.human_review_status,
         "human_review_note": row.human_review_note or "",
     }
+
+
+# ---------------- docs/17 阶段三：人工金标数据集 ----------------
+
+@router.post("/evaluations/datasets")
+def create_evaluation_dataset(payload: EvaluationDatasetIn, db: Session = Depends(get_db)):
+    dataset, error = evaluation_service.create_dataset(db, payload)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return evaluation_service._dataset_brief(dataset)
+
+
+@router.get("/evaluations/datasets")
+def list_evaluation_datasets(project_id: int | None = None, target_type: str | None = None, db: Session = Depends(get_db)):
+    items = evaluation_service.list_datasets(db, project_id=project_id, target_type=target_type)
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/evaluations/datasets/{dataset_id}")
+def get_evaluation_dataset(dataset_id: int, db: Session = Depends(get_db)):
+    detail = evaluation_service.get_dataset(db, dataset_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="数据集不存在")
+    return detail
 
 
 @router.get("/evaluations/overview")

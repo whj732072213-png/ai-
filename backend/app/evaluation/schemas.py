@@ -1,17 +1,20 @@
-"""AI 评测中心 · Pydantic 输入输出 Schema（第一版仅规则型指标）。"""
+"""AI 评测中心 · Pydantic 输入输出 Schema（规则型指标 + docs/17 阶段三金标/API/LLM 评审）。"""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SOURCE_TYPES = ("generation_batch", "requirement", "manual_selection")
+SOURCE_TYPES = ("generation_batch", "requirement", "manual_selection", "dataset")
 RULE_METRICS = ("structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability")
+API_METRICS = ("contract_conformance", "request_completeness", "association", "traceability")
+TARGET_TYPES = ("functional_testcase", "api_testcase")
 
 
 class EvaluationRunIn(BaseModel):
     name: str = ""
     project_id: int
-    source_type: Literal["generation_batch", "requirement", "manual_selection"]
+    target_type: Literal["functional_testcase", "api_testcase"] = "functional_testcase"
+    source_type: Literal["generation_batch", "requirement", "manual_selection", "dataset"]
     source_ref: str | None = None
     case_ids: list[int] = Field(default_factory=list)
     metrics: dict[str, bool] = Field(
@@ -21,9 +24,21 @@ class EvaluationRunIn(BaseModel):
             "expected_verifiability": True,
             "duplicate_detection": True,
             "traceability": True,
+            "reference_match": True,
         }
     )
+    # docs/17 阶段三：LLM 评审开关——结论仅作复核建议，不自动批准
+    judge: dict = Field(default_factory=lambda: {"enabled": False})
     sample_limit: int = 200
+
+
+class EvaluationDatasetIn(BaseModel):
+    name: str = ""
+    description: str = ""
+    project_id: int
+    target_type: Literal["functional_testcase", "api_testcase"] = "functional_testcase"
+    case_ids: list[int] = Field(default_factory=list)
+    sample_limit: int = 500
 
 
 class EvaluationReviewIn(BaseModel):

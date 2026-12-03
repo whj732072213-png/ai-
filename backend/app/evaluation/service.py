@@ -1,18 +1,28 @@
 """AI 评测中心 · 服务层：任务创建、执行（后台线程）、报告聚合、人工复核。
 
 只读评测：不修改正式 TestCase / 审核状态 / 保护字段。
+docs/17 阶段三：功能/API 用例均可评测、快照保留证据/规则关联/断言、
+人工金标数据集闭环（EvaluationDataset/Sample）、LLM 评审（可验证原文依据、不自动批准）。
 """
 
+import json
+import re
 import threading
 from datetime import datetime, timedelta
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from app.core.cache import sha256
 from app.core.db import SessionLocal
+from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
+from app.core.prompt import evaluation_judge_prompt
 from app.evaluation import metrics
-from app.evaluation.schemas import EvaluationRunIn
+from app.evaluation.schemas import API_METRICS, RULE_METRICS, EvaluationDatasetIn, EvaluationRunIn
 from app.models import (
+    ApiSpec,
+    EvaluationDataset,
+    EvaluationDatasetSample,
     EvaluationRun,
     EvaluationSampleResult,
     Project,
@@ -20,6 +30,7 @@ from app.models import (
     TestCase,
     TestPoint,
 )
+from app.schemas import EvaluationJudgeResult
 
 STALE_RUNNING_CUTOFF_MINUTES = 30
 
@@ -39,7 +50,8 @@ def _restore_stale_running(db: Session) -> None:
         db.commit()
 
 
-def _case_snapshot(case: TestCase) -> dict:
+def _case_snapshot(case: TestCase, api_spec_id: int | None = None) -> dict:
+    """docs/17 阶段三：快照保留证据、规则关联、断言；API 用例保留请求与契约引用。"""
     return {
         "case_id": case.id,
         "name": case.name,
@@ -51,13 +63,23 @@ def _case_snapshot(case: TestCase) -> dict:
         "test_point_id": case.test_point_id,
         "level": case.level,
         "scenario_type": case.scenario_type,
+        "rule_refs": list(case.rule_refs or []),
+        "evidence": list(case.evidence or []),
+        "request": case.request if case.case_type == "api" else None,
+        "assertions": list(case.assertions or []) if case.case_type == "api" else None,
+        "api_spec_id": api_spec_id,
     }
 
 
+def _case_type_filter(target_type: str) -> str:
+    return "api" if target_type == "api_testcase" else "functional"
+
+
 def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase], str | None]:
+    case_type = _case_type_filter(payload.target_type)
     query = db.query(TestCase).filter(
         TestCase.project_id == payload.project_id,
-        TestCase.case_type == "functional",
+        TestCase.case_type == case_type,
         TestCase.deleted_at.is_(None),
         TestCase.stale.is_(False),
     )
@@ -79,6 +101,43 @@ def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase
         if not payload.case_ids:
             return [], "手动选择至少需要一条用例"
         query = query.filter(TestCase.id.in_(payload.case_ids))
+    elif payload.source_type == "dataset":
+        # docs/17 阶段三：金标数据集来源——按样本的测试点取当前有效用例做目标
+        try:
+            dataset_id = int(str(payload.source_ref or "").split(":")[-1])
+        except (ValueError, IndexError):
+            return [], "dataset 来源需要有效数据集编号"
+        dataset = db.get(EvaluationDataset, dataset_id)
+        if dataset is None:
+            return [], "数据集不存在"
+        samples = (
+            db.query(EvaluationDatasetSample)
+            .filter(
+                EvaluationDatasetSample.dataset_id == dataset_id,
+                EvaluationDatasetSample.is_verified.is_(True),
+                EvaluationDatasetSample.deleted_at.is_(None),
+            )
+            .all()
+        )
+        point_ids = [sample.test_point_id for sample in samples if sample.test_point_id]
+        if not point_ids:
+            return [], "数据集没有可用样本"
+        current_by_point: dict[int, TestCase] = {}
+        for case in (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(point_ids),
+                TestCase.case_type == case_type,
+                TestCase.deleted_at.is_(None),
+                TestCase.stale.is_(False),
+            )
+            .order_by(TestCase.id)
+            .all()
+        ):
+            if case.test_point_id is not None:
+                current_by_point[case.test_point_id] = case
+        cases = [current_by_point[pid] for pid in point_ids if pid in current_by_point]
+        return cases, None
     cases = query.order_by(TestCase.id).limit(max(1, min(payload.sample_limit, 500))).all()
     return cases, None
 
@@ -87,8 +146,10 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
     _restore_stale_running(db)
     if db.get(Project, payload.project_id) is None:
         return None, "项目不存在"
-    if not any(payload.metrics.values()):
-        return None, "至少开启一项评测指标"
+    # docs/17 阶段三：指标白名单按用例类型校验（API 评测需契约类指标；金标对照 reference_match 始终有效）
+    allowed = (API_METRICS if payload.target_type == "api_testcase" else RULE_METRICS) + ("reference_match",)
+    if not any(payload.metrics.get(code) for code in allowed):
+        return None, "至少开启一项该类型的评测指标"
     cases, error = _resolve_cases(db, payload)
     if error:
         return None, error
@@ -101,22 +162,37 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
                 .all()
             }
             if existing_ids:
-                return None, "所选用例不属于该项目或不是有效功能用例"
-        return None, "没有匹配到可评测的功能用例（仅纳入未删除、未失效的功能用例）"
+                return None, "所选用例不属于该项目或不是有效用例类型"
+        label = "接口" if payload.target_type == "api_testcase" else "功能"
+        return None, f"没有匹配到可评测的{label}用例（仅纳入未删除、未失效用例）"
     if payload.source_type == "manual_selection":
         ids = {case.id for case in cases}
         invalid = [case_id for case_id in payload.case_ids if case_id not in ids]
         if invalid:
             return None, f"用例不属于该项目或类型不符：{invalid[:5]}"
+    # API 用例快照需要契约引用：测试点 → api_spec_id
+    spec_id_by_point: dict[int, int] = {}
+    if payload.target_type == "api_testcase":
+        point_ids = {case.test_point_id for case in cases if case.test_point_id is not None}
+        if point_ids:
+            spec_id_by_point = {
+                point.id: point.api_spec_id
+                for point in db.query(TestPoint).filter(TestPoint.id.in_(point_ids)).all()
+                if point.api_spec_id is not None
+            }
     run = EvaluationRun(
         project_id=payload.project_id,
-        name=payload.name or f"功能用例质量评测-{datetime.utcnow().isoformat(timespec='seconds')}",
-        target_type="functional_testcase",
+        name=payload.name or f"{'接口' if payload.target_type == 'api_testcase' else '功能'}用例质量评测-{datetime.utcnow().isoformat(timespec='seconds')}",
+        target_type=payload.target_type,
         source_type=payload.source_type,
         source_ref=payload.source_ref,
+        dataset_id=int(str(payload.source_ref or "").split(":")[-1]) if payload.source_type == "dataset" else None,
+        dataset_version=1 if payload.source_type == "dataset" else None,
         status="pending",
-        config_snapshot={"metrics": payload.metrics},
-        target_snapshot=[_case_snapshot(case) for case in cases],
+        config_snapshot={"metrics": payload.metrics, "judge": payload.judge or {"enabled": False}},
+        target_snapshot=[
+            _case_snapshot(case, spec_id_by_point.get(case.test_point_id)) for case in cases
+        ],
         total_samples=len(cases),
     )
     db.add(run)
@@ -125,10 +201,11 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
     return run, None
 
 
-def _metric_summary(results: list[dict], total_samples: int) -> dict:
+def _metric_summary(results: list[dict], total_samples: int, codes: list[str]) -> dict:
+    """按本任务启用的指标码聚合分子/分母/跳过（docs/17 阶段三泛化：功能与 API 指标同口径）。"""
     summary: dict = {}
-    for code in ("structure_completeness", "association", "expected_verifiability", "traceability"):
-        relevant = [result for result in results if code in result]
+    for code in codes:
+        relevant = [result for result in results if code in result and isinstance(result.get(code), dict)]
         numerator = sum(1 for result in relevant if result[code]["status"] == "passed")
         denominator = sum(1 for result in relevant if result[code]["status"] in ("passed", "failed", "needs_review"))
         summary[code] = {
@@ -137,22 +214,63 @@ def _metric_summary(results: list[dict], total_samples: int) -> dict:
             "value": round(numerator * 100 / denominator, 1) if denominator else None,
             "skipped": sum(1 for result in relevant if result[code]["status"] == "skipped"),
         }
-    verifiability = [result["expected_verifiability"] for result in results if "expected_verifiability" in result]
-    summary["expected_verifiability"]["passed_count"] = sum(1 for item in verifiability if item["status"] == "passed")
-    summary["expected_verifiability"]["vague_count"] = sum(1 for item in verifiability if item["status"] == "needs_review")
-    summary["expected_verifiability"]["failed_count"] = sum(1 for item in verifiability if item["status"] == "failed")
-    duplicate_count = sum(1 for result in results if result.get("duplicate_candidate"))
-    summary["duplicate_detection"] = {
-        "count": duplicate_count,
-        "denominator": total_samples,
-        "value": round(duplicate_count * 100 / total_samples, 1) if total_samples else None,
-    }
+    if "expected_verifiability" in summary:
+        verifiability = [result["expected_verifiability"] for result in results if "expected_verifiability" in result]
+        summary["expected_verifiability"]["passed_count"] = sum(1 for item in verifiability if item["status"] == "passed")
+        summary["expected_verifiability"]["vague_count"] = sum(1 for item in verifiability if item["status"] == "needs_review")
+        summary["expected_verifiability"]["failed_count"] = sum(1 for item in verifiability if item["status"] == "failed")
+    if "duplicate_detection" in summary:
+        duplicate_count = sum(1 for result in results if result.get("duplicate_candidate"))
+        summary["duplicate_detection"].update(
+            {
+                "count": duplicate_count,
+                "denominator": total_samples,
+                "value": round(duplicate_count * 100 / total_samples, 1) if total_samples else None,
+            }
+        )
     return summary
+
+
+def _quote_in_text(quote: str, *texts: str) -> bool:
+    """可验证原文依据：quote 规范化空白后必须完整出现在任一快照原文中（docs/17 阶段三）。"""
+    normalized_quote = re.sub(r"\s+", "", quote)
+    if not normalized_quote:
+        return False
+    for text in texts:
+        if normalized_quote in re.sub(r"\s+", "", text or ""):
+            return True
+    return False
+
+
+def _judge_sample(snapshot: dict, reference: dict | None) -> dict:
+    """LLM 评审：结论只作复核建议；findings 的 quote 无法在快照原文验证时丢弃。"""
+    target_text = json.dumps(snapshot, ensure_ascii=False)
+    reference_text = json.dumps(reference, ensure_ascii=False) if reference else ""
+    system, user = evaluation_judge_prompt(target_text, reference_text)
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            EvaluationJudgeResult,
+            operation_id=f"evaluation_judge:{sha256(user)[:12]}",
+            task_type="evaluation_judge",
+        )
+    except (LLMUnavailableError, LLMGenerationError):
+        return {"status": "unavailable", "findings": []}
+    findings = []
+    for finding in result.findings:
+        quote = (finding.quote or "").strip()
+        if _quote_in_text(quote, target_text, reference_text):
+            findings.append({"issue": finding.issue, "severity": finding.severity, "quote": quote})
+    return {"status": "ok", "findings": findings}
 
 
 def _execute_samples(db: Session, run: EvaluationRun) -> None:
     snapshots = list(run.target_snapshot or [])
-    enabled = (run.config_snapshot or {}).get("metrics") or {}
+    config = run.config_snapshot or {}
+    enabled = config.get("metrics") or {}
+    judge_enabled = bool((config.get("judge") or {}).get("enabled"))
+    is_api = run.target_type == "api_testcase"
     valid_requirement_ids = {
         req.id
         for req in db.query(Requirement)
@@ -163,33 +281,74 @@ def _execute_samples(db: Session, run: EvaluationRun) -> None:
     valid_point_ids = {point.id for point in points}
     point_to_requirement = {point.id: point.requirement_id for point in points}
 
+    # API 契约指标所需的 ApiSpec 映射
+    specs_map: dict[int, ApiSpec] = {}
+    if is_api:
+        spec_ids = {snapshot.get("api_spec_id") for snapshot in snapshots if snapshot.get("api_spec_id")}
+        specs_map = {spec.id: spec for spec in db.query(ApiSpec).filter(ApiSpec.id.in_(spec_ids)).all()}
+
+    # 金标对照所需的参考快照映射（按测试点）
+    dataset_refs: dict[int, dict] = {}
+    if run.dataset_id:
+        for sample in (
+            db.query(EvaluationDatasetSample)
+            .filter(
+                EvaluationDatasetSample.dataset_id == run.dataset_id,
+                EvaluationDatasetSample.is_verified.is_(True),
+                EvaluationDatasetSample.deleted_at.is_(None),
+            )
+            .all()
+        ):
+            if sample.test_point_id is not None:
+                dataset_refs[sample.test_point_id] = sample.reference_case_snapshot or {}
+
     duplicate_report = metrics.metric_duplicate(snapshots)
     duplicate_indexes = {group["sample_index"] for group in duplicate_report["groups"]}
 
     for index, snapshot in enumerate(snapshots):
         rule_results: dict = {}
         issue_codes: list[str] = []
-        if enabled.get("structure_completeness", True):
-            rule_results["structure_completeness"] = metrics.metric_structure(snapshot)
-        if enabled.get("association", True):
-            rule_results["association"] = metrics.metric_association(snapshot, valid_requirement_ids, valid_point_ids)
-        if enabled.get("expected_verifiability", True):
-            rule_results["expected_verifiability"] = metrics.metric_expected_verifiability(snapshot)
-        if enabled.get("traceability", True):
-            rule_results["traceability"] = metrics.metric_traceability(snapshot, valid_requirement_ids, point_to_requirement)
-        if enabled.get("duplicate_detection", True):
-            rule_results["duplicate_candidate"] = index in duplicate_indexes
-            if index in duplicate_indexes:
-                issue_codes.append("duplicate_candidate")
+        if is_api:
+            if enabled.get("contract_conformance", True):
+                rule_results["contract_conformance"] = metrics.metric_contract(snapshot, specs_map.get(snapshot.get("api_spec_id")))
+            if enabled.get("request_completeness", True):
+                rule_results["request_completeness"] = metrics.metric_request(snapshot)
+            if enabled.get("association", True):
+                rule_results["association"] = metrics.metric_association(snapshot, valid_requirement_ids, valid_point_ids)
+            if enabled.get("traceability", True):
+                rule_results["traceability"] = metrics.metric_traceability(snapshot, valid_requirement_ids, point_to_requirement)
+        else:
+            if enabled.get("structure_completeness", True):
+                rule_results["structure_completeness"] = metrics.metric_structure(snapshot)
+            if enabled.get("association", True):
+                rule_results["association"] = metrics.metric_association(snapshot, valid_requirement_ids, valid_point_ids)
+            if enabled.get("expected_verifiability", True):
+                rule_results["expected_verifiability"] = metrics.metric_expected_verifiability(snapshot)
+            if enabled.get("traceability", True):
+                rule_results["traceability"] = metrics.metric_traceability(snapshot, valid_requirement_ids, point_to_requirement)
+            if enabled.get("duplicate_detection", True):
+                rule_results["duplicate_candidate"] = index in duplicate_indexes
+                if index in duplicate_indexes:
+                    issue_codes.append("duplicate_candidate")
+
+        reference = dataset_refs.get(snapshot.get("test_point_id"))
+        reference_results: dict | None = None
+        if run.dataset_id:
+            # 金标对照：数据集评测的必选指标，与配置无关（金标闭环的核心口径）
+            rule_results["reference_match"] = metrics.metric_reference(snapshot, reference)
+            reference_results = (
+                {"reference_name": reference.get("name"), "reference_case_id": reference.get("case_id")}
+                if reference
+                else {"reference_missing": True}
+            )
+
+        judge_results = _judge_sample(snapshot, reference) if judge_enabled else None
+
         for item in rule_results.values():
             if isinstance(item, dict) and item.get("issues"):
                 issue_codes.extend(item["issues"])
         status = metrics.overall_status(
-            [
-                item
-                for item in rule_results.values()
-                if isinstance(item, dict) and "status" in item
-            ]
+            [item for item in rule_results.values() if isinstance(item, dict) and "status" in item]
         )
         db.add(
             EvaluationSampleResult(
@@ -197,6 +356,8 @@ def _execute_samples(db: Session, run: EvaluationRun) -> None:
                 target_ref=f"case:{snapshot.get('case_id')}",
                 target_snapshot=snapshot,
                 rule_results=rule_results,
+                reference_results=reference_results,
+                judge_results=judge_results,
                 overall_status=status,
                 issue_codes=sorted(set(issue_codes)),
             )
@@ -210,7 +371,11 @@ def _execute_samples(db: Session, run: EvaluationRun) -> None:
 
     results = db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run.id).all()
     payloads = [{**(item.rule_results or {})} for item in results]
-    run.metric_summary = _metric_summary(payloads, len(snapshots))
+    produced_codes = sorted({code for payload in payloads for code in payload.keys() if isinstance(payload.get(code), dict)})
+    # duplicate_detection 是布尔标记非 dict 结果，功能评测启用时保持历史 summary 口径
+    if not is_api and enabled.get("duplicate_detection", True) and "duplicate_detection" not in produced_codes:
+        produced_codes.append("duplicate_detection")
+    run.metric_summary = _metric_summary(payloads, len(snapshots), produced_codes)
     run.status = "completed"
     run.finished_at = datetime.utcnow()
     db.commit()
@@ -289,3 +454,129 @@ def execute_run(db: Session, run_id: int, *, wait: bool = False) -> tuple[dict, 
 
     threading.Thread(target=run_evaluation, args=(run_id,), daemon=True).start()
     return {"ok": True, "run_id": run_id, "status": "running"}, 200
+
+
+# ---------------------------------------------------------------- docs/17 阶段三：人工金标数据集
+
+
+def _dataset_brief(dataset: EvaluationDataset) -> dict:
+    return {
+        "id": dataset.id,
+        "project_id": dataset.project_id,
+        "name": dataset.name,
+        "description": dataset.description or "",
+        "target_type": dataset.target_type,
+        "version": dataset.version,
+        "status": dataset.status,
+        "created_at": dataset.created_at,
+    }
+
+
+def create_dataset(db: Session, payload: EvaluationDatasetIn) -> tuple[EvaluationDataset | None, str | None]:
+    """把人工审核通过/确认过的用例快照存为金标数据集（人工金标 = is_verified）。"""
+    if db.get(Project, payload.project_id) is None:
+        return None, "项目不存在"
+    case_type = _case_type_filter(payload.target_type)
+    cases = (
+        db.query(TestCase)
+        .filter(
+            TestCase.project_id == payload.project_id,
+            TestCase.case_type == case_type,
+            TestCase.id.in_(payload.case_ids),
+            TestCase.deleted_at.is_(None),
+            TestCase.stale.is_(False),
+        )
+        .order_by(TestCase.id)
+        .limit(max(1, min(payload.sample_limit, 500)))
+        .all()
+    )
+    if not cases:
+        label = "接口" if payload.target_type == "api_testcase" else "功能"
+        return None, f"没有匹配的可作为金标的{label}用例"
+    spec_id_by_point: dict[int, int] = {}
+    if payload.target_type == "api_testcase":
+        point_ids = {case.test_point_id for case in cases if case.test_point_id is not None}
+        if point_ids:
+            spec_id_by_point = {
+                point.id: point.api_spec_id
+                for point in db.query(TestPoint).filter(TestPoint.id.in_(point_ids)).all()
+                if point.api_spec_id is not None
+            }
+    dataset = EvaluationDataset(
+        project_id=payload.project_id,
+        name=payload.name or f"金标集-{datetime.utcnow().isoformat(timespec='seconds')}",
+        description=payload.description,
+        target_type=payload.target_type,
+        version=1,
+        status="active",
+    )
+    db.add(dataset)
+    db.flush()
+    for case in cases:
+        db.add(
+            EvaluationDatasetSample(
+                dataset_id=dataset.id,
+                sample_key=f"case:{case.id}",
+                requirement_id=case.requirement_id,
+                test_point_id=case.test_point_id,
+                reference_case_snapshot=_case_snapshot(case, spec_id_by_point.get(case.test_point_id)),
+                source_type="manual",
+                is_verified=True,
+            )
+        )
+    db.commit()
+    db.refresh(dataset)
+    return dataset, None
+
+
+def list_datasets(db: Session, project_id: int | None = None, target_type: str | None = None) -> list[dict]:
+    query = db.query(EvaluationDataset)
+    if project_id:
+        query = query.filter(EvaluationDataset.project_id == project_id)
+    if target_type:
+        query = query.filter(EvaluationDataset.target_type == target_type)
+    datasets = query.order_by(EvaluationDataset.id.desc()).limit(500).all()
+    counts: dict[int, int] = {}
+    if datasets:
+        from sqlalchemy import func
+
+        counts = dict(
+            db.query(EvaluationDatasetSample.dataset_id, func.count(EvaluationDatasetSample.id))
+            .filter(
+                EvaluationDatasetSample.dataset_id.in_([dataset.id for dataset in datasets]),
+                EvaluationDatasetSample.deleted_at.is_(None),
+            )
+            .group_by(EvaluationDatasetSample.dataset_id)
+            .all()
+        )
+    items = []
+    for dataset in datasets:
+        brief = _dataset_brief(dataset)
+        brief["sample_count"] = counts.get(dataset.id, 0)
+        items.append(brief)
+    return items
+
+
+def get_dataset(db: Session, dataset_id: int) -> dict | None:
+    dataset = db.get(EvaluationDataset, dataset_id)
+    if dataset is None:
+        return None
+    samples = (
+        db.query(EvaluationDatasetSample)
+        .filter(EvaluationDatasetSample.dataset_id == dataset_id, EvaluationDatasetSample.deleted_at.is_(None))
+        .order_by(EvaluationDatasetSample.id)
+        .all()
+    )
+    brief = _dataset_brief(dataset)
+    brief["samples"] = [
+        {
+            "id": sample.id,
+            "sample_key": sample.sample_key,
+            "requirement_id": sample.requirement_id,
+            "test_point_id": sample.test_point_id,
+            "is_verified": sample.is_verified,
+            "reference_case_snapshot": sample.reference_case_snapshot or {},
+        }
+        for sample in samples
+    ]
+    return brief
