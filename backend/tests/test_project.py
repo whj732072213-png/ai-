@@ -6,6 +6,7 @@ from sqlalchemy.pool import StaticPool
 import app.models  # noqa: F401
 from app.core.db import Base, get_db
 from app.main import app
+from app.models import DocumentVersion
 
 
 def _client():
@@ -48,7 +49,7 @@ def test_project_crud_and_isolation():
 
 
 def test_document_upload_list_delete_and_reparse():
-    client, _ = _client()
+    client, factory = _client()
     project_id = client.post("/api/projects", json={"name": "文档项目"}).json()["id"]
 
     upload = client.post(
@@ -68,6 +69,17 @@ def test_document_upload_list_delete_and_reparse():
     reparse = client.post(f"/api/documents/{document_id}/reparse")
     assert reparse.status_code == 200
     assert reparse.json()["reparsed"] is True
+    # docs/16 第 2 步：reparse 不再原地覆盖同版本 parsed，而是新建版本行
+    assert reparse.json()["version"] == 2
+    session = factory()
+    versions = (
+        session.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.version)
+        .all()
+    )
+    assert [v.version for v in versions] == [1, 2]
+    session.close()
 
     dry = client.delete(f"/api/documents/{document_id}")
     assert dry.status_code == 200

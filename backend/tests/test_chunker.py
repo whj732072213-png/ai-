@@ -1,4 +1,21 @@
-from app.requirement.chunker import _split_blocks, chunk_document
+from app.requirement.chunker import _split_blocks, chunk_document, estimate_output_potential
+
+
+def test_estimate_output_potential_table_rows():
+    text = "\n".join(["| 字段 | 说明 |", "| --- | --- |"] + [f"| f{i} | 说明{i} |" for i in range(10)])
+    assert estimate_output_potential(text) == 10
+
+
+def test_estimate_output_potential_list_items():
+    text = "\n".join(f"- 功能点{i}" for i in range(10))
+    assert estimate_output_potential(text) == 7
+
+
+def test_estimate_output_potential_prose_char_floor():
+    # 长散文段落：纯段数系数会低估，字符/500 作保守下限
+    assert estimate_output_potential("甲" * 1000) == 2
+    assert estimate_output_potential("短文本。") == 1
+    assert estimate_output_potential("") == 0
 
 
 def test_long_paragraph_split_within_limit():

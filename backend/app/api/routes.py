@@ -3046,16 +3046,27 @@ def reparse_document(document_id: int, db: Session = Depends(get_db)):
     parsed, diagnosis, meta, _ = ingest_service._extract(
         document.doc_type or "text", document.name, document.raw, document.raw
     )
-    version = (
-        db.query(DocumentVersion)
+    # docs/16 第 2 步：不再原地覆盖同版本 parsed（会与旧检查点的 chunk 内容错配），
+    # 改为新建版本行；旧版本与旧分析结果完整保留，新分析按新版本重跑。
+    max_version = (
+        db.query(func.max(DocumentVersion.version))
         .filter(DocumentVersion.document_id == document_id)
-        .order_by(DocumentVersion.version.desc())
-        .first()
+        .scalar()
+        or 0
     )
-    if version is not None:
-        version.parsed = parsed
-        version.diagnosis = diagnosis
+    new_version = max_version + 1
+    db.add(
+        DocumentVersion(
+            document_id=document_id,
+            version=new_version,
+            content_hash=document.content_hash,
+            raw=document.raw,
+            parsed=parsed,
+            diagnosis=diagnosis,
+        )
+    )
+    document.version = new_version
     document.diagnosis_report = diagnosis
     document.meta = meta
     db.commit()
-    return {"ok": True, "reparsed": True}
+    return {"ok": True, "reparsed": True, "version": new_version}

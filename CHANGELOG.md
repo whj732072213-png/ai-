@@ -4,6 +4,26 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · 需求分析切块粒度修正 P0/P1（产出预算分块 + 检查点指纹守卫）
+
+**新增**
+- 产出预算动态分块（docx ordered 路径）：按确定性产出预估（表格行/列表条目/散文段落）合并小章节与小表组，est 限 ≈16.7 条、单块输入上限 12,000 字符；跨章节合并时正文前补章节标题；粒度常量重标定（CONTEXT_TAIL 200、MAX_TABLE_ROWS 30、MAX_TABLE_CHARS 2400）。
+- 检查点内容指纹守卫：迁移 **0016** 给 analysis_chunk_checkpoint 加可空 chunk_fp 列；续跑复用前校验块文本指纹，分块逻辑演进后旧检查点不再误复用（存量 NULL 行不复用，一次性重抽）。
+- `_is_too_coarse`/`_is_too_fine` 相对化重标定：以产出潜力为基准（est≥2 且 produced < max(2, 0.3×est) / 短块 produced > 2×est），替代 800 字符绝对阈值。
+
+**修改**
+- reparse 端点：文本类文档不再原地覆盖同版本 parsed，改为新建版本行（响应新增 `version` 字段；二进制仍 400）。
+- 指纹函数单一来源：extractor 改用 chunker.chunk_fingerprint。
+
+**数据**
+- doc6（电商支付中心 PRD）用原 docx 重建解析版本 v2：ordered_blocks=293、23 张表格（9,278 字符）首次进入分析；新分块 17 块（旧 59 碎块）。生产库已备份（storage/backups/），迁移 0015→0016。
+
+**兼容性说明**：无破坏性迁移（0016 加可空列，可 downgrade）；非 docx 格式分块行为不变；API 无破坏性变更（reparse 响应新增字段）。
+
+**基线**：pytest **477 passed**（472+5 新增）；前端 build 通过。
+
+---
+
 ## 2026-12-03 · 新增切块粒度修正方案（docs/16）
 
 **文档**

@@ -1,17 +1,10 @@
-import hashlib
-
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import requirement_extraction_prompt
-from app.requirement.chunker import Chunk
-
-
-def _chunk_fingerprint(text: str) -> str:
-    """块文本内容指纹：缓存 key 必须随内容变化，避免分块逻辑演进后同 index 不同内容错误命中旧缓存。"""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+from app.requirement.chunker import Chunk, chunk_fingerprint
 
 
 class ExtractedEvidence(BaseModel):
@@ -62,7 +55,7 @@ def extract_from_chunk(
     if not operation_id:
         # v5：operation_id 含块内容指纹——分块逻辑/内容变化后缓存 key 随之变化，杜绝错配命中；
         # 细化重抽用独立空间，与普通抽取缓存互不影响。
-        content_fp = _chunk_fingerprint(chunk.text)
+        content_fp = chunk_fingerprint(chunk.text)
         operation_id = (
             f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}"
             if fine_grained

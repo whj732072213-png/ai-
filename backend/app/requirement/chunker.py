@@ -1,12 +1,23 @@
+import hashlib
 import re
 from dataclasses import dataclass, field
 
-CONTEXT_TAIL_CHARS = 120
+CONTEXT_TAIL_CHARS = 200
 # 超大表格保护：超过行数或字符阈值时按行切分，每段重复表头，避免单块超长吞没上下文。
-MAX_TABLE_ROWS = 50
-MAX_TABLE_CHARS = 4000
+# docs/16 重标定：行数上限对齐「单块产出预算 ≤25 条 × 1.2 冗余」；字符上限 ≈ 30 行 × ~80 字符/行。
+MAX_TABLE_ROWS = 30
+MAX_TABLE_CHARS = 2400
 # 小表格并入相邻段落块：避免 PRD 里大量小表格各自独立成块导致块碎、分析变慢。
 SMALL_TABLE_MERGE_CHARS = 400
+
+# docs/16 产出预算驱动的动态分块（docx ordered 路径）：
+# - 输入预算 DOCX_INPUT_CAP_CHARS：单块字符上限（实测 max_in 仅 1,649 tokens，输入侧远未到瓶颈）
+# - 输出预算 OUTPUT_BUDGET_REQS：单块预计产出 ≤25 条（实测 max_out 26,499 tokens 疑似 provider 上限）
+# - EST_SAFETY：预估安全系数，规划值 = est × SAFETY ≤ OUTPUT_BUDGET_REQS
+DOCX_INPUT_CAP_CHARS = 12_000
+OUTPUT_BUDGET_REQS = 25
+EST_SAFETY = 1.5
+EST_LIMIT = OUTPUT_BUDGET_REQS / EST_SAFETY  # ≈ 16.7 条
 
 
 @dataclass
@@ -18,6 +29,51 @@ class Chunk:
     paragraph_end: int | None
     text: str
     prev_tail: str = field(default="")
+
+
+_LIST_ITEM_RE = re.compile(
+    r"^\s*(?:[-•·▪*]|(?:\d+|[一二三四五六七八九十百]+)[.、．)]|[（(]?\d+[)）]|[①②③④⑤⑥⑦⑧⑨⑩])\s*"
+)
+
+
+def chunk_fingerprint(text: str) -> str:
+    """块文本内容指纹：检查点/缓存按内容寻址，防止分块逻辑演进后同 index 不同内容被错误复用。"""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def estimate_output_potential(text: str) -> int:
+    """确定性预估一段文本可拆出的需求条数（无 LLM，docs/16 Q1）。
+
+    依据（初始系数，待 docs/16 标定实验校准）：
+    - 表格数据行 ≈ 1.0 条/行（Markdown 前两行是表头+分隔行，不计入）；
+    - 列表条目 ≈ 0.7 条/项（编号/符号开头的行）；
+    - 散文段落：max(段数×0.3, 总字符/500)——字符项是保守下限：
+      900 字符散文即使只数出 1 段，实际可拆点也多（生产实测 75 字符/条），
+      纯段数系数会把长段落低估到 est=1 而漏掉 too_coarse 触发。
+    只用于「切块预算」与「too_coarse/too_fine 相对判定」，不参与业务判定。
+    """
+    text = text or ""
+    if not text.strip():
+        return 0
+    rows = 0
+    items = 0
+    paras = 0
+    prose_chars = 0
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("|"):
+            rows += 1
+        elif _LIST_ITEM_RE.match(s):
+            items += 1
+        else:
+            paras += 1
+            prose_chars += len(s)
+    rows = max(0, rows - 2)  # 表头 + 分隔行
+    prose_component = max(paras * 0.3, prose_chars / 500.0)
+    est = 1.0 * rows + 0.7 * items + prose_component
+    return max(1, int(round(est)))
 
 
 _SENTENCE_SEPARATORS = ("。", "！", "？", "；")
@@ -181,7 +237,9 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
     - 只分析正文：标题页/目录/封面信息表不进入需求抽取；
     - 表题（TableCaption）必须与紧随其后的表格同块，避免模型只看到“表X”标题
       就得出“表内容缺失”的错误结论；
-    - 章节切换时强制分块，避免一个块跨多个章节却只带块首章节的 section。
+    - 产出预算定界（docs/16 第 2 步）：不再「每章节必切」；小章节/小表组按
+      「预计产出 ≤ EST_LIMIT」合并为一块，跨章节合并时正文前补章节标题，
+      chunk.section 记首节。
     """
     atoms: list[tuple[str, str]] = []  # (text, section)
     section = ""
@@ -247,28 +305,41 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
     if pending_caption:
         atoms.append((pending_caption, section))
 
-    # 原子贪婪组装：超长或章节变化时 flush，保证 section 与内容对应
+    # 产出预算组装（docs/16 第 2 步）：小章节/小表组合并到一块，直到
+    # 预计产出或输入字符超预算；单原子超限（大表格段）允许独立成块。
     chunks: list[Chunk] = []
-    current_parts: list[str] = []
-    current_section = ""
-    current_len = 0
+    parts: list[str] = []
+    first_section = ""
+    length = 0
+    est = 0
 
     def flush_chunk() -> None:
-        nonlocal current_parts, current_section, current_len
-        if current_parts:
-            chunks.append(Chunk(len(chunks), current_section, None, None, None, "\n\n".join(current_parts)))
-            current_parts = []
-            current_len = 0
+        nonlocal parts, length, est
+        if parts:
+            chunks.append(Chunk(len(chunks), first_section, None, None, None, "\n\n".join(parts)))
+            parts = []
+            length = 0
+            est = 0
 
     for text, atom_section in atoms:
-        if current_parts and atom_section != current_section:
+        atom_est = estimate_output_potential(text)
+        if not parts:
+            first_section = atom_section
+            parts.append(text)
+            length = len(text)
+            est = atom_est
+            continue
+        content = f"{atom_section}\n{text}" if atom_section != first_section else text
+        if length + len(content) + 2 > max_chars or est + atom_est > EST_LIMIT:
             flush_chunk()
-        if current_parts and current_len + len(text) + 2 > max_chars:
-            flush_chunk()
-        if not current_parts:
-            current_section = atom_section
-        current_parts.append(text)
-        current_len += len(text) + 2
+            first_section = atom_section
+            parts.append(text)
+            length = len(text)
+            est = atom_est
+            continue
+        parts.append(content)
+        length += len(content) + 2
+        est += atom_est
     flush_chunk()
     return chunks
 
@@ -276,7 +347,8 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
 def _docx(parsed: dict, max_chars: int) -> list[Chunk]:
     ordered = parsed.get("ordered_blocks")
     if ordered:
-        return _docx_ordered(ordered, max_chars)
+        # 有序路径按产出预算 + 输入预算常量定界，忽略调用方 max_chars（docs/16）
+        return _docx_ordered(ordered, DOCX_INPUT_CAP_CHARS)
     # 历史 parsed 数据无 ordered_blocks：走旧逻辑（表格不进 chunk）
     chunks: list[Chunk] = []
     paragraphs = parsed.get("paragraphs") or []

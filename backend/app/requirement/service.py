@@ -31,7 +31,7 @@ from app.models import (
     TestPoint,
 )
 from app.requirement import ambiguity as ambiguity_detector
-from app.requirement.chunker import chunk_document
+from app.requirement.chunker import chunk_document, chunk_fingerprint, estimate_output_potential
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -95,9 +95,24 @@ def _quote_ok(quote: str, source: str) -> bool:
 
 
 def _is_too_coarse(chunk_text: str, produced: list) -> bool:
-    """长块拆解颗粒度判定：只看产出条数（<2 条视为偏粗）。
-    不以首条描述长度判定——「逐条拆细」语义下每条需求描述天然较短，长度判定会产生误报。"""
-    return len(chunk_text) > 800 and len(produced) < 2
+    """拆解颗粒度判定（docs/16 Q2 相对阈值）：以确定性「产出潜力」为基准，
+    潜力 ≥2 且实际产出 < max(2, 0.3×潜力) 视为偏粗。
+    原 800 字符绝对阈值随块粒度变化会静默失效（长块恒真、细块恒假），故改相对式；
+    潜力估算见 chunker.estimate_output_potential（散文段落含 字符/500 保守下限）。"""
+    est = estimate_output_potential(chunk_text)
+    if est < 2:
+        return False
+    return len(produced) < max(2, math.ceil(0.3 * est))
+
+
+def _is_too_fine(chunk_text: str, produced: list) -> bool:
+    """过度拆分判定（docs/16 Q2）：短文本产出远超潜力（>2×）视为过度拆分。"""
+    if len(chunk_text) >= 400:
+        return False
+    est = estimate_output_potential(chunk_text)
+    if est <= 0:
+        return False
+    return len(produced) > 2 * est
 
 
 def _requirement_fp(document_id: int, module: str, title: str) -> str:
@@ -136,6 +151,7 @@ def _record_checkpoint(
     row.document_id = document.id
     row.document_version_id = version.id
     row.section = chunk.section or ""
+    row.chunk_fp = chunk_fingerprint(chunk.text)
     row.status = status
     if result_obj is not None:
         row.result = result_obj.model_dump()
@@ -348,6 +364,7 @@ def analyze_document(
             and checkpoint.status == "succeeded"
             and checkpoint.result
             and checkpoint.document_version_id == version.id
+            and checkpoint.chunk_fp == chunk_fingerprint(chunk.text)
         ):
             try:
                 result = RequirementExtractionResult.model_validate(checkpoint.result)
@@ -455,7 +472,7 @@ def analyze_document(
                     "message": "分块文本较长但拆解粒度偏粗，可能遗漏业务点，请人工确认",
                 }
             )
-        elif len(chunk.text) < 200 and len(produced) > 8:
+        elif _is_too_fine(chunk.text, produced):
             stats["quality_warnings"].append(
                 {
                     "index": chunk.index,

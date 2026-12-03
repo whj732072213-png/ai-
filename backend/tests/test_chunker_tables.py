@@ -168,7 +168,9 @@ def test_docx_front_matter_and_toc_skipped():
     assert cap_chunks[0].section == "1　文档说明"
 
 
-def test_docx_section_change_forces_chunk_boundary():
+def test_docx_small_sections_merge_with_heading_prefix():
+    # docs/16 第 2 步：不再「每章节必切」；产出预算内的小章节合并为一块，
+    # 跨章节合并时正文前补章节标题，chunk.section 记首节。
     parsed = {
         "ordered_blocks": [
             {"type": "paragraph", "text": "1　组织", "style": "Heading 1"},
@@ -178,11 +180,28 @@ def test_docx_section_change_forces_chunk_boundary():
         ]
     }
     chunks = chunk_document(parsed, "docx")
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk.section == "1　组织"
+    assert "甲" * 50 in chunk.text and "乙" * 50 in chunk.text
+    # 合并进来的章节标题出现在正文中，模型可见归属
+    assert "2　员工" in chunk.text
+
+
+def test_docx_output_budget_splits_table_groups():
+    # 大表格组按产出预算独立成块（MAX_TABLE_ROWS=30 预切 + est 定界），不与其他内容挤压
+    rows = [["编号", "内容"]] + [[f"E-{i:02d}", "x"] for i in range(1, 61)]
+    parsed = {
+        "ordered_blocks": [
+            {"type": "paragraph", "text": "1　异常场景", "style": "Heading 1"},
+            {"type": "paragraph", "text": "表16　异常场景清单", "style": "TableCaption"},
+            {"type": "table", "rows": rows},
+        ]
+    }
+    chunks = chunk_document(parsed, "docx")
     assert len(chunks) >= 2
-    assert any(c.section == "1　组织" and "甲" * 50 in c.text for c in chunks)
-    assert any(c.section == "2　员工" and "乙" * 50 in c.text for c in chunks)
-    # 同一块不能跨两个章节
-    assert not any("甲" * 50 in c.text and "乙" * 50 in c.text for c in chunks)
+    table_chunks = [c for c in chunks if "| 编号 | 内容 |" in c.text]
+    assert all("表16　异常场景清单" in c.text for c in table_chunks)
 
 
 def test_docx_long_table_caption_repeated_across_table_chunks():

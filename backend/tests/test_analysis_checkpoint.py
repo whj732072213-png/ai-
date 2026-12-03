@@ -8,7 +8,7 @@ import app.models  # noqa: F401
 from app.core.db import Base
 from app.ingest.service import ingest_document
 from app.models import AiJob, AnalysisChunkCheckpoint, DocumentVersion, Requirement
-from app.requirement.chunker import chunk_document
+from app.requirement.chunker import chunk_document, chunk_fingerprint
 from app.requirement.extractor import ExtractedRequirement, RequirementExtractionResult
 from app.requirement.service import analyze_document, recover_stalled_jobs
 
@@ -76,12 +76,14 @@ def _add_checkpoint(db, job, document, chunk_index, status, result=None):
         .order_by(DocumentVersion.version.desc())
         .first()
     )
+    chunks = chunk_document(version.parsed or {}, document.doc_type or "")
     db.add(
         AnalysisChunkCheckpoint(
             job_id=job.id,
             document_id=document.id,
             document_version_id=version.id,
             chunk_index=chunk_index,
+            chunk_fp=chunk_fingerprint(chunks[chunk_index].text),
             status=status,
             result=result.model_dump() if result is not None else None,
             updated_at=datetime.utcnow(),
@@ -227,6 +229,27 @@ def test_stalled_ignores_alive_thread():
 
     db.expire_all()
     assert routes_mod._job_is_stalled(db.get(AiJob, job.id)) is True
+
+
+def test_resume_does_not_reuse_mismatched_chunk_fingerprint(monkeypatch):
+    """docs/16 第 2 步：检查点复用前校验块内容指纹，指纹不匹配不得复用。"""
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD_MULTI)
+    job = _make_job(db, document)
+    _add_checkpoint(db, job, document, 0, "succeeded", _canned(0))
+    row = db.query(AnalysisChunkCheckpoint).filter_by(job_id=job.id, chunk_index=0).first()
+    row.chunk_fp = "deadbeef0000"
+    db.commit()
+
+    calls = []
+
+    def fake(chunk, **kwargs):
+        calls.append(chunk.index)
+        return _canned(chunk.index)
+
+    monkeypatch.setattr("app.requirement.service.extract_from_chunk", fake)
+    analyze_document(db, document, job_id=job.id)
+    assert 0 in calls
 
 
 def test_resume_does_not_reuse_other_version_checkpoint(monkeypatch):
