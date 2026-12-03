@@ -121,13 +121,24 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
     clarifications: list[str] = []
 
     has_explicit_rule = any(rule.is_explicit and not rule.needs_confirmation for rule in rules)
-    has_requirement_evidence = (
+    requirement_evidence_rows = (
         db.query(Evidence)
         .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id)
-        .first()
-        is not None
+        .all()
     )
+    has_requirement_evidence = bool(requirement_evidence_rows)
     if requirement.description and (has_explicit_rule or has_requirement_evidence):
+        # docs/17 阶段一：泛化主流程点只承载需求级证据，不声明覆盖任何具体规则
+        # （rule_refs=[] 防止"一个主流程点让全部规则显示已覆盖"的虚假覆盖）。
+        requirement_evidence = [
+            {
+                "quote": item.quote,
+                "section": item.section or "",
+                "page": item.page,
+                "paragraph": item.paragraph,
+            }
+            for item in requirement_evidence_rows
+        ]
         points.append(
             _build(
                 requirement,
@@ -137,7 +148,8 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
                 expected=requirement.description,
                 description=f"正常业务主流程：{requirement.title}",
                 reasoning_type="explicit" if has_requirement_evidence else "inferred",
-                rule_refs=_all_rule_refs(rules),
+                rule_refs=[],
+                evidence=requirement_evidence,
             )
         )
     else:
@@ -247,10 +259,8 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
                     {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
                 )
                 break
-        if not refs and rules:
-            # 需求级规则通常 1~3 条：未精确命中时关联全部需求规则，保证可追溯；
-            # 精确命中时只关联命中的规则，避免过度声明覆盖。
-            refs = _all_rule_refs(rules)
+        # docs/17 阶段一：LLM 未精确命中任何规则时保持空关联，不得兜底全关联
+        # （否则一个不相关的 LLM 点会虚报覆盖全部规则）。
         points.append(
             {
                 "api_spec_id": None,
@@ -339,6 +349,7 @@ def regenerate_for_requirement(
 
     # B2 生成前覆盖规划：以当前有效测试点为基线计算「规则×维度」缺口，
     # 注入 LLM 生成提示，生成后同算法回算对照（不落新表、不阻断生成）。
+    # docs/17 阶段一：覆盖三态——已验证（关联+规则级证据）/ 未验证关联 / 未覆盖。
     valid_rules = [rule for rule in rules if not rule.needs_confirmation]
     existing_points = (
         db.query(TestPoint)
@@ -349,8 +360,25 @@ def regenerate_for_requirement(
         )
         .all()
     )
-    plan = coverage_plan.build_coverage_plan(requirement, valid_rules, existing_points)
-    stats["coverage_plan"] = {"gap_count": plan["gap_count"], "rules_total": plan["rules_total"]}
+    evidence_rule_ids: set[int] = set()
+    if valid_rules:
+        evidence_rule_ids = {
+            row.target_id
+            for row in db.query(Evidence)
+            .filter(
+                Evidence.target_type == "business_rule",
+                Evidence.target_id.in_([rule.id for rule in valid_rules]),
+            )
+            .all()
+        }
+    plan = coverage_plan.build_coverage_plan(
+        requirement, valid_rules, existing_points, evidence_rule_ids=evidence_rule_ids
+    )
+    stats["coverage_plan"] = {
+        "gap_count": plan["gap_count"],
+        "rules_total": plan["rules_total"],
+        "unverified_count": plan["unverified_count"],
+    }
 
     candidates, clarifications = _template_points(db, requirement, rules)
     stats["clarifications"] = clarifications
@@ -387,7 +415,9 @@ def regenerate_for_requirement(
     _apply_conflict_boundary(candidates, rules)
 
     # B2 生成后对照：缺口在候选点中的解决情况（同算法、同口径）
-    unresolved = coverage_plan.unresolved_after_generation(plan, valid_rules, candidates)
+    unresolved = coverage_plan.unresolved_after_generation(
+        plan, valid_rules, candidates, evidence_rule_ids=evidence_rule_ids
+    )
     stats["coverage_plan"].update(
         {
             "resolved_count": max(0, plan["gap_count"] - len(unresolved)),

@@ -217,7 +217,7 @@ def _case_row(
     covered_rule_ids: set[int] | None = None,
 ) -> dict:
     # A2：rule_refs 与 covered_rules 同源——用例覆盖了哪些规则就写哪些 rule_id；
-    # LLM 未给出 covered_rules（空）时兜底保留全部关联规则，保证可追溯不降级。
+    # docs/17 阶段一：LLM 未给出 covered_rules（空）时保持空关联，不得兜底全关联（虚假覆盖）。
     if covered_rule_ids:
         refs = [
             {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
@@ -225,10 +225,7 @@ def _case_row(
             if rule.id in covered_rule_ids
         ]
     else:
-        refs = [
-            {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
-            for rule in rules
-        ]
+        refs = []
     reasoning = "explicit" if refs and not case.needs_confirmation else "inferred" if not case.needs_confirmation else "unknown"
     quality_issues = _validate_case(case)
     domain = _detect_domain(requirement_text, point.title, point.module_name or "")

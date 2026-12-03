@@ -84,54 +84,96 @@ def covered_dimensions_of_rule(points: Iterable, rule_id: int) -> set[str]:
     return dims
 
 
-def build_coverage_plan(requirement, rules: list, existing_points: list) -> dict:
-    """生成前缺口清单（rules 应为非失效、非待确认规则；existing_points 为当前有效测试点）。"""
+def build_coverage_plan(requirement, rules: list, existing_points: list, *, evidence_rule_ids: set[int] | None = None) -> dict:
+    """生成前缺口清单（rules 应为非失效、非待确认规则；existing_points 为当前有效测试点）。
+
+    docs/17 阶段一（三态口径）：
+    - 已验证覆盖 verified = 关联 + 规则级有效证据（rule.id ∈ evidence_rule_ids）；
+    - 未验证关联 unverified = 有关联点但规则无证据，**不得消除缺口**，另行列「待验证」；
+    - 未覆盖 missing = 未经验证覆盖的建议维度（无关联，或关联但未验证）。
+    """
+    evidence_ids = evidence_rule_ids or set()
     gaps: list[dict] = []
     for rule in rules:
         suggested = suggested_dimensions(rule)
         covered = covered_dimensions_of_rule(existing_points, rule.id)
-        missing = [dim for dim in suggested if dim not in covered]
-        if missing:
+        verified = covered if rule.id in evidence_ids else set()
+        missing = [dim for dim in suggested if dim not in verified]
+        unverified = [dim for dim in suggested if dim in covered and dim not in verified]
+        if missing or unverified:
             gaps.append(
                 {
                     "rule_id": rule.id,
                     "rule_name": rule.name,
                     "suggested_dimensions": suggested,
                     "covered_dimensions": sorted(covered),
+                    "verified_dimensions": sorted(verified),
                     "missing_dimensions": missing,
+                    "unverified_dimensions": unverified,
                 }
             )
-    return {"rules_total": len(rules), "gap_count": len(gaps), "gaps": gaps}
+    return {
+        "rules_total": len(rules),
+        "gap_count": len(gaps),
+        "gaps": gaps,
+        "unverified_count": sum(1 for gap in gaps if gap["unverified_dimensions"]),
+    }
 
 
 def coverage_hint_text(plan: dict) -> str:
-    """把缺口清单转成注入 LLM 提示的简短文本（空缺口返回空串）。"""
+    """把缺口清单转成注入 LLM 提示的简短文本（空缺口返回空串）。
+
+    只把「无关联测试点」的维度提示生成；「未验证关联」维度已有测试点，提示勿重复生成。
+    """
     gaps = plan.get("gaps") or []
     if not gaps:
         return ""
     lines = ["覆盖规划缺口（优先补齐下列维度；已有维度的测试点不要重复生成）："]
+    unverified_lines: list[str] = []
     for gap in gaps[:GAP_HINT_CAP]:
-        lines.append(f"- 规则「{gap['rule_name']}」缺少维度：{'、'.join(gap['missing_dimensions'])}")
+        unverified = set(gap.get("unverified_dimensions") or [])
+        generate_dims = [dim for dim in (gap.get("missing_dimensions") or []) if dim not in unverified]
+        if generate_dims:
+            lines.append(f"- 规则「{gap['rule_name']}」缺少维度：{'、'.join(generate_dims)}")
+        if unverified:
+            unverified_lines.append(
+                f"- 规则「{gap['rule_name']}」已有测试点但规则证据未验证的维度：{'、'.join(sorted(unverified))}"
+            )
+    if unverified_lines:
+        lines.append("以下维度已有关联测试点但规则证据未验证（勿重复生成；规则证据确认后自动转为已验证）：")
+        lines.extend(unverified_lines[:GAP_HINT_CAP])
     if len(gaps) > GAP_HINT_CAP:
         lines.append(f"- …共 {plan.get('gap_count')} 项缺口")
     return "\n".join(lines)
 
 
-def unresolved_after_generation(plan: dict, rules: list, candidates: list[dict]) -> list[dict]:
-    """生成后对照：缺口规则中仍未被候选点（rule_refs+category）覆盖维度的清单。"""
+def unresolved_after_generation(
+    plan: dict,
+    rules: list,
+    candidates: list[dict],
+    *,
+    evidence_rule_ids: set[int] | None = None,
+) -> list[dict]:
+    """生成后对照（docs/17 三态口径）：缺口规则中仍未被「验证覆盖」维度的清单；
+    未验证关联（有关联无证据）不得视为已解决，随条目以 unverified_dimensions 呈现。"""
+    evidence_ids = evidence_rule_ids or set()
     rules_by_id = {rule.id: rule for rule in rules}
     unresolved: list[dict] = []
     for gap in plan.get("gaps") or []:
         rule_id = gap["rule_id"]
         covered = covered_dimensions_of_rule(candidates, rule_id)
-        missing = [dim for dim in gap["missing_dimensions"] if dim not in covered]
-        if missing:
+        verified = covered if rule_id in evidence_ids else set()
+        suggested = gap.get("suggested_dimensions") or []
+        missing = [dim for dim in suggested if dim not in verified]
+        unverified = [dim for dim in suggested if dim in covered and dim not in verified]
+        if missing or unverified:
             matched = rules_by_id.get(rule_id)
             unresolved.append(
                 {
                     "rule_id": rule_id,
                     "rule_name": matched.name if matched is not None else gap["rule_name"],
                     "missing_dimensions": missing,
+                    "unverified_dimensions": unverified,
                 }
             )
     return unresolved

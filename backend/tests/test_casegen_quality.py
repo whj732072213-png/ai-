@@ -191,6 +191,7 @@ def test_tc005_rule_refs_and_reasoning_saved(monkeypatch):
                     steps=["提交请假申请，时长 4 天", "主管审批通过"],
                     test_data={"days": 4, "applicant": "张三"},
                     expected_result="申请状态为 HR 待审批",
+                    covered_rules=["请假超过三天需二次审批"],
                 )
             ]
         ), False

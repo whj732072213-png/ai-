@@ -44,6 +44,9 @@ REQUIREMENTS_JSON = json.dumps(
                         "is_explicit": True,
                         "needs_confirmation": False,
                         "reasoning_type": "explicit",
+                        "evidence": [
+                            {"quote": "审批通过后才能创建员工账号", "section": "需求说明", "page": None, "paragraph": None}
+                        ],
                     },
                     {
                         "name": "每人只能提交一次有效申请",
@@ -52,6 +55,9 @@ REQUIREMENTS_JSON = json.dumps(
                         "is_explicit": True,
                         "needs_confirmation": False,
                         "reasoning_type": "explicit",
+                        "evidence": [
+                            {"quote": "重复提交会被拒绝", "section": "需求说明", "page": None, "paragraph": None}
+                        ],
                     },
                 ],
                 "evidence": [

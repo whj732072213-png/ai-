@@ -222,6 +222,50 @@ def test_a2_covered_rule_refs_subset_and_uncovered_rule_ids(monkeypatch):
     assert uncovered["rules"] == ["请假上限五天"]
 
 
+def test_empty_covered_rules_no_blanket_refs(monkeypatch):
+    """docs/17 验收③：模型返回空规则覆盖时不得兜底全关联（虚假覆盖）。"""
+    def fake_call(system, user, schema, **kwargs):
+        return FunctionalCaseResult(
+            cases=[
+                FunctionalCase(
+                    title="请假正常提交成功",
+                    steps=["填写请假单", "提交申请"],
+                    expected_result="提交成功进入待审批",
+                    covered_rules=[],
+                )
+            ]
+        ), False
+
+    monkeypatch.setattr("app.casegen.functional.call_structured", fake_call)
+    db = _session()
+    requirement = Requirement(document_id=1, module_name="考勤", title="请假管理", fingerprint="req-empty")
+    db.add(requirement)
+    db.flush()
+    rule_a = BusinessRule(
+        requirement_id=requirement.id, name="请假需提前一天", description="提前一天提交",
+        is_explicit=True, fingerprint="fp-ea",
+    )
+    db.add(rule_a)
+    db.flush()
+    point = TestPoint(
+        requirement_id=requirement.id, module_name="考勤", title="请假申请",
+        source="requirement", category="positive", priority="P1",
+        rule_refs=[{"rule_id": rule_a.id, "name": rule_a.name, "explicit": True}],
+        fingerprint="point-empty",
+    )
+    db.add(point)
+    db.commit()
+
+    stats = generate_cases_for_points(db, [point.id])
+    case = db.query(TestCase).filter(TestCase.test_point_id == point.id).first()
+    assert case is not None
+    assert case.rule_refs == [], "空覆盖不得兜底全关联"
+    assert case.reasoning_type != "explicit"
+    assert stats["rules_total"] == 1 and stats["rules_covered"] == 0
+    assert len(stats["uncovered_rules"]) == 1
+    assert stats["uncovered_rules"][0]["rule_ids"] == [rule_a.id]
+
+
 def test_c2_conditional_expected_marks_needs_review(monkeypatch):
     """C2：条件式预期（若A则X若B则Y）必须待复核，不得以 draft 落库。"""
     def fake_call(system, user, schema, **kwargs):

@@ -56,6 +56,7 @@ def _canned():
                         is_explicit=True,
                         needs_confirmation=False,
                         reasoning_type="explicit",
+                        evidence=[ExtractedEvidence(quote="审批通过后才能创建员工账号", section="员工管理")],
                     )
                 ],
                 evidence=[ExtractedEvidence(quote="审批通过后才能创建员工账号", section="员工管理")],
@@ -134,6 +135,107 @@ def test_invalid_evidence_downgrades(monkeypatch):
     requirement = db.query(Requirement).first()
     assert requirement.reasoning_type == "inferred"
     assert requirement.review_status == "needs_review"
+
+
+# ---------------------------------------------------------------- docs/17 阶段一：规则证据链
+
+def test_rule_evidence_persisted_as_business_rule(monkeypatch):
+    """规则携带合法引文 → 写入 target_type='business_rule' 证据，规则保持 explicit。"""
+    _patch(monkeypatch)
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD)
+    analyze_document(db, document)
+
+    rule = db.query(BusinessRule).first()
+    assert rule is not None
+    assert rule.is_explicit is True
+    assert rule.needs_confirmation is False
+    assert rule.reasoning_type == "explicit"
+    rows = (
+        db.query(Evidence)
+        .filter(Evidence.target_type == "business_rule", Evidence.target_id == rule.id)
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].quote == "审批通过后才能创建员工账号"
+    assert rows[0].document_id == document.id
+
+
+def test_rule_invalid_quote_downgraded_and_not_persisted(monkeypatch):
+    """规则引文不在原文 → 证据丢弃、is_explicit=False、needs_confirmation=True、reasoning 降级。"""
+    def fake(*args, **kwargs):
+        return RequirementExtractionResult(
+            requirements=[
+                ExtractedRequirement(
+                    module_name="员工管理",
+                    title="审批创建账号",
+                    reasoning_type="explicit",
+                    confidence=0.9,
+                    rules=[
+                        ExtractedRule(
+                            name="审批通过后才能创建账号",
+                            description="未审批通过不得创建账号",
+                            rule_type="state",
+                            is_explicit=True,
+                            needs_confirmation=False,
+                            reasoning_type="explicit",
+                            evidence=[ExtractedEvidence(quote="这句不在原文里")],
+                        )
+                    ],
+                    evidence=[ExtractedEvidence(quote="审批通过后才能创建员工账号")],
+                )
+            ]
+        )
+
+    monkeypatch.setattr("app.requirement.service.extract_from_chunk", fake)
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD)
+    analyze_document(db, document)
+
+    rule = db.query(BusinessRule).first()
+    assert rule.is_explicit is False
+    assert rule.needs_confirmation is True
+    assert rule.reasoning_type == "inferred"
+    assert (
+        db.query(Evidence).filter(Evidence.target_type == "business_rule", Evidence.target_id == rule.id).count()
+        == 0
+    )
+
+
+def test_legacy_rule_without_evidence_field_conservative(monkeypatch):
+    """旧模型输出规则不带 evidence 字段 → 保守降级为待确认，不得假装有证据。"""
+    def fake(*args, **kwargs):
+        return RequirementExtractionResult(
+            requirements=[
+                ExtractedRequirement(
+                    module_name="员工管理",
+                    title="审批创建账号",
+                    reasoning_type="explicit",
+                    confidence=0.9,
+                    rules=[
+                        ExtractedRule(
+                            name="审批通过后才能创建账号",
+                            description="未审批通过不得创建账号",
+                            rule_type="state",
+                            is_explicit=True,
+                            needs_confirmation=False,
+                            reasoning_type="explicit",
+                        )
+                    ],
+                    evidence=[ExtractedEvidence(quote="审批通过后才能创建员工账号")],
+                )
+            ]
+        )
+
+    monkeypatch.setattr("app.requirement.service.extract_from_chunk", fake)
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD)
+    analyze_document(db, document)
+
+    rule = db.query(BusinessRule).first()
+    assert rule.is_explicit is False
+    assert rule.needs_confirmation is True
+    assert rule.reasoning_type == "inferred"
 
 
 def test_protected_requirement_not_overwritten(monkeypatch):

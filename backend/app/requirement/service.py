@@ -251,6 +251,7 @@ def analyze_document(
         "needs_review": 0,
         "rules": 0,
         "evidence": 0,
+        "rule_evidence": 0,
         "clarifications": 0,
         "errors": [],
         "quality_warnings": [],
@@ -1114,34 +1115,59 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             .filter(BusinessRule.requirement_id == row.id, BusinessRule.fingerprint == rule_fp)
             .first()
         )
-        explicit = bool(rule.is_explicit) and is_explicit_context
+        # docs/17 阶段一：规则级证据——复用 _quote_ok 逐字校验（与需求级证据同路径）；
+        # 无有效引文的规则不得标 explicit，降级为待确认（历史/旧模型输出同样保守处理）。
+        valid_rule_evidence = [item for item in (rule.evidence or []) if _quote_ok(item.quote, chunk.text)]
+        rule_reasoning = rule.reasoning_type
+        if rule_reasoning == "explicit" and not valid_rule_evidence:
+            rule_reasoning = "inferred"
+        explicit = bool(rule.is_explicit) and is_explicit_context and bool(valid_rule_evidence)
         needs_confirmation = bool(rule.needs_confirmation) or not explicit
         if rule_row is None:
-            db.add(
-                BusinessRule(
-                    project_id=document.project_id,
-                    requirement_id=row.id,
-                    name=rule.name,
-                    description=rule.description or "",
-                    rule_type=rule.rule_type or "business",
-                    is_explicit=explicit,
-                    needs_confirmation=needs_confirmation,
-                    reasoning_type=rule.reasoning_type,
-                    review_status="draft",
-                    fingerprint=rule_fp,
-                    analysis_revision=version.version,
-                    stale=False,
-                )
+            rule_row = BusinessRule(
+                project_id=document.project_id,
+                requirement_id=row.id,
+                name=rule.name,
+                description=rule.description or "",
+                rule_type=rule.rule_type or "business",
+                is_explicit=explicit,
+                needs_confirmation=needs_confirmation,
+                reasoning_type=rule_reasoning,
+                review_status="draft",
+                fingerprint=rule_fp,
+                analysis_revision=version.version,
+                stale=False,
             )
+            db.add(rule_row)
+            db.flush()
         else:
             rule_row.name = rule.name
             rule_row.description = rule.description or rule_row.description
             rule_row.rule_type = rule.rule_type or rule_row.rule_type
             rule_row.is_explicit = explicit
             rule_row.needs_confirmation = needs_confirmation
-            rule_row.reasoning_type = rule.reasoning_type
+            rule_row.reasoning_type = rule_reasoning
             rule_row.analysis_revision = version.version
             rule_row.stale = False
+        # 规则证据与需求证据同款 replace 模式：先清后写，证据随块重分析同步刷新
+        db.query(Evidence).filter(
+            Evidence.target_type == "business_rule", Evidence.target_id == rule_row.id
+        ).delete(synchronize_session=False)
+        for item in valid_rule_evidence:
+            db.add(
+                Evidence(
+                    project_id=document.project_id,
+                    document_id=document.id,
+                    document_version_id=version.id,
+                    target_type="business_rule",
+                    target_id=rule_row.id,
+                    section=item.section or chunk.section or "",
+                    page=item.page if item.page is not None else chunk.page,
+                    paragraph=item.paragraph if item.paragraph is not None else chunk.paragraph_start,
+                    quote=item.quote,
+                )
+            )
+            stats["rule_evidence"] = stats.get("rule_evidence", 0) + 1
         stats["rules"] += 1
     stats.setdefault("_touched_requirement_ids", []).append(row.id)
 

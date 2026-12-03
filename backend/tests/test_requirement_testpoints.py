@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 import app.models  # noqa: F401
 from app.core import llm_client
 from app.core.db import Base
-from app.models import BusinessRule, Requirement, RequirementTestPoint, TestPoint
+from app.models import BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
 from app.testpoint import requirement_rules
 from app.testpoint.requirement_rules import _llm_points, regenerate_for_requirement
 
@@ -224,8 +224,9 @@ def test_llm_inferred_point_links_rules_and_needs_review(monkeypatch):
     db = _session()
     requirement = _seed(db)
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
+    # 标题精确命中规则名 → 关联该规则（docs/17 阶段一后仅精确命中才关联，不再兜底全关联）
     content = (
-        '{"points": [{"title": "审批通过后创建账号", "priority": "P1", "category": "state", '
+        '{"points": [{"title": "审批通过后才能创建账号", "priority": "P1", "category": "state", '
         '"expected_behavior": "账号创建成功", "reasoning_type": "inferred"}]}'
     )
     _mock_llm(monkeypatch, content)
@@ -293,19 +294,77 @@ def test_conflict_boundary_reviews_negative_and_rejects_success():
     assert keep["review_status"] == "draft"
 
 
-# ---------------------------------------------------------------- B2 生成前覆盖规划
+# ---------------------------------------------------------------- B2 生成前覆盖规划（docs/17 三态口径）
 
 def test_b2_coverage_plan_before_and_after(monkeypatch):
+    """规则无规则级证据：关联维度为「未验证」，不消除缺口（docs/17 §3.5）。"""
     db = _session()
     requirement = _seed(db)
     stats = regenerate_for_requirement(db, requirement.id, use_llm=False)
     plan = stats["coverage_plan"]
     assert plan["rules_total"] == 1
     assert plan["gap_count"] == 1, "生成前应有 1 条规则缺口（positive+state）"
-    # 模板点补齐正向+状态维度后缺口应全部解决
-    assert plan["unresolved_count"] == 0
-    assert plan["resolved_count"] == plan["gap_count"]
-    assert plan["unresolved"] == []
+    # 模板点：状态点关联了规则，但规则无 business_rule 证据 → state 只是未验证关联，不得消除缺口
+    assert plan["unresolved_count"] == 1
+    entry = plan["unresolved"][0]
+    assert set(entry["missing_dimensions"]) == {"positive", "state"}
+    assert set(entry["unverified_dimensions"]) == {"state"}
+    assert plan["resolved_count"] == 0
+
+
+def test_b2_coverage_plan_rule_evidence_verifies_coverage():
+    """规则有规则级证据：关联维度进入「已验证」，仅真正无关联的维度保持缺口。"""
+    db = _session()
+    requirement = _seed(db)
+    rule = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).first()
+    db.add(
+        Evidence(
+            document_id=1,
+            target_type="business_rule",
+            target_id=rule.id,
+            quote="审批通过后才能创建账号",
+            section="需求说明",
+        )
+    )
+    db.commit()
+
+    stats = regenerate_for_requirement(db, requirement.id, use_llm=False)
+    plan = stats["coverage_plan"]
+    assert plan["gap_count"] == 1
+    assert plan["unresolved_count"] == 1
+    entry = plan["unresolved"][0]
+    assert entry["missing_dimensions"] == ["positive"], "state 已验证覆盖，仅 positive 无关联点"
+    assert entry["unverified_dimensions"] == []
+
+
+def test_template_positive_point_does_not_claim_all_rules():
+    """docs/17 验收④：泛化主流程点不得声明覆盖全部规则。"""
+    db = _session()
+    requirement = _seed(db)
+    regenerate_for_requirement(db, requirement.id, use_llm=False)
+    positive = [
+        point
+        for point in db.query(TestPoint).filter(TestPoint.requirement_id == requirement.id).all()
+        if point.title == requirement.title
+    ]
+    assert len(positive) == 1
+    assert positive[0].category == "positive"
+    assert positive[0].rule_refs == []
+
+
+def test_llm_unmatched_point_does_not_link_all_rules(monkeypatch):
+    """docs/17 验收③：LLM 点精确匹配失败时保持空关联，不得兜底全关联。"""
+    db = _session()
+    requirement = _seed(db)
+    rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
+    content = (
+        '{"points": [{"title": "与规则无关的某个场景", "priority": "P2", "category": "business", '
+        '"expected_behavior": "x", "reasoning_type": "inferred"}]}'
+    )
+    _mock_llm(monkeypatch, content)
+    points, status = _llm_points(requirement, rules)
+    assert status["status"] == "ok"
+    assert points[0]["rule_refs"] == []
 
 
 def test_b2_coverage_hint_injected_into_prompt(monkeypatch):

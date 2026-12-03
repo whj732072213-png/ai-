@@ -21,6 +21,8 @@ class ExtractedRule(BaseModel):
     is_explicit: bool = True
     needs_confirmation: bool = False
     reasoning_type: Literal["explicit", "inferred", "unknown"] = "explicit"
+    # docs/17 阶段一：规则级引文——与需求级证据同构，quote 必须逐字摘自块原文
+    evidence: list[ExtractedEvidence] = Field(default_factory=list)
 
 
 class ExtractedRequirement(BaseModel):

@@ -4,6 +4,23 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · docs/17 阶段一：规则证据链与虚假覆盖修复
+
+**修复（docs/17 阶段一，四阶段质量优化的第一环）**
+- **规则证据链**：`ExtractedRule` 增加 `evidence`；抽取 prompt 的 rules schema 加 evidence 与纪律；`_persist_requirement` 复用 `_quote_ok` 校验规则引文并写入 `target_type='business_rule'` 证据（replace 模式）；无有效引文的规则保守降级（`is_explicit=false + needs_confirmation=true + reasoning` explicit→inferred）。读取端（测试点 `_rule_evidence`、用例生成上下文、用例 `evidence` 字段）原本已存在，写入端补齐后「分析→测试点→用例」证据可追溯闭环。
+- **移除三处虚假覆盖兜底**：泛化主流程测试点 `rule_refs` 从全规则改为 `[]`（改挂需求级证据）；LLM 测试点精确匹配失败保持空关联；功能用例 `covered_rules` 为空保持空关联（`_case_row` 不再兜底全关联）。
+- **覆盖计划三态化**：`stats.coverage_plan` 区分已验证（关联+规则级证据）/ 未验证关联（有关联无证据，另列 `unverified_dimensions`、不消除缺口、生成提示勿重复）/ 未覆盖；调用方一次查询注入 `evidence_rule_ids`。
+
+**兼容性说明**
+- 无数据库迁移（`Evidence` 表复用 `target_type='business_rule'`）、无新端点、前端零改动；响应仅 `stats` 增字段（`coverage_plan.unverified_count`、`rule_evidence` 等，加性兼容）。
+- 抽取 prompt 文本变化 → `system_fp` 缓存键变化，旧抽取缓存自动不命中（无错配）；检查点 chunk_fp 不变，不触发生产库重分析。
+- 历史规则无规则级证据 → 覆盖计划标「未验证」，不假装有证据；`rules_covered` 等数字会诚实下降（预期语义变化，非退化）。
+- 既有测试断言按新语义更新（docs/17 需求语义变化）：`test_b2_coverage_plan_before_and_after`（未验证不消除缺口）、`test_llm_inferred_point_links_rules_and_needs_review`（精确命中口径）、`test_tc005`/`test_e2e_flows` 抽取 mock 补规则引文、`test_coverage_plan` 三处补 `evidence_rule_ids`。
+
+**基线**：pytest **508 passed**（498 + 10 新增）；前端 build 通过。
+
+---
+
 ## 2026-12-03 · 表格行直采判分裁决（不并入主链）+ P2-⑤ 不排期
 
 **裁决**
