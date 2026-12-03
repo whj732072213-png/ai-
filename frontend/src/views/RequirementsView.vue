@@ -14,6 +14,12 @@
         <el-option label="已通过" value="approved" />
         <el-option label="已驳回" value="rejected" />
       </el-select>
+      <el-button
+        :type="reviewStatus === 'needs_review' ? 'warning' : 'default'"
+        @click="togglePendingOnly"
+      >
+        {{ reviewStatus === 'needs_review' ? "仅看待复核 ✓" : "仅看待复核" }}
+      </el-button>
       <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
         <el-option label="仅已失效" :value="1" />
         <el-option label="仅有效" :value="0" />
@@ -27,6 +33,11 @@
       <el-button size="small" :disabled="selection.length === 0" @click="bulkReview('reject')">批量驳回</el-button>
       <el-button size="small" type="danger" :disabled="selection.length === 0" @click="bulkRemove">批量删除</el-button>
       <span class="muted">已选 {{ selection.length }} 条</span>
+    </div>
+    <div v-if="reviewStatus === 'needs_review'" class="toolbar" style="margin: 4px 0">
+      <span class="muted">
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+      </span>
     </div>
 
     <el-alert v-if="analyzeMessage" :title="analyzeMessage" type="info" show-icon :closable="true" style="margin-bottom: 12px" />
@@ -84,10 +95,16 @@
         </template>
       </el-table-column>
       <el-table-column prop="document_name" label="来源文档" min-width="110" show-overflow-tooltip />
-      <el-table-column label="依据" width="90">
+      <el-table-column label="可信度" width="110">
         <template #default="{ row }">
-          <el-tooltip :content="reasoningHint(row.reasoning_type)" placement="top">
-            <el-tag size="small" :type="reasoningTagType(row.reasoning_type)">{{ reasoningLabel(row.reasoning_type) }}</el-tag>
+          <el-tooltip placement="top">
+            <template #content>
+              <div style="max-width: 320px">
+                <div>{{ credibilityLevel(row).hint }}</div>
+                <div class="muted" style="margin-top: 4px">下一步：{{ credibilityLevel(row).action }}</div>
+              </div>
+            </template>
+            <el-tag size="small" :type="credibilityLevel(row).type">{{ credibilityLevel(row).label }}</el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -339,6 +356,7 @@ import {
 } from "@/api/requirements";
 import {
   clarificationReasonText,
+  credibilityLevel,
   reasoningHint,
   reasoningLabel,
   reasoningTagType,
@@ -356,8 +374,9 @@ const projects = ref<Project[]>([]);
 const documents = ref<DocumentItem[]>([]);
 const projectId = ref<number | null>(null);
 const documentId = ref<number | null>(null);
-const reviewStatus = ref(typeof route.query.review_status === "string" ? route.query.review_status : "");
-const staleFilter = ref<number | null>(null);
+const reviewStatus = ref(
+  typeof route.query.review_status === "string" ? route.query.review_status : "needs_review",
+);const staleFilter = ref<number | null>(null);
 const requirements = ref<Requirement[]>([]);
 const requirementPage = ref(1);
 const requirementPageSize = ref(20);
@@ -482,8 +501,27 @@ function goTestcases(row: Requirement) {
   router.push({ path: "/testcases", query: downstreamQuery(row) });
 }
 
+/** docs/17 体验优化 B：生成前预期管理——会话内首次生成时说明「LLM 产出需人工复核」的机制 */
+let genExpectationShown = false;
+
+async function ensureGenerationExpectation() {
+  if (genExpectationShown) return;
+  try {
+    await ElMessageBox.confirm(
+      "AI 将调用大模型生成内容：无原文依据 / 推断的内容会被标记为「待复核」，需人工确认后才建议批量通过。生成结果不会自动改变需求审核状态。",
+      "生成前说明",
+      { type: "info", confirmButtonText: "继续生成", cancelButtonText: "取消" },
+    );
+    genExpectationShown = true;
+  } catch {
+    throw new Error("cancelled");
+  }
+}
+
 async function generatePointsForRequirement(row: Requirement) {
   if (row.stale || row.review_status === "needs_review" || generatingPointId.value !== null) return;
+  await ensureGenerationExpectation().catch(() => null);
+  if (!genExpectationShown) return;
   if ((row.testpoint_count ?? 0) > 0) {
     // 已有测试点时不再直接重跑：二次确认，避免重复点击无感覆盖/重复消耗 LLM
     try {
@@ -621,6 +659,8 @@ async function bulkGeneratePoints() {
     ElMessage.warning(`一次最多生成 ${BULK_POINTS_LIMIT} 个需求的测试点，请减少选择`);
     return;
   }
+  await ensureGenerationExpectation().catch(() => null);
+  if (!genExpectationShown) return;
   const withPoints = selection.value.filter((item) => (item.testpoint_count ?? 0) > 0);
   if (withPoints.length > 0) {
     // 与单条一致：已有测试点时二次确认，避免重复点击无感覆盖/重复消耗 LLM
@@ -693,6 +733,11 @@ async function loadDocuments() {
 
 // 列表请求序号：并发请求乱序返回时丢弃过期响应，避免旧结果覆盖新结果
 let requirementsReqSeq = 0;
+
+/** docs/17 体验优化 B：默认减负视图——一键切换「仅看待复核 / 全部」 */
+function togglePendingOnly() {
+  reviewStatus.value = reviewStatus.value === "needs_review" ? "" : "needs_review";
+}
 
 async function loadRequirements() {
   const seq = ++requirementsReqSeq;

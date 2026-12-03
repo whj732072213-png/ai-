@@ -125,6 +125,66 @@ export function reasoningHint(value: string): string {
   return REASONING_HINT[value] || "未知依据类型";
 }
 
+/** docs/17 体验优化 A：统一「可信度」分层（合并依据 + 待复核 + 失效，一行看穿 AI 产出可信度）。 */
+export interface CredibilityLevel {
+  label: string;
+  type: "success" | "warning" | "danger" | "info";
+  hint: string;
+  action: string;
+}
+
+export function credibilityLevel(row: {
+  stale?: boolean;
+  review_status?: string;
+  status?: string;
+  reasoning_type?: string;
+  review_reason?: string | null;
+}): CredibilityLevel {
+  if (row.stale) {
+    return {
+      label: "已失效",
+      type: "info",
+      hint: "依据已变更或需求已合并，需人工确认",
+      action: "重新生成可复活；不再参与执行与导出",
+    };
+  }
+  const reviewStatus = row.review_status ?? row.status ?? "";
+  if (reviewStatus === "needs_review") {
+    const reason = reviewReasonLabel(row.review_reason);
+    return {
+      label: "待复核",
+      type: "warning",
+      hint: reason && reason !== "待复核" ? `待复核原因：${reason}` : "AI 标注需人工确认（依据不足/推断/覆盖不足等）",
+      action: "打开详情复核，或批量通过/驳回",
+    };
+  }
+  if (row.reasoning_type === "unknown") {
+    return {
+      label: "未知依据",
+      type: "danger",
+      hint: "模型未能说明推导依据",
+      action: "建议驳回或补充需求信息后重新生成",
+    };
+  }
+  if (row.reasoning_type === "inferred") {
+    return {
+      label: "推断",
+      type: "warning",
+      hint: "AI 推断场景，原文无明确依据",
+      action: "复核确认后再通过",
+    };
+  }
+  if (row.reasoning_type === "explicit") {
+    return {
+      label: "明确",
+      type: "success",
+      hint: "原文有明确依据，可直接复核",
+      action: "复核通过后锁定，不再被重新生成覆盖",
+    };
+  }
+  return { label: "未标注", type: "info", hint: "尚未生成或历史数据未标注依据", action: "重新生成可补齐依据" };
+}
+
 export function sourceLabel(value: string): string {
   return lookup(SOURCE_MAP, value).label;
 }

@@ -20,6 +20,9 @@
         <el-option label="已驳回" value="rejected" />
         <el-option label="已生成" value="generated" />
       </el-select>
+      <el-button :type="status === 'needs_review' ? 'warning' : 'default'" @click="togglePendingOnly">
+        {{ status === "needs_review" ? "仅看待复核 ✓" : "仅看待复核" }}
+      </el-button>
       <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
         <el-option label="仅已失效" :value="1" />
         <el-option label="仅有效" :value="0" />
@@ -38,6 +41,11 @@
       <el-button size="small" type="danger" :disabled="selection.length === 0" @click="bulkRemove">批量删除</el-button>
       <span class="muted">已选 {{ selection.length }} 条</span>
     </div>
+    <div v-if="status === 'needs_review'" class="toolbar" style="margin: 4px 0">
+      <span class="muted">
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+      </span>
+    </div>
 
     <el-table :data="cases" v-loading="loading" size="small" @selection-change="(rows: any[]) => (selection = rows)">
       <el-table-column type="selection" width="44" />
@@ -53,6 +61,19 @@
       </el-table-column>
       <el-table-column prop="module_name" label="模块" width="110" />
       <el-table-column prop="level" label="优先级" width="70" />
+      <el-table-column label="可信度" width="100">
+        <template #default="{ row }">
+          <el-tooltip placement="top">
+            <template #content>
+              <div style="max-width: 320px">
+                <div>{{ credibilityLevel(row).hint }}</div>
+                <div class="muted" style="margin-top: 4px">下一步：{{ credibilityLevel(row).action }}</div>
+              </div>
+            </template>
+            <el-tag size="small" :type="credibilityLevel(row).type">{{ credibilityLevel(row).label }}</el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="审核" width="110">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.status)">{{ reviewLabel(row.status) }}</el-tag>
@@ -221,6 +242,7 @@ import {
 import {
   caseTypeLabel,
   changeSourceLabel,
+  credibilityLevel,
   reasoningHint,
   reasoningLabel,
   reasoningTagType,
@@ -247,7 +269,9 @@ function resolveCaseType(query: Record<string, unknown>): string {
 }
 
 const caseType = ref(resolveCaseType(route.query as Record<string, unknown>));
-const status = ref((route.query.status as string) || "");
+// 深链（test_point_id/requirement_id）时展示全部，避免刚生成的草稿被默认待复核筛选挡住
+const hasDeepLink = typeof route.query.test_point_id === "string" || typeof route.query.requirement_id === "string";
+const status = ref((route.query.status as string) || (hasDeepLink ? "" : "needs_review"));
 const staleFilter = ref<number | null>(null);
 const requirementId = ref<number | null>(route.query.requirement_id ? Number(route.query.requirement_id) : null);
 const testPointId = ref<number | null>(route.query.test_point_id ? Number(route.query.test_point_id) : null);
@@ -316,6 +340,11 @@ async function loadRequirements() {
 
 // 列表请求序号：并发请求乱序返回时，丢弃过期响应，避免旧结果覆盖新结果
 let casesReqSeq = 0;
+
+/** docs/17 体验优化 B：默认减负视图——一键切换「仅看待复核 / 全部」 */
+function togglePendingOnly() {
+  status.value = status.value === "needs_review" ? "" : "needs_review";
+}
 
 async function loadCases() {
   const seq = ++casesReqSeq;

@@ -25,6 +25,12 @@
         <el-option label="已生成" value="generated" />
       </el-select>
       <el-button
+        :type="reviewStatus === 'needs_review' ? 'warning' : 'default'"
+        @click="togglePendingOnly"
+      >
+        {{ reviewStatus === 'needs_review' ? "仅看待复核 ✓" : "仅看待复核" }}
+      </el-button>
+      <el-button
         type="primary"
         :disabled="selection.length === 0"
         :loading="generatingCases"
@@ -42,6 +48,11 @@
     <div class="toolbar">
       <el-button size="small" type="danger" :disabled="selection.length === 0" @click="bulkRemove">批量删除</el-button>
       <span class="muted">已选 {{ selection.length }} 条</span>
+    </div>
+    <div v-if="reviewStatus === 'needs_review'" class="toolbar" style="margin: 4px 0">
+      <span class="muted">
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+      </span>
     </div>
 
     <el-card v-if="caseJobId !== null && caseJobStatus === 'running'" shadow="never" style="margin-bottom: 12px">
@@ -70,6 +81,19 @@
         <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
       </el-table-column>
       <el-table-column prop="priority" label="优先级" width="80" />
+      <el-table-column label="可信度" width="100">
+        <template #default="{ row }">
+          <el-tooltip placement="top">
+            <template #content>
+              <div style="max-width: 320px">
+                <div>{{ credibilityLevel(row).hint }}</div>
+                <div class="muted" style="margin-top: 4px">下一步：{{ credibilityLevel(row).action }}</div>
+              </div>
+            </template>
+            <el-tag size="small" :type="credibilityLevel(row).type">{{ credibilityLevel(row).label }}</el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
       <el-table-column label="审核" width="140">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
@@ -214,6 +238,7 @@ import {
 } from "@/api/testpoints";
 import {
   categoryLabel,
+  credibilityLevel,
   reasoningLabel,
   reasoningTagType,
   reviewLabel,
@@ -230,7 +255,11 @@ const projects = ref<Project[]>([]);
 const requirements = ref<Requirement[]>([]);
 const projectId = ref<number | null>(null);
 const requirementIds = ref<number[]>([]);
-const reviewStatus = ref(typeof route.query.review_status === "string" ? route.query.review_status : "");
+// 深链（requirement_id/requirement_ids）时展示全部，避免刚生成的草稿被默认待复核筛选挡住
+const hasDeepLink = typeof route.query.requirement_id === "string" || typeof route.query.requirement_ids === "string";
+const reviewStatus = ref(
+  typeof route.query.review_status === "string" ? route.query.review_status : hasDeepLink ? "" : "needs_review",
+);
 const points = ref<TestPoint[]>([]);
 const selection = ref<TestPoint[]>([]);
 const page = ref(1);
@@ -481,6 +510,28 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
   }, 2000);
 }
 
+/** docs/17 体验优化 B：默认减负视图——一键切换「仅看待复核 / 全部」 */
+function togglePendingOnly() {
+  reviewStatus.value = reviewStatus.value === "needs_review" ? "" : "needs_review";
+}
+
+/** docs/17 体验优化 B：生成前预期管理——会话内首次生成时说明「LLM 产出需人工复核」的机制 */
+let genExpectationShown = false;
+
+async function ensureGenerationExpectation() {
+  if (genExpectationShown) return;
+  try {
+    await ElMessageBox.confirm(
+      "AI 将生成功能用例：无依据 / 推断 / 覆盖不足的用例会被标记为「待复核」，需人工确认后才建议批量通过。",
+      "生成前说明",
+      { type: "info", confirmButtonText: "继续生成", cancelButtonText: "取消" },
+    );
+    genExpectationShown = true;
+  } catch {
+    throw new Error("cancelled");
+  }
+}
+
 async function generateCases(ids?: number[]) {
   // 防重：生成任务可能持续数十秒，期间再次点击会重复提交（行内按钮原先无 loading，
   // 双击会起两个 job，test_case 无 (test_point_id, fingerprint) 唯一约束，存在重复落库风险）。
@@ -490,6 +541,8 @@ async function generateCases(ids?: number[]) {
   // 只有真正的 id 数组才采信，否则回落到当前勾选行。
   const target = Array.isArray(ids) ? ids : selection.value.map((item) => item.id);
   if (target.length === 0) return;
+  await ensureGenerationExpectation().catch(() => null);
+  if (!genExpectationShown) return;
   generatingCases.value = true;
   try {
     const result = await generateFunctionalCases(target);
