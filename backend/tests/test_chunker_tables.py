@@ -189,7 +189,7 @@ def test_docx_small_sections_merge_with_heading_prefix():
 
 
 def test_docx_output_budget_splits_table_groups():
-    # 大表格组按产出预算独立成块（MAX_TABLE_ROWS=30 预切 + est 定界），不与其他内容挤压
+    # 大表格组按产出预算独立成块（MAX_TABLE_ROWS=10/MAX_TABLE_CELLS=36 预切 + est 定界），不与其他内容挤压
     rows = [["编号", "内容"]] + [[f"E-{i:02d}", "x"] for i in range(1, 61)]
     parsed = {
         "ordered_blocks": [

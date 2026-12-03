@@ -30,7 +30,7 @@
 | 仓库根 | `/Users/wanghongjian/Documents/autotest-platform` |
 | 后端 | `backend/`（FastAPI + SQLAlchemy + Alembic；venv：`backend/.venv`） |
 | 前端 | `frontend/`（Vue3 + TS + Vite + Element Plus；构建产物 `frontend/dist`，被 8000/8011 共用） |
-| 数据库 | SQLite：生产 `backend/storage/autotest.db`；迁移 0001–0015 |
+| 数据库 | SQLite：生产 `backend/storage/autotest.db`；迁移 0001–0016 |
 | 鉴权 | **无**（单用户）；服务必须绑定 `127.0.0.1`，不得暴露局域网 |
 | 示例数据 | 项目「示例-商城」id=2（本次三页用）、「示例-人资」id=1 |
 | 三页 URL | `/requirements?project_id=2`、`/testpoints?project_id=2`、`/testcases?project_id=2&case_type=functional` |
