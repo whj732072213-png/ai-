@@ -14,6 +14,7 @@ export interface TestPoint {
   expected_behavior: string;
   review_status: string;
   review_reason?: string;
+  preconditions: string[];
   locked: boolean;
   manual_edited: boolean;
   stale?: boolean;

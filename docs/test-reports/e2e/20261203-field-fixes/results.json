@@ -1,0 +1,15 @@
+[
+  {
+    "id": "FIX-01",
+    "name": "需求列表下游列完整可见",
+    "status": "PASS",
+    "detail": {
+      "downRight": 1086,
+      "opLeft": 1089,
+      "downWidth": 130,
+      "cellText": "测试点 0  · 用例 0",
+      "scroll": 1133,
+      "evidence": "shots/FIX-01-requirements.png"
+    }
+  }
+]

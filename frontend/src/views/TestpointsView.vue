@@ -104,7 +104,10 @@
     <el-dialog v-model="editVisible" title="编辑测试点" width="560px">
       <el-form :model="editForm" label-width="90px">
         <el-form-item label="标题"><el-input v-model="editForm.title" /></el-form-item>
+        <el-form-item label="模块"><el-input v-model="editForm.module_name" /></el-form-item>
+        <el-form-item label="描述"><el-input v-model="editForm.description" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="预期行为"><el-input v-model="editForm.expected_behavior" type="textarea" :rows="2" /></el-form-item>
+        <el-form-item label="前置条件"><el-input v-model="editForm.preconditionsText" type="textarea" :rows="2" placeholder="每行一条" /></el-form-item>
         <el-form-item label="类型">
           <el-select v-model="editForm.category" filterable allow-create default-first-option style="width: 180px">
             <el-option label="正向" value="positive" />
@@ -142,7 +145,7 @@
 
     <el-drawer v-model="detailVisible" title="测试点详情" size="55%">
       <template v-if="detail">
-        <el-descriptions :column="2" border size="small" style="margin-bottom: 12px">
+        <el-descriptions :column="2" border size="small" label-width="100px" style="margin-bottom: 12px">
           <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
           <el-descriptions-item label="来源需求">{{ detail.requirement_title || "-" }}</el-descriptions-item>
           <el-descriptions-item label="模块">{{ detail.module_name || "-" }}</el-descriptions-item>
@@ -517,7 +520,7 @@ async function openDetail(row: TestPoint) {
 }
 
 function openEdit(row: TestPoint) {
-  editForm.value = { ...row };
+  editForm.value = { ...row, preconditionsText: (row.preconditions || []).join("\n") };
   editVisible.value = true;
 }
 
@@ -529,7 +532,10 @@ async function saveEdit() {
   try {
     await patchTestpoint(editForm.value.id, {
       title: editForm.value.title,
+      module_name: editForm.value.module_name,
+      description: editForm.value.description,
       expected_behavior: editForm.value.expected_behavior,
+      preconditions: (editForm.value.preconditionsText || "").split("\n").filter((line: string) => line.trim()),
       category: editForm.value.category,
       priority: editForm.value.priority,
       review_status: editForm.value.review_status,
@@ -576,7 +582,7 @@ async function bulk(action: "approve" | "reject") {
       return;
     }
     await bulkReviewTestpoints({ ids, action, reviewer: "ui", reason: action });
-    ElMessage.success(`已处理 ${ids.length} 条`);
+    ElMessage.success(`已${action === "approve" ? "通过" : "驳回"} ${ids.length} 条`);
     selection.value = [];
     await loadPoints();
   } catch {

@@ -26,7 +26,7 @@
       </el-select>
       <el-button @click="loadCases">刷新</el-button>
       <el-button @click="sampleVisible = true">随机抽验</el-button>
-      <el-button type="success" :loading="exporting" @click="exportExcel">导出 Excel</el-button>
+      <el-button type="success" :loading="exporting" @click="exportExcel">导出 Excel（已通过）</el-button>
       <el-tag v-if="testPointId" closable size="small" type="info" @close="clearTestPointFilter">
         仅测试点 #{{ testPointId }} 的用例
       </el-tag>
@@ -48,7 +48,7 @@
           <el-tag v-if="row.stale" size="small" type="info" style="margin-left: 6px">已失效</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="类型" width="100">
+      <el-table-column label="用例类型" width="100">
         <template #default="{ row }">{{ caseTypeLabel(row.case_type) }}</template>
       </el-table-column>
       <el-table-column prop="module_name" label="模块" width="110" />
@@ -61,7 +61,7 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="场景" width="100">
+      <el-table-column label="测试场景" width="100">
         <template #default="{ row }">{{ scenarioTypeLabel(row.scenario_type) }}</template>
       </el-table-column>
       <el-table-column prop="version" label="版本" width="60" />
@@ -99,6 +99,10 @@
           <el-descriptions-item label="待复核原因">{{ reviewReasonLabel(detail.review_reason) }}</el-descriptions-item>
           <el-descriptions-item label="审核状态">
             <el-tag size="small" :type="reviewTagType(detail.status)">{{ reviewLabel(detail.status) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="模块">{{ detail.module_name || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="保护状态">
+            {{ detail.locked ? "已锁定（重新生成不覆盖）" : detail.manual_edited ? "人工编辑" : "无" }}
           </el-descriptions-item>
         </el-descriptions>
 
@@ -476,7 +480,7 @@ async function bulk(action: "approve" | "reject") {
       return;
     }
     await bulkReviewTestcases({ ids, action, reviewer: "ui", reason: action });
-    ElMessage.success(`已处理 ${ids.length} 条`);
+    ElMessage.success(`已${action === "approve" ? "通过" : "驳回"} ${ids.length} 条`);
     selection.value = [];
     await loadCases();
   } catch {

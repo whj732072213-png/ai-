@@ -72,9 +72,9 @@
 
     <el-table :data="requirements" v-loading="loading" size="small" @selection-change="(rows: any[]) => (selection = rows)">
       <el-table-column type="selection" width="44" />
-      <el-table-column prop="id" label="ID" width="60" />
+      <el-table-column prop="id" label="ID" width="56" />
       <el-table-column prop="module_name" label="模块" width="120" />
-      <el-table-column prop="title" label="需求标题" min-width="200" show-overflow-tooltip>
+      <el-table-column prop="title" label="需求标题" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.title }}</span>
           <el-tag v-if="row.stale" size="small" type="info" style="margin-left: 6px">已失效</el-tag>
@@ -83,20 +83,20 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="document_name" label="来源文档" min-width="150" show-overflow-tooltip />
-      <el-table-column label="依据" width="110">
+      <el-table-column prop="document_name" label="来源文档" min-width="110" show-overflow-tooltip />
+      <el-table-column label="依据" width="90">
         <template #default="{ row }">
           <el-tooltip :content="reasoningHint(row.reasoning_type)" placement="top">
             <el-tag size="small" :type="reasoningTagType(row.reasoning_type)">{{ reasoningLabel(row.reasoning_type) }}</el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="110">
+      <el-table-column label="审核" width="100">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="下游" width="150">
+      <el-table-column label="下游" width="130">
         <template #header>
           <el-tooltip content="下游资产计数；点击数量可跳转查看，生成不会改变需求的审核状态" placement="top">
             <span>下游</span>
@@ -128,7 +128,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="priority" label="优先级" width="80" />
-      <el-table-column label="操作" width="320" fixed="right">
+      <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
@@ -287,8 +287,8 @@
               <el-button v-if="row.kind === 'duplicate' && row.reason?.startsWith('duplicate_of=')" link type="warning" @click="mergeDuplicate(row)">
                 合并到 {{ targetRequirementTitle(row) }}
               </el-button>
-              <el-button link type="primary" @click="resolve(row, 'resolved')">已解决</el-button>
-              <el-button link type="info" @click="resolve(row, 'closed')">忽略</el-button>
+              <el-button v-if="row.status === 'open'" link type="primary" @click="resolve(row, 'resolved')">已解决</el-button>
+              <el-button v-if="row.status === 'open'" link type="info" @click="resolve(row, 'closed')">忽略</el-button>
               <el-button v-if="row.status !== 'open'" link type="info" @click="resolve(row, 'open')">重新打开</el-button>
             </template>
           </el-table-column>

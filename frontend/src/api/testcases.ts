@@ -51,7 +51,7 @@ export function listCaseVersions(id: number) {
 }
 
 export function rollbackCase(id: number, version: number) {
-  return http.post(`/testcases/${id}/rollback`, { version, reason: "ui rollback" }) as unknown as Promise<Record<string, unknown>>;
+  return http.post(`/testcases/${id}/rollback`, { version, reason: `回滚到 v${version}` }) as unknown as Promise<Record<string, unknown>>;
 }
 
 export function patchTestcase(id: number, data: Record<string, unknown>) {
