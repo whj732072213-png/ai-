@@ -50,3 +50,11 @@ def test_pdf_table_section_is_page():
 
 def test_other_types_empty():
     assert extract_table_candidates({"sections": []}, "markdown") == []
+
+def test_business_table_with_create_caption_not_metadata():
+    from app.requirement.table_rows import is_metadata_row
+
+    # 表14 创建支付单字段说明 是业务表，不得按元数据排除（doc6 实证回归）
+    assert is_metadata_row("表14　创建支付单字段说明", "orderNo") is False
+    assert is_metadata_row("表2　文档修订记录", "V1.0") is True
+    assert is_metadata_row("", "编写人") is True
