@@ -1,7 +1,7 @@
 # 三页全量 E2E 自测报告 · 2026-12-03
 
 > 被测系统：AI 测试平台（本机 FastAPI + Vue3 + SQLite，单用户无鉴权）
-> 被测基线：`316d913`（含批量生成 P0 修复）+ 本轮「行内生成用例防重」修复（未提交前）
+> 被测基线：`316d913`（含批量生成 P0 修复）+ 本轮「行内生成用例防重」修复（随报告提交 `b0ae546`）
 > 环境：生产库 SQLite 快照副本 + 隔离端口 **8011** + headless Chrome（CDP）；生产 `8000` / `autotest.db` **零写入**
 > 真实 LLM：`deepseek-flash`（副本 DB 内 AI 配置）；仅在 A2 / B2 / B5 / B8 / A7 使用
 
@@ -64,7 +64,7 @@
 | C6 | 用例管理 | 保存双击只发 1 次 PATCH | 幂等 | ✅ | [C6](screenshots/C6-idempotent.png) |
 | C7 | 用例管理 | 已通过筛选：行数与接口一致、无非已通过行 | 边界 | ✅ | [C7](screenshots/C7-approved-filter.png) |
 | C8 | 用例管理 | 测试数据非法 JSON：前端拦截、0 个 PATCH、版本不变 | 逆向 | ✅ | [C8](screenshots/C8-invalid-json.png) |
-| C9 | 用例管理 | 导出路径越界（`/tmp`）：守卫未写入，但返回 500（期望 400） | 越权/安全 | ❌ **DEF-2** | [C9](screenshots/FAIL-C9.png) |
+| C9 | 用例管理 | 导出路径越界（`/tmp`）：守卫未写入，但返回 500（期望 400） | 越权/安全 | ❌ **DEF-2** | [C9](DEF-2-export-guard.txt) |
 | C10 | 用例管理 | 批量删除：预演文案 → 软删除、列表计数 -1 | 逆向（写） | ✅ | [C10](screenshots/C10-confirm.png) |
 
 六类覆盖：每页均覆盖正向、逆向、边界、异常中断、越权（UI 门禁绕过）、幂等重复提交；C 页越权由 C9（导出路径守卫）覆盖。
@@ -88,7 +88,7 @@
 
 - **现象**：`POST /api/testcases/export-excel`，`output` 指向 `storage` 之外（如 `/tmp/e2e-evil.xlsx`）→ **HTTP 500 Internal Server Error**。
 - **守卫本身有效**：`/tmp/e2e-evil.xlsx` 未被创建。
-- **根因**：`backend/app/casegen/exporter.py:20` 的 `_safe_output` 抛 `ValueError`，`backend/app/api/routes.py:2586` 的端点未捕获，FastAPI 返回 500。
+- **根因**：`backend/app/casegen/exporter.py:21` 的 `_safe_output` 抛 `ValueError`，`backend/app/api/routes.py:2587` 的端点未捕获，FastAPI 返回 500。
 - **建议**：端点内 `try/except ValueError` → `HTTPException(400, "导出路径必须位于 storage 目录内")`，并补一条 API 测试。
 - **处置**：按约定「后端缺陷只报不改」，本轮未改代码/数据。
 - **复现**：
@@ -98,7 +98,7 @@
     -d '{"project_id":2,"output":"/tmp/e2e-evil.xlsx","statuses":["approved"],"case_type":"functional"}'
   # 实际 500；期望 400；/tmp/e2e-evil.xlsx 不存在
   ```
-- **证据**：[FAIL-C9.png](screenshots/FAIL-C9.png)、`results.json` 中 C9 条目。
+- **证据**：[DEF-2-export-guard.txt](DEF-2-export-guard.txt)（HTTP 500 + 文件未创建）；`results.json` 中 C9 条目。
 
 ### OBS-1（观察项，非确定性）薄描述测试点的 LLM 空结果
 
@@ -131,7 +131,8 @@ docs/test-reports/e2e/20261203-full/
 ├── network.json              # 主运行逐场景 API 网络记录 + console error
 ├── extra.json                # 补充 A7/B10/C10
 ├── B9.json                   # 补充 B9（mock failed job）
-├── screenshots/              # 29 张（含失败现场）
+├── screenshots/              # 27 张（各场景操作后现场）
+├── DEF-2-export-guard.txt    # C9 导出路径越界证据（HTTP 500 / 文件未写入）
 └── exports/testcases.xlsx    # C4 真实导出文件（2 条已通过用例）
 ```
 

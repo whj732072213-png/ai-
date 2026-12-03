@@ -1,0 +1,10 @@
+# DEF-2 证据：导出路径越界返回 500（期望 400）
+# 时间: 2026-12-03 11:58:57 CST
+# 环境: 隔离副本库 + 127.0.0.1:8012
+
+$ curl -s -o /tmp/r.json -w "%{http_code}\\n" -X POST http://127.0.0.1:8012/api/testcases/export-excel -H "Content-Type: application/json" -d ...
+HTTP 500
+body:
+Internal Server Error
+$ ls -l /tmp/e2e-evil.xlsx
+ls: /tmp/e2e-evil.xlsx: No such file or directory
