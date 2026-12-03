@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     schemathesis_max_examples: int = 30
     analysis_stall_seconds: int = 120
     analyze_concurrency: int = 2
+    # docs/16 Q3：全局大纲确定性注入（默认关；开启后抽取 user 提示追加章节树+术语表，仅作上下文）
+    analysis_outline_enabled: bool = False
+    analysis_outline_max_chars: int = 800
     request_timeout: float = 30.0
     allow_private_networks: bool = False
     allure_results_dir: str = str(BACKEND_ROOT / "storage" / "allure-results")

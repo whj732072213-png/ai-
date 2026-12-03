@@ -4,6 +4,19 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · P2-② 全局大纲确定性注入（开关默认关）
+
+**新增**
+- `chunker.build_document_outline`：确定性生成文档全局大纲（docx/markdown 章节树 + 术语/缩略语表，≤800 字符），零 LLM 成本。
+- 抽取 user 提示可选注入「文档全局大纲（仅用于理解上下文，不得作为需求或证据来源）」；LLM 缓存键含大纲指纹。
+- 配置开关 `ATP_ANALYSIS_OUTLINE_ENABLED`（默认 false）、`ATP_ANALYSIS_OUTLINE_MAX_CHARS`（800）；开关切换时旧检查点整体失效并全量重抽。
+
+**兼容性说明**：默认关闭，现有行为不变；仅大纲非空时向抽取函数传参（不破坏既有调用签名）；无 DB/接口变化。
+
+**基线**：pytest **487 passed**（480+7 新增）；前端 build 通过。
+
+---
+
 ## 2026-12-03 · P2-① est 产出预估系数标定（job27 实证拟合）
 
 **修改**

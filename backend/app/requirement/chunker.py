@@ -109,6 +109,65 @@ def estimate_planned_output(text: str) -> int:
     return max(1, int(round(est)))
 
 
+_GLOSSARY_HINTS = ("术语", "缩略语", "缩写")
+
+
+def build_document_outline(parsed: dict, doc_type: str, *, max_chars: int = 800) -> str:
+    """确定性生成文档全局大纲（零 LLM，docs/16 Q3）：
+    docx/markdown 的章节树 + 术语/缩略语表（表题含关键词的表），供抽取 user 提示
+    注入「仅作上下文理解」段。其余格式返回空串（不注入）。超预算时优先保留章节树。
+    """
+    if not parsed or not max_chars:
+        return ""
+    headings: list[str] = []
+    glossary_parts: list[str] = []
+    if doc_type == "docx":
+        ordered = parsed.get("ordered_blocks")
+        if ordered:
+            pending_caption = ""
+            for block in ordered:
+                if block.get("type") == "table":
+                    cap = pending_caption
+                    pending_caption = ""
+                    if cap and any(key in cap for key in _GLOSSARY_HINTS):
+                        md = _table_to_markdown((block.get("rows") or [])[:7])
+                        glossary_parts.append(f"{cap}：{md}")
+                elif block.get("type") == "paragraph":
+                    style = (block.get("style") or "").lower()
+                    text = (block.get("text") or "").strip()
+                    if not text:
+                        continue
+                    if style.startswith("heading"):
+                        compact = re.sub(r"\s+", "", text)
+                        if compact not in {"目录", "目錄"} and compact.lower() not in {"toc", "contents"}:
+                            headings.append(text)
+                    elif style.startswith("tablecaption"):
+                        pending_caption = text
+        else:
+            for para in parsed.get("paragraphs") or []:
+                if (para.get("style") or "").lower().startswith("heading"):
+                    headings.append((para.get("text") or "").strip())
+    elif doc_type == "markdown":
+        headings = [(s.get("title") or "").strip() for s in parsed.get("sections") or []]
+    else:
+        return ""
+    headings = [h for h in headings if h]
+    if not headings and not glossary_parts:
+        return ""
+    pieces = []
+    if headings:
+        pieces.append("文档章节：" + "；".join(headings))
+    if glossary_parts:
+        pieces.append("术语表：\n" + "\n".join(glossary_parts))
+    text = "\n".join(pieces)
+    if len(text) <= max_chars:
+        return text
+    # 预算截断：章节树优先；章节内按「；」整段截断
+    if pieces and len(pieces[0]) <= max_chars:
+        return pieces[0]
+    return pieces[0][:max_chars].rsplit("；", 1)[0] + "；…"
+
+
 _SENTENCE_SEPARATORS = ("。", "！", "？", "；")
 _WEAK_SEPARATORS = ("，", "、", "\n")
 

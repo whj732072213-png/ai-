@@ -31,7 +31,12 @@ from app.models import (
     TestPoint,
 )
 from app.requirement import ambiguity as ambiguity_detector
-from app.requirement.chunker import chunk_document, chunk_fingerprint, estimate_output_potential
+from app.requirement.chunker import (
+    build_document_outline,
+    chunk_document,
+    chunk_fingerprint,
+    estimate_output_potential,
+)
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -288,6 +293,24 @@ def analyze_document(
     prior_elapsed_ms = 0
     job = None
     checkpoints: dict[int, AnalysisChunkCheckpoint] = {}
+
+    # docs/16 Q3：全局大纲（确定性、默认关）。大纲口径变化时旧检查点不得复用。
+    outline = ""
+    outline_fp = ""
+    prior_outline_fp = ""
+    if settings.analysis_outline_enabled:
+        outline = build_document_outline(
+            version.parsed or {},
+            document.doc_type or "",
+            max_chars=settings.analysis_outline_max_chars,
+        )
+        if outline:
+            outline_fp = chunk_fingerprint(outline)
+
+    # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏
+    extract_kwargs = {"title": document.name, "spec_hash": document.content_hash}
+    if outline:
+        extract_kwargs["outline"] = outline
     if not dry_run:
         if job_id is not None:
             job = db.get(AiJob, job_id)
@@ -304,6 +327,12 @@ def analyze_document(
             # 续跑：沿用中断前的累计耗时，避免“已用时/预计剩余”从 0 重新起算
             prior_elapsed_ms = int(((job.result or {}).get("elapsed_ms")) or 0)
         checkpoints = _load_checkpoints(db, job.id)
+        # 大纲口径变化 → 旧检查点整体失效（避免同一任务混用两种口径的产出）
+        prior_outline_fp = (job.params or {}).get("outline_fp", "")
+        if prior_outline_fp != outline_fp:
+            job.params = dict(job.params or {})
+            job.params["outline_fp"] = outline_fp
+            db.commit()
         already_done = sum(
             1
             for chunk in chunks
@@ -365,6 +394,7 @@ def analyze_document(
             and checkpoint.result
             and checkpoint.document_version_id == version.id
             and checkpoint.chunk_fp == chunk_fingerprint(chunk.text)
+            and prior_outline_fp == outline_fp
         ):
             try:
                 result = RequirementExtractionResult.model_validate(checkpoint.result)
@@ -391,7 +421,7 @@ def analyze_document(
         pending_iter = iter(pending_chunks)
         futures: dict = {}
         for chunk in pending_iter:
-            futures[executor.submit(extract_from_chunk, chunk, title=document.name, spec_hash=document.content_hash)] = chunk
+            futures[executor.submit(extract_from_chunk, chunk, **extract_kwargs)] = chunk
             if len(futures) >= window:
                 break
         while futures:
@@ -441,7 +471,7 @@ def analyze_document(
                     next_chunk = next(pending_iter)
                 except StopIteration:
                     continue
-                futures[executor.submit(extract_from_chunk, next_chunk, title=document.name, spec_hash=document.content_hash)] = next_chunk
+                futures[executor.submit(extract_from_chunk, next_chunk, **extract_kwargs)] = next_chunk
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 
@@ -497,9 +527,8 @@ def analyze_document(
                     fine_executor.submit(
                         extract_from_chunk,
                         chunk,
-                        title=document.name,
-                        spec_hash=document.content_hash,
                         fine_grained=True,
+                        **extract_kwargs,
                     )
                 ] = chunk
                 if len(fine_futures) >= fine_window:
@@ -523,9 +552,8 @@ def analyze_document(
                         fine_executor.submit(
                             extract_from_chunk,
                             next_chunk,
-                            title=document.name,
-                            spec_hash=document.content_hash,
                             fine_grained=True,
+                            **extract_kwargs,
                         )
                     ] = next_chunk
         finally:

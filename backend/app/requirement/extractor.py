@@ -48,18 +48,27 @@ def extract_from_chunk(
     spec_hash: str = "",
     operation_id: str = "",
     fine_grained: bool = False,
+    outline: str = "",
 ) -> RequirementExtractionResult:
     system, user = requirement_extraction_prompt(
         title, chunk.section, chunk.page, chunk.text, prev_tail=getattr(chunk, "prev_tail", ""), fine_grained=fine_grained
     )
+    if outline:
+        # docs/16 Q3：全局大纲注入 user 提示（追加段，不改既有文案），纪律与 prev_tail 相同
+        user = (
+            user
+            + "\n\n文档全局大纲（仅用于理解上下文，不得作为需求或证据来源）：\n"
+            + outline
+        )
     if not operation_id:
         # v5：operation_id 含块内容指纹——分块逻辑/内容变化后缓存 key 随之变化，杜绝错配命中；
-        # 细化重抽用独立空间，与普通抽取缓存互不影响。
+        # 细化重抽用独立空间，与普通抽取缓存互不影响；大纲变化同样改变 key（内容寻址）。
         content_fp = chunk_fingerprint(chunk.text)
+        outline_suffix = f"_o{chunk_fingerprint(outline)}" if outline else ""
         operation_id = (
-            f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}"
+            f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}{outline_suffix}"
             if fine_grained
-            else f"requirement_chunk_v5_{chunk.index}_{content_fp}"
+            else f"requirement_chunk_v5_{chunk.index}_{content_fp}{outline_suffix}"
         )
     try:
         result, _ = call_structured(
