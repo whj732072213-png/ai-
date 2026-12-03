@@ -4,6 +4,18 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · P2-③ 表格行确定性直采试点（不接主链，待人工判分）
+
+**新增**
+- `app/requirement/table_rows.py::extract_table_candidates`：表格数据行 → 候选需求（确定性、零 LLM；quote=行 Markdown 逐字原文；首列空行跳过）；docx ordered/legacy、pdf 支持。
+- 试点报告 `storage/pilot/table_row_pilot_doc6.md`（30 行人工判分表）+ `.json`（全量数据）：doc6 v2 共 176 行候选，LLM 证据引用命中率 36%。
+
+**兼容性说明**：纯新增模块，不落库、不改主链路、无 API/DB 变化。
+
+**基线**：pytest **493 passed**（487+6 新增）。
+
+---
+
 ## 2026-12-03 · P2-② 全局大纲确定性注入（开关默认关）
 
 **新增**
