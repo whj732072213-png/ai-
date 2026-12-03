@@ -168,3 +168,87 @@ def test_review_document_ambiguities_degraded_without_llm(monkeypatch):
     result = ambiguity.review_document_ambiguities(db, document)
     assert result["degraded"] is True
     assert result["llm"]["status"] == "unavailable"
+
+
+# ---------------------------------------------------------------- docs/17 阶段四：LLM 评审分块化 + 部分完成状态
+
+def test_llm_review_chunked_calls_and_counts(monkeypatch):
+    """需求清单分块评审：多次调用、汇报已评审数量与分块数（不再静默截断）。"""
+    from app.requirement.ambiguity import DocumentAmbiguityResult
+
+    db = _session()
+    document = _mk_document(db)
+    for index in range(150):
+        _mk_requirement(db, document, f"需求{index}", f"需求{index}的描述内容，含审批流转与金额校验")
+    db.commit()
+
+    calls = {"n": 0}
+
+    def fake_call(system, user, schema, **kwargs):
+        calls["n"] += 1
+        return DocumentAmbiguityResult(findings=[]), False
+
+    monkeypatch.setattr("app.requirement.ambiguity.call_structured", fake_call)
+    result = ambiguity.review_document_ambiguities(db, document)
+    assert result["ok"] is True
+    assert result["llm"]["called"] is True
+    assert result["llm"]["status"] == "ok"
+    assert result["llm"]["chunks"] == 3, "150 条需求按 60 条/块应为 3 块"
+    assert calls["n"] == 3
+    assert result["reviewed_count"] == 150
+    assert result["total_requirements"] == 150
+    assert result["partial"] is False
+
+
+def test_llm_review_explicit_partial_when_over_cap(monkeypatch):
+    """超过 LLM 评审上限时显式返回部分完成状态（reviewed/total/partial），不再静默截断。"""
+    from app.requirement.ambiguity import DocumentAmbiguityResult
+
+    db = _session()
+    document = _mk_document(db)
+    for index in range(500):
+        _mk_requirement(db, document, f"海量需求{index}", f"需求{index}描述")
+    db.commit()
+
+    calls = {"n": 0}
+
+    def fake_call(system, user, schema, **kwargs):
+        calls["n"] += 1
+        return DocumentAmbiguityResult(findings=[]), False
+
+    monkeypatch.setattr("app.requirement.ambiguity.call_structured", fake_call)
+    result = ambiguity.review_document_ambiguities(db, document)
+    assert result["partial"] is True
+    assert result["reviewed_count"] < result["total_requirements"] == 500
+    assert result["reviewed_count"] == result["llm"]["reviewed_requirements"]
+    assert result["llm"]["chunks"] == calls["n"]
+
+
+def test_llm_review_chunk_failure_partial_degraded(monkeypatch):
+    """部分块失败：其余块结论保留、状态 partial、提示部分完成。"""
+    from app.core.llm_client import LLMGenerationError
+    from app.requirement.ambiguity import DocumentAmbiguityResult
+
+    db = _session()
+    document = _mk_document(db)
+    for index in range(130):
+        _mk_requirement(db, document, f"需求{index}", f"需求{index}描述内容，含未明确口径")
+    db.commit()
+
+    calls = {"n": 0}
+
+    def fake_call(system, user, schema, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise LLMGenerationError("provider timeout")
+        return DocumentAmbiguityResult(findings=[]), False
+
+    monkeypatch.setattr("app.requirement.ambiguity.call_structured", fake_call)
+    result = ambiguity.review_document_ambiguities(db, document)
+    assert result["ok"] is True
+    assert result["llm"]["status"] == "partial"
+    assert result["llm"]["failed_chunks"] == 1
+    assert result["llm"]["chunks"] == 3
+    assert result["degraded"] is True
+    assert "部分完成" in result["degraded_message"]
+    assert result["reviewed_count"] == 130

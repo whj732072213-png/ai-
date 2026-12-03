@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core import fingerprint
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
-from app.core.prompt import requirement_testpoint_prompt
+from app.core.prompt import get_prompt_version, requirement_testpoint_prompt
 from app.models import AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
 from app.schemas import RequirementPointList
 from app.testpoint import coverage_plan
@@ -92,7 +92,7 @@ def _build(
         "category": category,
         "review_status": review_status,
         "review_reason": review_reason,
-        "prompt_version": "",
+        "prompt_version": get_prompt_version(),
         "extra": {},
         "evidence": evidence or [],
         "rule_refs": rule_refs or [],
@@ -275,7 +275,7 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
                 "category": category,
                 "review_status": review_status,
                 "review_reason": review_reason,
-                "prompt_version": "",
+                "prompt_version": get_prompt_version(),
                 "extra": {},
                 "evidence": [],
                 "rule_refs": refs,
@@ -386,6 +386,10 @@ def regenerate_for_requirement(
     llm_status = {"called": False, "status": "skipped", "error": ""}
     if use_llm:
         coverage_hint = coverage_plan.coverage_hint_text(plan)
+        # docs/17 阶段四：人工粒度反馈——「拆得过细」注入生成提示，合并碎片化场景
+        if (requirement.meta or {}).get("granularity_feedback") == "too_fine":
+            granularity_note = "该需求已被人工确认「拆得过细」：请输出精炼的测试点，相近场景合并，避免过度拆分。"
+            coverage_hint = f"{coverage_hint}\n\n{granularity_note}" if coverage_hint else granularity_note
         llm_points, llm_status = _llm_points(requirement, rules, coverage_hint=coverage_hint)
         llm_status["called"] = True
         candidates = candidates + llm_points

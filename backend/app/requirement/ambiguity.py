@@ -26,6 +26,10 @@ from app.models import BusinessRule, Clarification, Document, Requirement
 
 FINDING_KINDS = ("ambiguity", "inconsistency", "incomplete")
 
+# docs/17 阶段四：LLM 评审分块化——每块输入预算受控，超上限显式「部分完成」而非静默截断
+AMBIGUITY_LLM_CHUNK_SIZE = 60
+AMBIGUITY_LLM_MAX_REQUIREMENTS = 400
+
 # 高精度「未明确/待定」表述，避免把正常业务文本误判为歧义
 UNRESOLVED_MARKERS = (
     "需确认",
@@ -274,38 +278,73 @@ def _llm_review(
     requirements: list[Requirement],
     rules_by_requirement: dict[int, list[BusinessRule]],
 ) -> tuple[list[dict], dict]:
-    """文档级 LLM 评审：对整份需求清单做跨需求矛盾/歧义/不完整检测。"""
-    llm_status: dict = {"called": False, "status": "skipped", "error": ""}
+    """文档级 LLM 评审（docs/17 阶段四分块化）：
+    需求清单按块（60 条/块）逐块评审，块内失败不影响其余块；
+    超过上限的需求显式计入「未评审」，由调用方汇报部分完成状态（不再静默截断）。"""
+    llm_status: dict = {
+        "called": False,
+        "status": "skipped",
+        "error": "",
+        "chunks": 0,
+        "failed_chunks": 0,
+        "reviewed_requirements": 0,
+    }
     if not requirements:
         return [], llm_status
 
+    reviewed = requirements[:AMBIGUITY_LLM_MAX_REQUIREMENTS]
     lines: list[str] = []
-    for req in requirements[:400]:
+    for req in reviewed:
         rules = rules_by_requirement.get(req.id, [])
         rule_text = "；".join(f"{rule.name}:{rule.description or ''}" for rule in rules[:8]) or "无"
         description = (req.description or "").replace("\n", " ")[:120]
         lines.append(f"#{req.id} {req.title}｜{description}｜规则:{rule_text}")
-    summary = "\n".join(lines)
-    system, user = document_ambiguity_review_prompt(summary)
-    content_fp = sha256(user)[:12]
-    try:
-        result, _ = call_structured(
-            system,
-            user,
-            DocumentAmbiguityResult,
-            spec_hash=document.content_hash or str(document.id),
-            operation_id=f"document_ambiguity:{content_fp}:{document.id}",
-            task_type="document_ambiguity_review",
-        )
-        llm_status = {"called": True, "status": "ok", "error": ""}
-        return [item.model_dump() for item in result.findings], llm_status
-    except (LLMUnavailableError, LLMGenerationError) as exc:
-        llm_status = {"called": True, "status": "unavailable", "error": str(exc)[:200]}
-        return [], llm_status
+
+    chunks = [lines[offset : offset + AMBIGUITY_LLM_CHUNK_SIZE] for offset in range(0, len(lines), AMBIGUITY_LLM_CHUNK_SIZE)]
+    findings: list[dict] = []
+    llm_status["called"] = True
+    llm_status["chunks"] = len(chunks)
+    llm_status["reviewed_requirements"] = len(reviewed)
+    for chunk_lines in chunks:
+        summary = "\n".join(chunk_lines)
+        system, user = document_ambiguity_review_prompt(summary)
+        content_fp = sha256(user)[:12]
+        try:
+            result, _ = call_structured(
+                system,
+                user,
+                DocumentAmbiguityResult,
+                spec_hash=document.content_hash or str(document.id),
+                operation_id=f"document_ambiguity:{content_fp}:{document.id}",
+                task_type="document_ambiguity_review",
+            )
+            findings.extend(item.model_dump() for item in result.findings)
+        except (LLMUnavailableError, LLMGenerationError) as exc:
+            llm_status["failed_chunks"] += 1
+            if llm_status["error"]:
+                continue
+            llm_status["error"] = str(exc)[:200]
+
+    if llm_status["failed_chunks"] == 0:
+        llm_status["status"] = "ok"
+    elif llm_status["failed_chunks"] == len(chunks):
+        llm_status["status"] = "unavailable"
+    else:
+        llm_status["status"] = "partial"
+    # 块间去重：同 kind + 同 question 只保留一条
+    deduped: list[dict] = []
+    seen: set = set()
+    for finding in findings:
+        key = (finding.get("kind"), finding.get("question"))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped, llm_status
 
 
 def review_document_ambiguities(db: Session, document: Document) -> dict:
-    """显式文档歧义评审：确定性规则 + 文档级 LLM，产出并持久化 Clarification。"""
+    """显式文档歧义评审：确定性规则 + 文档级 LLM（分块、部分完成状态），产出并持久化 Clarification。"""
     requirements = (
         db.query(Requirement)
         .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
@@ -317,7 +356,9 @@ def review_document_ambiguities(db: Session, document: Document) -> dict:
     findings = det + llm_findings
     inserted = _persist_findings(db, requirements, findings)
     db.commit()
-    degraded = llm_status.get("status") != "ok"
+    reviewed_count = llm_status.get("reviewed_requirements") or 0
+    total_count = len(requirements)
+    partial = reviewed_count < total_count or llm_status.get("status") == "partial"
     result = {
         "ok": True,
         "findings": findings,
@@ -325,12 +366,22 @@ def review_document_ambiguities(db: Session, document: Document) -> dict:
         "deterministic": len(det),
         "llm": llm_status,
         "total": len(findings),
-        "degraded": degraded,
+        # docs/17 阶段四：已评审数量与部分完成状态（确定性规则始终全量）
+        "total_requirements": total_count,
+        "reviewed_count": reviewed_count,
+        "partial": partial,
+        "degraded": llm_status.get("status") != "ok",
         "degraded_message": "",
     }
-    if degraded:
-        result["degraded_message"] = (
-            "模型不可用，本次未完成文档级 AI 歧义评审；"
-            + ("已用确定性规则做冲突检测" if det else "确定性规则也未发现可自动提示的冲突，请配置模型后重试或人工复核")
-        )
+    if result["degraded"]:
+        if llm_status.get("status") == "partial":
+            result["degraded_message"] = (
+                f"模型部分调用失败（{llm_status.get('failed_chunks')}/{llm_status.get('chunks')} 块），"
+                f"本次为部分完成评审；确定性规则已覆盖全量。"
+            )
+        else:
+            result["degraded_message"] = (
+                "模型不可用，本次未完成文档级 AI 歧义评审；"
+                + ("已用确定性规则做冲突检测" if det else "确定性规则也未发现可自动提示的冲突，请配置模型后重试或人工复核")
+            )
     return result

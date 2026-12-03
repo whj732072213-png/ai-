@@ -32,7 +32,7 @@
       <el-table-column label="上传时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-      <el-table-column label="操作" width="340" fixed="right">
+      <el-table-column label="操作" width="430" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
           <el-popover
@@ -81,6 +81,7 @@
               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
             </div>
           </el-popover>
+          <el-button link type="warning" :loading="ambDocId === row.id" @click="ambiguityReview(row)">歧义评审</el-button>
           <el-button link type="primary" @click="reparse(row)">重新解析</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
           <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
@@ -134,6 +135,7 @@ import {
   listDocumentVersions,
   listProjectDocuments,
   reparseDocument,
+  ambiguityReviewDocument,
   uploadDocument,
   type DocumentItem,
 } from "@/api/documents";
@@ -298,6 +300,31 @@ async function reparse(row: DocumentItem) {
   const result: any = await reparseDocument(row.id);
   ElMessage.success(result.message || "重新解析完成");
   await loadDocuments();
+}
+
+const ambDocId = ref<number | null>(null);
+
+/** docs/17 阶段四：文档歧义评审——展示已评审数量与部分完成状态 */
+async function ambiguityReview(row: DocumentItem) {
+  ambDocId.value = row.id;
+  try {
+    const result = await ambiguityReviewDocument(row.id);
+    const partial = result.partial
+      ? `（部分完成：LLM 已评审 ${result.reviewed_count}/${result.total_requirements} 条需求，其余待重试或人工复核）`
+      : `（LLM 已评审 ${result.reviewed_count}/${result.total_requirements} 条需求）`;
+    const summary = `发现 ${result.total} 个问题（确定性 ${result.deterministic} + LLM ${result.total - result.deterministic}），新增澄清 ${result.inserted} 条${partial}`;
+    if (result.degraded) {
+      await ElMessageBox.alert(`${summary}\n\n${result.degraded_message}`, "歧义评审完成（降级）", {
+        confirmButtonText: "知道了",
+      });
+    } else {
+      ElMessage.success(summary);
+    }
+  } catch {
+    /* 已由全局拦截器提示 */
+  } finally {
+    ambDocId.value = null;
+  }
 }
 
 interface GenJobState {

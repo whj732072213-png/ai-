@@ -308,10 +308,25 @@ def analyze_document(
         if outline:
             outline_fp = chunk_fingerprint(outline)
 
+    # docs/17 阶段四：人工粒度反馈——文档存在「拆得太粗」反馈 → 全文档细粒度抽取，
+    # 且不复用旧检查点（抽取口径变化，检查点产物不再同口径）
+    force_fine = any(
+        (item.meta or {}).get("granularity_feedback") == "too_coarse"
+        for item in db.query(Requirement)
+        .filter(
+            Requirement.document_id == document.id,
+            Requirement.deleted_at.is_(None),
+            Requirement.meta.isnot(None),
+        )
+        .all()
+    )
+
     # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏
     extract_kwargs = {"title": document.name, "spec_hash": document.content_hash}
     if outline:
         extract_kwargs["outline"] = outline
+    if force_fine:
+        extract_kwargs["fine_grained"] = True
     if not dry_run:
         if job_id is not None:
             job = db.get(AiJob, job_id)
@@ -388,9 +403,11 @@ def analyze_document(
     pending_chunks: list[Chunk] = []
     for chunk in chunks:
         checkpoint = checkpoints.get(chunk.index)
-        # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取
+        # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取；
+        # docs/17 阶段四：细粒度反馈驱动的重分析不复用检查点（口径不同）
         if (
-            checkpoint is not None
+            not force_fine
+            and checkpoint is not None
             and checkpoint.status == "succeeded"
             and checkpoint.result
             and checkpoint.document_version_id == version.id
@@ -1173,8 +1190,10 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
 
     # A1 编号/章节追溯：确定性提取块内编号与章节引用，合并进 Requirement.meta（不覆盖既有键）
     trace_meta = build_trace_meta(getattr(chunk, "text", "") or "", data.rules)
+    merged_meta = dict(row.meta or {})
+    # docs/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载，测试点/用例各有列）
+    merged_meta["prompt_version"] = get_prompt_version()
     if trace_meta:
-        merged_meta = dict(row.meta or {})
         for key, value in trace_meta.items():
             if key in ("rule_codes", "sections"):
                 merged = list(dict.fromkeys([*list(merged_meta.get(key) or []), *list(value)]))
@@ -1182,7 +1201,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                     merged_meta[key] = merged
             else:
                 merged_meta[key] = value
-        row.meta = merged_meta
+    row.meta = merged_meta
 
     if needs_review:
         questions = list(data.clarifications or [])

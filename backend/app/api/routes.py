@@ -2,6 +2,7 @@ import threading
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, field_validator
@@ -943,6 +944,12 @@ class MergeIn(BaseModel):
     target_id: int
 
 
+class GranularityFeedbackIn(BaseModel):
+    """docs/17 阶段四：人工拆分粒度反馈（驱动重新分析/测试点生成粒度）。"""
+    feedback: Literal["too_coarse", "too_fine", "ok"]
+    note: str = ""
+
+
 def _point_brief(point: TestPoint) -> dict:
     return {
         "review_status": point.review_status,
@@ -1589,6 +1596,10 @@ def _requirement_brief(requirement: Requirement) -> dict:
         "manual_edited": bool(requirement.manual_edited),
         "stale": bool(requirement.stale),
         "superseded_by": meta.get("superseded_by"),
+        # docs/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载）
+        "prompt_version": meta.get("prompt_version") or "",
+        # docs/17 阶段四：人工拆分粒度反馈
+        "granularity_feedback": meta.get("granularity_feedback") or "",
         # A1 编号/章节追溯：meta 承载，历史行无键时为「待回溯」
         "trace": {
             "rule_codes": meta.get("rule_codes") or [],
@@ -1956,6 +1967,49 @@ def bulk_delete_requirements(payload: BulkDelete, db: Session = Depends(get_db))
 @router.post("/requirements/{requirement_id}/merge")
 def merge_requirement_endpoint(requirement_id: int, payload: MergeIn, db: Session = Depends(get_db)):
     return requirement_service.merge_requirement(db, requirement_id, payload.target_id)
+
+
+@router.post("/requirements/{requirement_id}/granularity-feedback")
+def granularity_feedback_endpoint(requirement_id: int, payload: GranularityFeedbackIn, db: Session = Depends(get_db)):
+    """docs/17 阶段四：人工拆分粒度反馈——写需求 meta + 澄清 + 审计，驱动重新分析/测试点生成粒度。"""
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="需求不存在")
+    questions = {
+        "too_coarse": "该需求被标记为「拆得过粗」：一条需求包含多个可独立测试的业务点，下次重新分析将按细粒度拆解",
+        "too_fine": "该需求被标记为「拆得过细」：后续生成测试点/用例将合并碎片化场景",
+        "ok": "该需求拆分粒度已确认合适",
+    }
+    meta = dict(requirement.meta or {})
+    meta["granularity_feedback"] = payload.feedback
+    requirement.meta = meta
+    record_review(
+        db,
+        target_type="requirement",
+        target_id=requirement.id,
+        action="granularity_feedback",
+        before={"granularity_feedback": None},
+        after={"granularity_feedback": payload.feedback, "note": payload.note},
+        reviewer="user",
+        reason=payload.note,
+    )
+    if payload.feedback in ("too_coarse", "too_fine"):
+        exists = (
+            db.query(Clarification)
+            .filter(Clarification.requirement_id == requirement.id, Clarification.kind == "granularity")
+            .first()
+        )
+        if exists is None:
+            db.add(
+                Clarification(
+                    requirement_id=requirement.id,
+                    kind="granularity",
+                    question=questions[payload.feedback],
+                    reason=payload.note,
+                )
+            )
+    db.commit()
+    return {"ok": True, "feedback": payload.feedback}
 
 
 @router.post("/requirements/{requirement_id}/review")

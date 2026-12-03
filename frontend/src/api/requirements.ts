@@ -19,6 +19,8 @@ export interface Requirement {
   testpoint_count?: number;
   case_count?: number;
   pending_clarification_count?: number;
+  prompt_version?: string;
+  granularity_feedback?: string;
 }
 
 export interface Clarification {
@@ -130,6 +132,13 @@ export function mergeRequirement(id: number, targetId: number) {
   return http.post(`/requirements/${id}/merge`, { target_id: targetId }) as unknown as Promise<{
     merged: boolean;
     error?: string;
+  }>;
+}
+
+export function granularityFeedbackRequirement(id: number, feedback: string, note = "") {
+  return http.post(`/requirements/${id}/granularity-feedback`, { feedback, note }) as unknown as Promise<{
+    ok: boolean;
+    feedback: string;
   }>;
 }
 

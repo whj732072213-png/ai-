@@ -7,7 +7,7 @@
 
 ```bash
 # 后端测试（全量，硬门槛）
-cd backend && ./.venv/bin/python -m pytest tests -q    # 当前基线 535 passed
+cd backend && ./.venv/bin/python -m pytest tests -q    # 当前基线 545 passed
 
 # 前端构建（硬门槛）
 cd frontend && npm run build
@@ -22,7 +22,7 @@ cd backend && ./.venv/bin/python -m alembic upgrade head
 
 ## 硬约束（违反任何一条 = 迭代失败）
 
-1. **测试必须全绿**：改动后跑全量 pytest，当前基线 535 必须全过；新逻辑必须配测试（单测或 `tests/test_e2e_flows.py` 业务流）。
+1. **测试必须全绿**：改动后跑全量 pytest，当前基线 545 必须全过；新逻辑必须配测试（单测或 `tests/test_e2e_flows.py` 业务流）。
 2. **前端构建必须通过**：`npm run build` 无错误。
 3. **迁移规范**：数据库结构变更走 alembic（SQLite 用 `batch_alter_table` 或显式重建表），必须可 downgrade、数据不丢；改 `app/models` 必须同步写迁移；上线前用真实库副本验证。
 4. **平台不变量不可破坏**：

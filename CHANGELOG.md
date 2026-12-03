@@ -4,6 +4,20 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · docs/17 阶段四：歧义评审截断修复 + 拆分粒度 + Prompt 追溯
+
+**修改**
+- 文档歧义 LLM 评审分块化：60 条/块逐块评审（operation_id 含块内容指纹）、块失败隔离不拖垮其余块；上限 400 条显式计入未评审；响应新增 `total_requirements/reviewed_count/partial` 与 `llm.chunks/failed_chunks/reviewed_requirements`；状态 `ok/partial/unavailable`（partial = 部分完成）；确定性规则始终全量。
+- **新增** `POST /api/requirements/{id}/granularity-feedback`（`too_coarse/too_fine/ok`）：写需求 `meta.granularity_feedback` + 澄清（kind=granularity，幂等）+ ReviewRecord 审计；too_coarse → 该文档重新分析时全文档细粒度抽取且不复用旧检查点（口径变化守卫）；too_fine → 测试点生成提示注入「合并碎片、避免过度拆分」。
+- **Prompt 追溯**：需求 `meta.prompt_version` 回填并随 brief 下发；测试点（模板/LLM 路径）`prompt_version` 回填。
+- 前端：文档中心行内「歧义评审」按钮（已评审 x/y + 部分完成/降级提示）；需求详情「拆解粒度反馈」下拉 + Prompt 版本/粒度反馈展示。
+
+**兼容性说明**：无数据库迁移、无破坏性接口变化（响应均为加性字段）；粒度反馈为空时行为与旧版一致（不强制细粒度）；歧义评审 LLM 调用次数随需求数增加（60 条/块），单块失败不失败整体。
+
+**基线**：pytest **545 passed**（535 + 10 新增）；前端 build（含 vue-tsc）通过。
+
+---
+
 ## 2026-12-03 · docs/17 阶段三：人工金标评测闭环
 
 **新增**

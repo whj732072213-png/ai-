@@ -197,6 +197,16 @@
             跳转到现行需求 #{{ detail.requirement.superseded_by }}
           </el-button>
           <el-button size="small" type="primary" :loading="reviewing" @click="reviewRequirementNow">AI 评审需求</el-button>
+          <el-dropdown trigger="click" @command="granularityFeedback" style="margin-right: 12px">
+            <el-button size="small" type="info">拆解粒度反馈</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="too_coarse">拆得太粗（重新分析时细拆）</el-dropdown-item>
+                <el-dropdown-item command="too_fine">拆得太细（生成时合并碎片）</el-dropdown-item>
+                <el-dropdown-item command="ok">粒度合适</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button
             size="small"
             :disabled="(detail.requirement.testpoint_count ?? 0) === 0"
@@ -223,6 +233,8 @@
           <el-descriptions-item label="下游测试点">{{ detail.requirement.testpoint_count ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="下游用例">{{ detail.requirement.case_count ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="锁定">{{ detail.requirement.locked ? "是（重新分析不覆盖）" : "否" }}</el-descriptions-item>
+          <el-descriptions-item label="Prompt 版本">{{ detail.requirement.prompt_version || "待回溯" }}</el-descriptions-item>
+          <el-descriptions-item label="粒度反馈">{{ granularityFeedbackLabel(detail.requirement.granularity_feedback) }}</el-descriptions-item>
         </el-descriptions>
         <el-form :model="editForm" label-width="90px">
           <el-form-item label="标题"><el-input v-model="editForm.title" /></el-form-item>
@@ -318,6 +330,7 @@ import {
   getRequirement,
   listRequirements,
   mergeRequirement,
+  granularityFeedbackRequirement,
   previewAnalysis,
   reviewRequirement,
   updateClarification,
@@ -1227,6 +1240,28 @@ async function mergeDuplicate(row: any) {
     ElMessage.success("已合并：源需求及其下游已标记为「已失效」（不再参与执行与导出）");
     await openDetail(detail.value.requirement);
     await loadRequirements();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+/** docs/17 阶段四：人工拆分粒度反馈 */
+const GRANULARITY_FEEDBACK_LABELS: Record<string, string> = {
+  too_coarse: "拆得太粗（重新分析时细拆）",
+  too_fine: "拆得太细（生成时合并碎片）",
+  ok: "粒度合适",
+};
+
+function granularityFeedbackLabel(feedback: string | undefined): string {
+  return feedback ? GRANULARITY_FEEDBACK_LABELS[feedback] || feedback : "未反馈";
+}
+
+async function granularityFeedback(feedback: string) {
+  if (!detail.value) return;
+  try {
+    await granularityFeedbackRequirement(detail.value.requirement.id, feedback);
+    ElMessage.success(`已记录拆解粒度反馈：${GRANULARITY_FEEDBACK_LABELS[feedback]}`);
+    detail.value.requirement.granularity_feedback = feedback;
   } catch {
     /* 已由全局拦截器提示 */
   }

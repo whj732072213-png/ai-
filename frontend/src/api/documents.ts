@@ -45,6 +45,23 @@ export function reparseDocument(documentId: number) {
   return http.post(`/documents/${documentId}/reparse`) as unknown as Promise<Record<string, unknown>>;
 }
 
+/** docs/17 阶段四：文档歧义评审（确定性规则 + 分块 LLM，返回已评审数量与部分完成状态） */
+export function ambiguityReviewDocument(documentId: number) {
+  return http.post(`/documents/${documentId}/ambiguity-review`) as unknown as Promise<{
+    ok: boolean;
+    findings: Record<string, unknown>[];
+    inserted: number;
+    total: number;
+    deterministic: number;
+    degraded: boolean;
+    degraded_message: string;
+    total_requirements: number;
+    reviewed_count: number;
+    partial: boolean;
+    llm?: Record<string, unknown>;
+  }>;
+}
+
 export function generateApiPoints(
   documentId: number,
   useSchemathesis = true,

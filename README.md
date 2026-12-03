@@ -35,7 +35,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## 验证
 
 ```bash
-cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 535 passed
+cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 545 passed
 cd ../frontend && npm run build
 ```
 
