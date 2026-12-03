@@ -162,6 +162,8 @@ def call_structured(
     config = _resolve_config()
     model = config["model"]
     temperature = config["temperature"]
+    # docs/16 P3：显式输出上限（0=provider 默认）；参与缓存键，改配置不命中旧缓存
+    max_tokens = settings.llm_max_output_tokens
     key = build_llm_cache_key(
         spec_hash=spec_hash,
         operation_id=operation_id,
@@ -169,6 +171,7 @@ def call_structured(
         model=model,
         temperature=temperature,
         system_fp=sha256(system)[:12],
+        max_tokens=max_tokens,
     )
 
     cached = get_cached(key)
@@ -193,18 +196,22 @@ def call_structured(
     last_error: Exception | None = None
     attempts = max(1, settings.llm_max_retries + 1)
 
+    create_kwargs = dict(
+        model=model,
+        temperature=temperature,
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    )
+    if max_tokens > 0:
+        create_kwargs["max_tokens"] = max_tokens
+
     for attempt in range(attempts):
         started = time.time()
         try:
-            resp = client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            )
+            resp = client.chat.completions.create(**create_kwargs)
         except Exception as exc:  # noqa: BLE001
             # 网络/鉴权/限流等异常必须收敛为 LLMGenerationError，
             # 否则调用方（非 LLMUnavailable/Generation 之外的异常）无法优雅降级到规则路径。

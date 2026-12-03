@@ -4,6 +4,17 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · P3-④ 显式 max_tokens（截断显式化）
+
+**新增**
+- 配置 `ATP_LLM_MAX_OUTPUT_TOKENS`（默认 0 = provider 默认）；`call_structured` 在 >0 时显式传 `max_tokens`；LLM 缓存键纳入该值。
+
+**兼容性说明**：默认 0 行为不变；无 DB/接口变化。
+
+**基线**：pytest **496 passed**（493+3 新增）。
+
+---
+
 ## 2026-12-03 · P2-③ 表格行确定性直采试点（不接主链，待人工判分）
 
 **新增**

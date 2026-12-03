@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     llm_timeout: float = 120.0
     llm_embedding_model: str = ""
     embedding_dup_threshold: float = 0.9
+    # docs/16 P3：结构化调用显式输出上限（tokens）；0 = 沿用 provider 默认
+    llm_max_output_tokens: int = 0
     secret_key: str = ""
     prompt_version: str = "v1"
     schemathesis_max_examples: int = 30

@@ -23,6 +23,7 @@ def build_llm_cache_key(
     model: str,
     temperature: float,
     system_fp: str = "",
+    max_tokens: int = 0,
 ) -> str:
     raw = json.dumps(
         {
@@ -32,6 +33,7 @@ def build_llm_cache_key(
             "model": model,
             "temperature": temperature,
             "system": system_fp,
+            "max_tokens": max_tokens,
         },
         ensure_ascii=False,
         sort_keys=True,
