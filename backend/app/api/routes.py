@@ -2031,7 +2031,11 @@ def get_requirement(requirement_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="requirement not found")
     return {
         "requirement": _requirement_with_links(db, data["requirement"]),
-        "rules": [_rule_brief(item) for item in data["rules"]],
+        # docs/17 体验优化 C：规则 brief 携带规则级证据（业务规则表证据列）
+        "rules": [
+            {**_rule_brief(item), "evidence": [_evidence_brief(row) for row in data["rule_evidence"].get(item.id, [])]}
+            for item in data["rules"]
+        ],
         "evidence": [_evidence_brief(item) for item in data["evidence"]],
         "clarifications": [_clarification_brief(item) for item in data["clarifications"]],
     }

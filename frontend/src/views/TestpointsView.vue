@@ -169,6 +169,26 @@
 
     <el-drawer v-model="detailVisible" title="测试点详情" size="55%">
       <template v-if="detail">
+        <div class="toolbar" style="margin-bottom: 8px">
+          <el-button
+            v-if="detail.review_status !== 'approved'"
+            size="small"
+            type="success"
+            @click="quickReview('approve')"
+          >
+            通过并锁定
+          </el-button>
+          <el-button
+            v-if="detail.review_status !== 'rejected'"
+            size="small"
+            type="danger"
+            plain
+            @click="quickReview('reject')"
+          >
+            驳回
+          </el-button>
+          <el-button size="small" @click="openEdit(detail)">编辑</el-button>
+        </div>
         <el-descriptions :column="2" border size="small" label-width="100px" style="margin-bottom: 12px">
           <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
           <el-descriptions-item label="来源需求">{{ detail.requirement_title || "-" }}</el-descriptions-item>
@@ -508,6 +528,32 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
       inFlight = false;
     }
   }, 2000);
+}
+
+/** docs/17 体验优化 D：详情快捷审核 + 连续审核流（审完自动跳本页下一条待复核） */
+async function quickReview(action: "approve" | "reject") {
+  if (!detail.value) return;
+  const id = detail.value.id;
+  const label = action === "approve" ? "通过" : "驳回";
+  try {
+    await ElMessageBox.confirm(
+      `确认${label}该测试点？${action === "approve" ? "通过后将锁定，重新生成不会覆盖。" : "驳回后不会被重新生成覆盖。"}`,
+      `审核测试点 #${id}`,
+      { type: action === "approve" ? "success" : "warning", confirmButtonText: `确认${label}`, cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  await patchTestpoint(id, { review_status: action === "approve" ? "approved" : "rejected", reviewer: "ui" });
+  ElMessage.success(`已${label}测试点 #${id}`);
+  await loadPoints();
+  const next = points.value.find((item) => item.id !== id && item.review_status === "needs_review");
+  if (next) {
+    await openDetail(next);
+    return;
+  }
+  detailVisible.value = false;
+  ElMessage.info("本页待复核测试点已处理完；点击刷新查看其余待复核（如有）");
 }
 
 /** docs/17 体验优化 B：默认减负视图——一键切换「仅看待复核 / 全部」 */

@@ -17,6 +17,7 @@ from app.requirement.service import (
     _estimate_eta,
     analyze_document,
     delete_requirement,
+    get_requirement,
     list_requirements,
     preview_document,
     update_requirement,
@@ -412,3 +413,51 @@ def test_estimate_eta_non_extracting_stage_is_zero():
 def test_estimate_eta_generating_stage_is_linear():
     assert _estimate_eta(4000, 2, 6, "generating") == 8000
     assert _estimate_eta(2000, 1, 8, "generating") is None
+
+
+# ---------------------------------------------------------------- docs/17 体验优化 C：详情携带规则级证据
+
+def test_get_requirement_includes_rule_evidence(monkeypatch):
+    """需求详情必须携带规则级证据映射（前端业务规则表证据列的数据来源）。"""
+    _patch(monkeypatch)
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD)
+    analyze_document(db, document)
+    requirement = db.query(Requirement).filter(Requirement.title == "员工入职审批后创建账号").first()
+    assert requirement is not None
+
+    data = get_requirement(db, requirement.id)
+    assert data["rule_evidence"], "详情必须携带规则级证据映射"
+    rule = data["rules"][0]
+    rows = data["rule_evidence"].get(rule.id) or []
+    assert rows, "该规则应有 business_rule 证据"
+    assert rows[0].quote == "审批通过后才能创建员工账号"
+
+
+def test_requirement_detail_api_rules_include_evidence(monkeypatch):
+    """详情端点 rules[].evidence 下发规则引文（C 证据列端到端）。"""
+    from fastapi.testclient import TestClient
+
+    from app.core.db import get_db
+    from app.main import app
+
+    _patch(monkeypatch)
+    db = _session()
+    document, _ = ingest_document(db, "prd.md", PRD)
+    analyze_document(db, document)
+    requirement = db.query(Requirement).first()
+
+    def override():
+        yield db
+
+    app.dependency_overrides[get_db] = override
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/requirements/{requirement.id}")
+        assert response.status_code == 200
+        rules = response.json()["rules"]
+        assert rules
+        assert rules[0]["evidence"], "规则 brief 必须携带证据列表"
+        assert rules[0]["evidence"][0]["quote"] == "审批通过后才能创建员工账号"
+    finally:
+        app.dependency_overrides.pop(get_db, None)

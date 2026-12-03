@@ -134,6 +134,16 @@
           </el-tag>
         </template>
 
+        <template v-if="(detail.evidence || []).length">
+          <h4>来源证据</h4>
+          <el-timeline>
+            <el-timeline-item v-for="(item, index) in detail.evidence" :key="index">
+              <div>{{ item.quote }}</div>
+              <div class="muted">{{ item.section || "未标注章节" }}</div>
+            </el-timeline-item>
+          </el-timeline>
+        </template>
+
         <template v-if="(detail.quality_issues || []).length">
           <h4>质量提示</h4>
           <el-alert
@@ -469,11 +479,20 @@ async function saveEdit() {
 
 async function reviewDetail(action: "approve" | "reject") {
   if (!detail.value) return;
+  const id = detail.value.id;
   try {
-    await bulkReviewTestcases({ ids: [detail.value.id], action, reviewer: "ui", reason: action });
+    await bulkReviewTestcases({ ids: [id], action, reviewer: "ui", reason: action });
     detail.value.status = action === "approve" ? "approved" : "rejected";
     ElMessage.success(action === "approve" ? "已通过" : "已驳回");
     await loadCases();
+    // docs/17 体验优化 D：连续审核流——审完自动跳本页下一条待复核
+    const next = cases.value.find((item) => item.id !== id && item.status === "needs_review");
+    if (next) {
+      await openDetail(next);
+      return;
+    }
+    detailVisible.value = false;
+    ElMessage.info("本页待复核用例已处理完；点击刷新查看其余待复核（如有）");
   } catch {
     /* 已由全局拦截器提示 */
   }

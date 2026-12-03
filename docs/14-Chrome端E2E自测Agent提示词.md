@@ -152,7 +152,7 @@ const waitFor = async (expr, timeoutMs = 15000) => { const t = Date.now(); while
 - **P1**：主链路可用但有明显错误或误导（状态不对、计数错、保护失效）。
 - **P2**：体验/文案/边界。
 
-修复后回归范围：**同页 + 上下游页 + 构建门禁**（`cd frontend && npm run build`）；若动后端，追加 `cd backend && ./.venv/bin/python -m pytest tests -q`（基线以实际输出为准，当前 545 passed）。前端修复重建后 8000/8011 刷新即生效（共用 dist），不需要重启后端。
+修复后回归范围：**同页 + 上下游页 + 构建门禁**（`cd frontend && npm run build`）；若动后端，追加 `cd backend && ./.venv/bin/python -m pytest tests -q`（基线以实际输出为准，当前 547 passed）。前端修复重建后 8000/8011 刷新即生效（共用 dist），不需要重启后端。
 
 ---
 

@@ -214,6 +214,23 @@
             跳转到现行需求 #{{ detail.requirement.superseded_by }}
           </el-button>
           <el-button size="small" type="primary" :loading="reviewing" @click="reviewRequirementNow">AI 评审需求</el-button>
+          <el-button
+            v-if="detail.requirement.review_status !== 'approved'"
+            size="small"
+            type="success"
+            @click="quickReview('approve')"
+          >
+            通过并锁定
+          </el-button>
+          <el-button
+            v-if="detail.requirement.review_status !== 'rejected'"
+            size="small"
+            type="danger"
+            plain
+            @click="quickReview('reject')"
+          >
+            驳回
+          </el-button>
           <el-dropdown trigger="click" @command="granularityFeedback" style="margin-right: 12px">
             <el-button size="small" type="info">拆解粒度反馈</el-button>
             <template #dropdown>
@@ -253,6 +270,10 @@
           <el-descriptions-item label="Prompt 版本">{{ detail.requirement.prompt_version || "待回溯" }}</el-descriptions-item>
           <el-descriptions-item label="粒度反馈">{{ granularityFeedbackLabel(detail.requirement.granularity_feedback) }}</el-descriptions-item>
         </el-descriptions>
+        <el-alert :type="credibilitySummary.type" :closable="false" show-icon style="margin-bottom: 12px">
+          <template #title>{{ credibilitySummary.title }}</template>
+          <div class="muted" style="line-height: 1.6">{{ credibilitySummary.action }}</div>
+        </el-alert>
         <el-form :model="editForm" label-width="90px">
           <el-form-item label="标题"><el-input v-model="editForm.title" /></el-form-item>
           <el-form-item label="模块"><el-input v-model="editForm.module_name" /></el-form-item>
@@ -278,6 +299,21 @@
           </el-table-column>
           <el-table-column prop="needs_confirmation" label="待确认" width="90">
             <template #default="{ row }">{{ row.needs_confirmation ? "是" : "否" }}</template>
+          </el-table-column>
+          <el-table-column label="证据" width="130">
+            <template #default="{ row }">
+              <el-tooltip v-if="(row.evidence || []).length > 0" placement="top">
+                <template #content>
+                  <div style="max-width: 360px">
+                    <div v-for="(item, index) in row.evidence" :key="index" style="margin-bottom: 4px">「{{ item.quote }}」</div>
+                  </div>
+                </template>
+                <el-tag size="small" type="success">{{ row.evidence.length }} 条原文引文</el-tag>
+              </el-tooltip>
+              <el-tooltip v-else content="该规则无逐字原文引文（docs/17 阶段一后重新分析可补齐；当前视为未验证）" placement="top">
+                <el-tag size="small" type="info">未验证</el-tag>
+              </el-tooltip>
+            </template>
           </el-table-column>
         </el-table>
 
@@ -1299,6 +1335,52 @@ const GRANULARITY_FEEDBACK_LABELS: Record<string, string> = {
 
 function granularityFeedbackLabel(feedback: string | undefined): string {
   return feedback ? GRANULARITY_FEEDBACK_LABELS[feedback] || feedback : "未反馈";
+}
+
+/** docs/17 体验优化 C：详情顶部一句话可信度摘要 */
+const credibilitySummary = computed(() => {
+  const req = detail.value?.requirement;
+  if (!req) return { type: "info", title: "", action: "" };
+  const level = credibilityLevel(req);
+  const rules = detail.value?.rules || [];
+  const withEvidence = rules.filter((rule) => (rule.evidence || []).length > 0).length;
+  const evidenceText = (detail.value?.evidence || []).length;
+  const title = `可信度：${level.label} · 需求证据 ${evidenceText} 条 · 规则 ${withEvidence}/${rules.length} 有原文引文`;
+  return { type: level.type, title, action: level.action };
+});
+
+/** docs/17 体验优化 D：详情快捷审核——通过并锁定 */
+async function quickReview(action: "approve" | "reject") {
+  if (!detail.value) return;
+  const id = detail.value.requirement.id;
+  const label = action === "approve" ? "通过" : "驳回";
+  const lockedNote = action === "approve" ? "通过后将锁定，重新分析不会覆盖该需求。" : "";
+  try {
+    await ElMessageBox.confirm(`确认${label}该需求？${lockedNote}`, `审核需求 #${id}`, {
+      type: action === "approve" ? "success" : "warning",
+      confirmButtonText: `确认${label}`,
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  await updateRequirement(id, { review_status: action === "approve" ? "approved" : "rejected", reviewer: "ui" });
+  ElMessage.success(`已${label}需求 #${id}`);
+  await openNextPendingRequirement(id);
+}
+
+/** docs/17 体验优化 D：连续审核流——审完自动跳本页下一条待复核 */
+async function openNextPendingRequirement(currentId: number) {
+  await loadRequirements();
+  const next = requirements.value.find(
+    (item) => item.id !== currentId && item.review_status === "needs_review",
+  );
+  if (next) {
+    await openDetail(next);
+    return;
+  }
+  detailVisible.value = false;
+  ElMessage.info("本页待复核需求已处理完；点击刷新查看其余待复核（如有）");
 }
 
 async function granularityFeedback(feedback: string) {

@@ -3,6 +3,7 @@ import math
 import re
 import threading
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Callable
@@ -1278,11 +1279,24 @@ def get_requirement(db: Session, requirement_id: int) -> dict | None:
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
     evidence = db.query(Evidence).filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id).all()
     clarifications = db.query(Clarification).filter(Clarification.requirement_id == requirement.id).all()
+    # docs/17 体验优化 C：规则级证据映射（前端业务规则表证据列的数据来源）
+    rule_evidence: dict[int, list] = defaultdict(list)
+    if rules:
+        for item in (
+            db.query(Evidence)
+            .filter(
+                Evidence.target_type == "business_rule",
+                Evidence.target_id.in_([rule.id for rule in rules]),
+            )
+            .all()
+        ):
+            rule_evidence[item.target_id].append(item)
     return {
         "requirement": requirement,
         "rules": rules,
         "evidence": evidence,
         "clarifications": clarifications,
+        "rule_evidence": rule_evidence,
     }
 
 
