@@ -4,6 +4,18 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · docs/17 阶段二：API 用例生成前接口契约校验
+
+**新增**
+- `backend/app/casegen/contract_guard.py`：纯函数 `validate_case(api, request, assertions)`——请求方法/路径与契约一致（路径允许 `path_params` 渲染后的具体路径）、路径参数非空、必填 query/header/body 字段存在（**负向用例豁免**：断言 4xx/5xx/`status_not_in`/业务码时有意省略必填不误报）、`status_code` 期望码必须 ∈ 契约 responses（Word 文档「HTTP 200+业务码」约定豁免）、空断言标记不可直接执行；响应字段复用 C1 白名单。
+- `generator._from_llm_point` 接线：契约问题 → `needs_review`（`review_reason=contract_unverified`）+ `quality_issues`，不静默丢弃；仅 C1 字段问题时保持 `assertion_field_unverified`（兼容历史）。
+
+**兼容性说明**：无数据库迁移、无新端点、前端零改动；守卫只作用于**新生成**的 LLM 接口用例（规则/fuzz/schemathesis 用例由契约确定性推导，不重复校验）；生产库历史数据不动。
+
+**基线**：pytest **524 passed**（508 + 16 新增）；前端 build 通过。
+
+---
+
 ## 2026-12-03 · docs/17 阶段一：规则证据链与虚假覆盖修复
 
 **修复（docs/17 阶段一，四阶段质量优化的第一环）**
