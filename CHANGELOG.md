@@ -4,6 +4,19 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · P0 修复：测试点页「批量生成功能用例」422（事件对象顶掉参数）
+
+**修复**
+- 测试点页批量生成：模板 `@click="generateCases"` 把方法名直接绑给事件，Vue 会以 `MouseEvent` 调用，`ids ?? 勾选行` 采信了事件对象，请求体变成 `test_point_ids: {"isTrusted":...}`，后端 Pydantic 报 `test_point_ids: Input should be a valid list`。改为显式调用 `@click="generateCases()"`，并在函数内用 `Array.isArray` 防御（非数组一律回落到当前勾选行）。
+- 新增构建期静态检查 `frontend/scripts/check-event-bindings.mjs`：扫描 `.vue`，禁止把带参数的方法直接绑给 `@click`；已接入 `npm run build`（先跑 `check:handlers`，失败阻断构建）。当前全前端仅历史这一处命中。
+- 行内「生成用例」（`@click="generateCases([row.id])"`）行为不变。
+
+**兼容性说明**：纯前端修复，无 API/数据库/数据变化；后端接口契约不变。`npm run build` 多一步静态检查（无新增依赖）。
+
+**基线**：pytest **472 passed**；`npm run build` 通过；headless Chrome + CDP 真实点击验证：修复前请求体为事件对象，修复后为 `[19,18,17,16,80]` 且无错误提示。
+
+---
+
 ## 2026-12-03 · 全文档口径核查 + 文档目录架构（docs/13）
 
 **修改（纯文档，无代码/数据库/接口变化）**

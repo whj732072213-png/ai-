@@ -29,7 +29,7 @@
         :disabled="selection.length === 0"
         :loading="generatingCases"
         title="为勾选的测试点批量生成功能用例"
-        @click="generateCases"
+        @click="generateCases()"
       >
         批量生成功能用例
       </el-button>
@@ -479,7 +479,10 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
 }
 
 async function generateCases(ids?: number[]) {
-  const target = ids ?? selection.value.map((item) => item.id);
+  // 防御：模板里若把方法名直接绑给事件（@click="generateCases"），Vue 会把
+  // MouseEvent 当第一个参数传进来，请求体 test_point_ids 会变成对象 → 后端 422。
+  // 只有真正的 id 数组才采信，否则回落到当前勾选行。
+  const target = Array.isArray(ids) ? ids : selection.value.map((item) => item.id);
   if (target.length === 0) return;
   generatingCases.value = true;
   try {
