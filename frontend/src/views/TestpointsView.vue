@@ -84,7 +84,7 @@
       <el-table-column label="操作" width="240" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button link type="primary" @click="generateCases([row.id])">生成用例</el-button>
+          <el-button link type="primary" :disabled="generatingCases" @click="generateCases([row.id])">生成用例</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>
@@ -479,6 +479,9 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
 }
 
 async function generateCases(ids?: number[]) {
+  // 防重：生成任务可能持续数十秒，期间再次点击会重复提交（行内按钮原先无 loading，
+  // 双击会起两个 job，test_case 无 (test_point_id, fingerprint) 唯一约束，存在重复落库风险）。
+  if (generatingCases.value) return;
   // 防御：模板里若把方法名直接绑给事件（@click="generateCases"），Vue 会把
   // MouseEvent 当第一个参数传进来，请求体 test_point_ids 会变成对象 → 后端 422。
   // 只有真正的 id 数组才采信，否则回落到当前勾选行。

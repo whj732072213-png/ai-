@@ -1,0 +1,7 @@
+{
+  "clicked": true,
+  "shown": true,
+  "toast": "用例生成失败：模型未返回有效用例",
+  "dialog": false,
+  "shot": "shots/B9-failed-path.png"
+}

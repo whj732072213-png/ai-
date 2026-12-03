@@ -1,0 +1,2108 @@
+{
+  "startedAt": "2026-12-03T03:55:41.571Z",
+  "only": "ABC",
+  "results": [
+    {
+      "id": "A1",
+      "name": "列表加载 + 审核状态筛选（正向）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 2704,
+      "detail": {
+        "rows": 20,
+        "evidence": "shots/A1-filter-approved.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=approved&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "A2",
+      "name": "生成测试点（真实 LLM，正向写）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 9424,
+      "detail": {
+        "requirement_id": 151,
+        "inserted": 1,
+        "job": "succeeded",
+        "evidence": "shots/A2-generated.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements/151/testpoints/generate",
+            "method": "POST",
+            "postData": "{\"dry_run\":false,\"wait\":false}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "method": "POST",
+            "postData": "{\"project_id\":2,\"scope\":\"test_point\",\"job_id\":27,\"trigger\":\"auto\"}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements/151/testpoints/generate",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/27",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "A3",
+      "name": "待复核需求门禁（UI 禁用 + 直调 API 400）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 2450,
+      "detail": {
+        "requirement_id": 123,
+        "ui_disabled": true,
+        "api_status": 400,
+        "evidence": "shots/A3-guard.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=needs_review&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "A4",
+      "name": "筛选空结果边界（空态）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 1162,
+      "detail": {
+        "rows": 0,
+        "evidence": "shots/A4-empty.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=rejected&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&review_status=rejected&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "A5",
+      "name": "生成接口 500（异常中断恢复）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 2706,
+      "detail": {
+        "requirement_id": 164,
+        "recovered": true,
+        "evidence": "shots/A5-recovered.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements/164/testpoints/generate",
+            "method": "POST",
+            "postData": "{\"dry_run\":false,\"wait\":false}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements/164/testpoints/generate",
+            "status": 500
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error) @ http://127.0.0.1:8011/api/requirements/164/testpoints/generate"
+      ]
+    },
+    {
+      "id": "A6",
+      "name": "生成按钮幂等（双击只发 1 次）",
+      "page": "requirements",
+      "status": "PASS",
+      "ms": 3551,
+      "detail": {
+        "requirement_id": 162,
+        "requests": 1,
+        "evidence": "shots/A6-idempotent.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements/162/testpoints/generate",
+            "method": "POST",
+            "postData": "{\"dry_run\":false,\"wait\":false}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects/2/documents",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_FAILED @ http://127.0.0.1:8011/api/requirements/162/testpoints/generate"
+      ]
+    },
+    {
+      "id": "B1",
+      "name": "多需求深链筛选（正向）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 1208,
+      "detail": {
+        "rows": 14,
+        "total": 14,
+        "evidence": "shots/B1-deeplink.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?requirement_ids=160,159&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?requirement_ids=160,159&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&requirement_ids=160,159&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "B2",
+      "name": "批量生成功能用例（真实 LLM，进度 + 跳转）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 111099,
+      "detail": {
+        "points": [
+          14,
+          13,
+          12,
+          79,
+          78
+        ],
+        "inserted": 20,
+        "job": "succeeded",
+        "toast": "用例生成：新增 20，更新 0，跳过受保护 0；规则覆盖 11/11",
+        "evidence": [
+          "shots/B2-selected.png",
+          "shots/B2-done.png"
+        ]
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "method": "POST",
+            "postData": "{\"test_point_ids\":[14,13,12,79,78],\"use_llm\":true,\"dry_run\":false}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "method": "POST",
+            "postData": "{\"project_id\":2,\"scope\":\"test_case\",\"job_id\":28,\"trigger\":\"auto\"}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/28",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "B3",
+      "name": "未选择时批量操作禁用（逆向）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 1221,
+      "detail": {
+        "states": [
+          {
+            "text": "批量生成功能用例",
+            "found": true,
+            "disabled": true,
+            "cls": "el-button el-button--primary is-disabled"
+          },
+          {
+            "text": "批量通过",
+            "found": true,
+            "disabled": true,
+            "cls": "el-button el-button--success is-disabled"
+          },
+          {
+            "text": "批量驳回",
+            "found": true,
+            "disabled": true,
+            "cls": "el-button el-button--warning is-disabled"
+          },
+          {
+            "text": "批量删除",
+            "found": true,
+            "disabled": true,
+            "cls": "el-button el-button--danger el-button--small is-disabled"
+          }
+        ],
+        "evidence": "shots/B3-disabled.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "B4",
+      "name": "行内生成用例幂等（双击只发 1 次）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 3530,
+      "detail": {
+        "point_id": 77,
+        "requests": 1,
+        "evidence": "shots/B4-idempotent.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "method": "POST",
+            "postData": "{\"test_point_ids\":[77],\"use_llm\":true,\"dry_run\":false}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_FAILED @ http://127.0.0.1:8011/api/testpoints/generate-cases"
+      ]
+    },
+    {
+      "id": "B5",
+      "name": "已审核用例保护（越权直调重新生成）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 31248,
+      "detail": {
+        "point_id": 14,
+        "case_id": 175,
+        "skipped_protected": 1,
+        "evidence": "shots/B5-protected.png"
+      },
+      "network": {
+        "requests": [],
+        "responses": []
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "B6",
+      "name": "生成接口 500（异常中断恢复）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 2364,
+      "detail": {
+        "point_id": 76,
+        "recovered": true,
+        "evidence": "shots/B6-recovered.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "method": "POST",
+            "postData": "{\"test_point_ids\":[76],\"use_llm\":true,\"dry_run\":false}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "status": 500
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error) @ http://127.0.0.1:8011/api/testpoints/generate-cases"
+      ]
+    },
+    {
+      "id": "B8",
+      "name": "薄描述测试点生成（结果必须可见）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 10502,
+      "detail": {
+        "point_id": 81,
+        "job": "succeeded",
+        "error": "",
+        "dialog": true,
+        "toast": "用例生成：新增 1，更新 0，跳过受保护 0",
+        "inserted": 1,
+        "evidence": "shots/B8-visible.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "method": "POST",
+            "postData": "{\"test_point_ids\":[81],\"use_llm\":true,\"dry_run\":false}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "method": "POST",
+            "postData": "{\"project_id\":2,\"scope\":\"test_case\",\"job_id\":30,\"trigger\":\"auto\"}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints/generate-cases",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/jobs/30",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/quality/check",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "B7",
+      "name": "筛选空结果边界（空态）",
+      "page": "testpoints",
+      "status": "PASS",
+      "ms": 1163,
+      "detail": {
+        "rows": 0,
+        "evidence": "shots/B7-empty.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?review_status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&review_status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&review_status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?review_status=approved&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&review_status=approved&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testpoints?project_id=2&review_status=approved&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C1",
+      "name": "按需求深链过滤（正向）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 1182,
+      "detail": {
+        "requirement_id": 39,
+        "rows": 3,
+        "total": 3,
+        "evidence": "shots/C1-deeplink.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&requirement_id=39&case_type=functional&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&requirement_id=39&case_type=functional&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C2",
+      "name": "编辑用例（版本 +1 + 人工标记）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 3031,
+      "detail": {
+        "case_id": 9,
+        "version": "1->2",
+        "versions": "1->2",
+        "evidence": "shots/C2-edited.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "PATCH",
+            "postData": "{\"name\":\"请假2天不触发二次审批 [E2E]\",\"level\":\"P1\",\"preconditions\":[\"员工张三(EMP001)已登录且具备请假提交权限\",\"员工张三可正常发起请假申请\"],\"steps\":[\"进入请假申请页面\",\"填写请假类型为年假，开始日期2026-03-02，结束日期2026-03-03，申请单显示请假时长为2天\",\"提交请假申请\",\"查看该申请单的审批流程与状态\"],\"test_data\":{\"applicant\":\"张三(EMP001)\",\"leave_type\":\"年假\",\"start_date\":\"2026-03-02\",\"end_date\":\"2026-03-03\",\"duration\":\"2天\"},\"expected_result\":\"提交后申请单不出现二次审批节点/待办，也不提示需二次审批；不因二次审批规则进入二次审批环节。\",\"reviewer\":\"ui\",\"reason\":\"manual edit\"}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C3",
+      "name": "批量通过 + 二次确认（含锁定）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 2537,
+      "detail": {
+        "case_id": 8,
+        "status": "approved",
+        "locked": 1,
+        "evidence": "shots/C3-approved.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=needs_review&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/bulk-review",
+            "method": "POST",
+            "postData": "{\"ids\":[8],\"action\":\"approve\",\"reviewer\":\"ui\",\"reason\":\"approve\",\"dry_run\":true}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/bulk-review",
+            "method": "POST",
+            "postData": "{\"ids\":[8],\"action\":\"approve\",\"reviewer\":\"ui\",\"reason\":\"approve\"}"
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=needs_review&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=needs_review&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/bulk-review",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/bulk-review",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=needs_review&page=1&size=20",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C4",
+      "name": "导出 Excel（真实文件，路径重定向到隔离目录）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 1685,
+      "detail": {
+        "count": 2,
+        "rows": 2,
+        "output": "storage/exports/e2e-20261203-full/testcases.xlsx",
+        "evidence": "shots/C4-exported.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/export-excel",
+            "method": "POST",
+            "postData": "{\"project_id\":2,\"output\":\"storage/exports/testcases.xlsx\",\"statuses\":[\"approved\"],\"case_type\":\"functional\"}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=approved&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/export-excel",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C5",
+      "name": "保存接口 500（异常中断恢复 + 抽屉保留）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 2643,
+      "detail": {
+        "case_id": 9,
+        "version": 2,
+        "evidence": "shots/C5-recovered.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "PATCH",
+            "postData": "{\"name\":\"请假2天不触发二次审批 [E2E]\",\"level\":\"P1\",\"preconditions\":[\"员工张三(EMP001)已登录且具备请假提交权限\",\"员工张三可正常发起请假申请\"],\"steps\":[\"进入请假申请页面\",\"填写请假类型为年假，开始日期2026-03-02，结束日期2026-03-03，申请单显示请假时长为2天\",\"提交请假申请\",\"查看该申请单的审批流程与状态\"],\"test_data\":{\"applicant\":\"张三(EMP001)\",\"leave_type\":\"年假\",\"start_date\":\"2026-03-02\",\"end_date\":\"2026-03-03\",\"duration\":\"2天\"},\"expected_result\":\"提交后申请单不出现二次审批节点/待办，也不提示需二次审批；不因二次审批规则进入二次审批环节。\",\"reviewer\":\"ui\",\"reason\":\"manual edit\"}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 500
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 500 (Internal Server Error) @ http://127.0.0.1:8011/api/testcases/9"
+      ]
+    },
+    {
+      "id": "C6",
+      "name": "保存按钮幂等（双击只发 1 次）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 3907,
+      "detail": {
+        "case_id": 9,
+        "requests": 1,
+        "evidence": "shots/C6-idempotent.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "PATCH",
+            "postData": "{\"name\":\"请假2天不触发二次审批 [E2E]\",\"level\":\"P1\",\"preconditions\":[\"员工张三(EMP001)已登录且具备请假提交权限\",\"员工张三可正常发起请假申请\"],\"steps\":[\"进入请假申请页面\",\"填写请假类型为年假，开始日期2026-03-02，结束日期2026-03-03，申请单显示请假时长为2天\",\"提交请假申请\",\"查看该申请单的审批流程与状态\"],\"test_data\":{\"applicant\":\"张三(EMP001)\",\"leave_type\":\"年假\",\"start_date\":\"2026-03-02\",\"end_date\":\"2026-03-03\",\"duration\":\"2天\"},\"expected_result\":\"提交后申请单不出现二次审批节点/待办，也不提示需二次审批；不因二次审批规则进入二次审批环节。\",\"reviewer\":\"ui\",\"reason\":\"manual edit\"}"
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_FAILED @ http://127.0.0.1:8011/api/testcases/9"
+      ]
+    },
+    {
+      "id": "C8",
+      "name": "测试数据非法 JSON（前端校验，逆向）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 2327,
+      "detail": {
+        "case_id": 9,
+        "patches": 0,
+        "evidence": "shots/C8-invalid-json.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=draft&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases/9/versions",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C9",
+      "name": "导出路径越界（安全守卫，期望 400）",
+      "page": "testcases",
+      "status": "FAIL",
+      "ms": 97,
+      "error": "导出越界期望 400，实际 500（守卫未以业务错误返回）",
+      "evidence": "shots/FAIL-C9.png",
+      "network": {
+        "requests": [],
+        "responses": []
+      },
+      "consoleErrors": []
+    },
+    {
+      "id": "C7",
+      "name": "已通过筛选（边界）",
+      "page": "testcases",
+      "status": "PASS",
+      "ms": 1164,
+      "detail": {
+        "rows": 2,
+        "total": 2,
+        "evidence": "shots/C7-approved-filter.png"
+      },
+      "network": {
+        "requests": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=approved&page=1&size=20",
+            "method": "GET",
+            "postData": null
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "method": "GET",
+            "postData": null
+          }
+        ],
+        "responses": [
+          {
+            "url": "http://127.0.0.1:8011/api/projects?page=1&size=500",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/testcases?project_id=2&case_type=functional&status=approved&page=1&size=20",
+            "status": 200
+          },
+          {
+            "url": "http://127.0.0.1:8011/api/requirements?project_id=2&page=1&size=500",
+            "status": 200
+          }
+        ]
+      },
+      "consoleErrors": []
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+[
+  {
+    "id": "A7",
+    "name": "批量生成测试点（2 个需求，真实 LLM）",
+    "status": "PASS",
+    "detail": {
+      "ids": [
+        157,
+        158
+      ],
+      "counts": [
+        9,
+        4
+      ],
+      "job": "succeeded",
+      "evidence": "shots/A7-bulk-done.png"
+    }
+  },
+  {
+    "id": "B10",
+    "name": "批量驳回测试点（二次确认 + 状态流转）",
+    "status": "PASS",
+    "detail": {
+      "point_id": 75,
+      "status": "rejected",
+      "evidence": "shots/B10-confirm.png"
+    }
+  },
+  {
+    "id": "C10",
+    "name": "批量删除用例（预演 + 软删除）",
+    "status": "PASS",
+    "detail": {
+      "case_id": 9,
+      "before": 27,
+      "after": 26,
+      "evidence": "shots/C10-confirm.png"
+    }
+  }
+]

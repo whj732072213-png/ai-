@@ -28,6 +28,24 @@
 
 ---
 
+## 2026-12-03 · 三页全量 E2E + 行内「生成用例」防重
+
+**修复**
+- 测试点页行内「生成用例」无防重：任务进行中再次点击会重复提交（第 2 个 job / LLM 调用），`test_case` 无 `(test_point_id, fingerprint)` 唯一约束，并发存在重复落库风险。`generateCases` 增加 in-flight guard，行内按钮绑定 `:disabled="generatingCases"`；双击由 2 次请求降为 1 次。
+
+**验证**
+- 隔离库副本 + 8011 + headless Chrome + 真实 LLM，三页 **27 场景（26 通过 / 1 失败）**：需求生成/批量生成/门禁 400/空态/500/幂等；测试点 5 条真实批量生成/资产保护/深链/禁用/失败提示/批量驳回；用例编辑版本+1/批量通过锁定/真实 Excel 导出/非法 JSON/批量软删。
+- 报告与证据：`docs/test-reports/e2e/20261203-full/`（29 张截图 + 网络/console + 导出文件）。
+
+**已知缺陷（未修，后端仅报告）**
+- `POST /api/testcases/export-excel` 的 `output` 越出 `storage` 时返回 500（期望 400）；守卫有效、文件未写入。根因 `_safe_output` 的 `ValueError` 未被端点捕获。
+
+**兼容性说明**：前端行为修正（生成中禁止再次点击），无 API/数据库变化；后端未改。构建门禁 `check:handlers + vue-tsc + vite build` 通过。
+
+**基线**：pytest **472 passed**；E2E **26/27**（唯一失败为上述后端错误码）。
+
+---
+
 ## 2026-12-03 · 新增 Chrome 端 E2E 自测 Agent 提示词（docs/14）
 
 **文档**
