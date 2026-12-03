@@ -8,6 +8,9 @@ CONTEXT_TAIL_CHARS = 200
 # 略高于 25 条预算线但远低于实测 provider 上限（26,499 tokens）；字符上限 ≈ 10 行 × ~80 字符/行。
 MAX_TABLE_ROWS = 10
 MAX_TABLE_CHARS = 800
+# 单元格预算（docs/16 P2-① 补强）：宽表（多列）按单元格数切分，
+# 36 格 → 规划产出 ≈ 14.4 条 × 1.75 安全系数 ≈ 25，与单块产出预算线对齐。
+MAX_TABLE_CELLS = 36
 # 小表格并入相邻段落块：避免 PRD 里大量小表格各自独立成块导致块碎、分析变慢。
 SMALL_TABLE_MERGE_CHARS = 400
 
@@ -261,6 +264,7 @@ def _table_chunks(
     *,
     max_rows: int = MAX_TABLE_ROWS,
     max_chars: int = MAX_TABLE_CHARS,
+    max_cells: int = MAX_TABLE_CELLS,
 ) -> list[str]:
     if not rows:
         return []
@@ -275,10 +279,15 @@ def _table_chunks(
     for row in body:
         candidate_rows = current_rows + [row]
         candidate_md = _table_to_markdown(candidate_rows)
-        # 双重限制：行数（含重复表头）与 Markdown 序列化后的字符数
+        # 三重限制：行数（含重复表头）、Markdown 序列化字符数、单元格数（宽表保护）
         over_rows = len(candidate_rows) > max_rows
         over_chars = len(candidate_md) > max_chars
-        if (over_rows or over_chars) and len(current_rows) > 1:
+        over_cells = sum(
+            len([c for c in line.split("|") if c.strip()])
+            for line in candidate_md.splitlines()
+            if line.strip().startswith("|")
+        ) > max_cells
+        if (over_rows or over_chars or over_cells) and len(current_rows) > 1:
             # 当前 Chunk 已有数据行才切分输出；随后新 Chunk 重新带上表头
             chunks.append(current_md)
             current_rows = [header[0]]
@@ -320,6 +329,45 @@ def _pdf(parsed: dict, max_chars: int) -> list[Chunk]:
             for table_md in _table_chunks(table):
                 chunks.append(Chunk(len(chunks), section, page.get("page"), None, None, table_md))
     return chunks
+
+
+def _split_atom_by_budget(text: str, limit: float) -> list[str]:
+    """单原子超产出预算时按句边界切分（docs/16 P2-① 补强）：
+    散文长段 est 可能远超 EST_LIMIT（如 12K 字符上限内的密集段落），
+    切成多段让打包循环可重新定界。含表格的原子不切（避免破坏 Markdown 行）。"""
+    if "\n|" in text or text.lstrip().startswith("|"):
+        return [text]
+    if estimate_planned_output(text) <= limit:
+        return [text]
+    sentences = re.split(r"(?<=[。！？；])", text)
+    pieces: list[str] = []
+    buf = ""
+    for sent in sentences:
+        if buf and estimate_planned_output(buf + sent) > limit:
+            pieces.append(buf.strip())
+            buf = sent
+        else:
+            buf += sent
+    if buf.strip():
+        pieces.append(buf.strip())
+    if len(pieces) <= 1:
+        # 无句边界：按行重试（列表条目等，行间独立可切）；仍切不开则原样返回
+        lines = text.splitlines()
+        pieces2: list[str] = []
+        buf2 = ""
+        for line in lines:
+            candidate = f"{buf2}\n{line}".strip() if buf2 else line
+            if buf2 and estimate_planned_output(candidate) > limit:
+                pieces2.append(buf2.strip())
+                buf2 = line
+            else:
+                buf2 = candidate
+        if buf2.strip():
+            pieces2.append(buf2.strip())
+        if len(pieces2) <= 1:
+            return [text]  # 单行且无句边界：允许单原子超限
+        return pieces2
+    return pieces
 
 
 def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
@@ -414,24 +462,25 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
             est = 0
 
     for text, atom_section in atoms:
-        atom_est = estimate_planned_output(text)
-        if not parts:
-            first_section = atom_section
-            parts.append(text)
-            length = len(text)
-            est = atom_est
-            continue
-        content = f"{atom_section}\n{text}" if atom_section != first_section else text
-        if length + len(content) + 2 > max_chars or est + atom_est > EST_LIMIT:
-            flush_chunk()
-            first_section = atom_section
-            parts.append(text)
-            length = len(text)
-            est = atom_est
-            continue
-        parts.append(content)
-        length += len(content) + 2
-        est += atom_est
+        for sub_text in _split_atom_by_budget(text, EST_LIMIT):
+            atom_est = estimate_planned_output(sub_text)
+            if not parts:
+                first_section = atom_section
+                parts.append(sub_text)
+                length = len(sub_text)
+                est = atom_est
+                continue
+            content = f"{atom_section}\n{sub_text}" if atom_section != first_section else sub_text
+            if length + len(content) + 2 > max_chars or est + atom_est > EST_LIMIT:
+                flush_chunk()
+                first_section = atom_section
+                parts.append(sub_text)
+                length = len(sub_text)
+                est = atom_est
+                continue
+            parts.append(content)
+            length += len(content) + 2
+            est += atom_est
     flush_chunk()
     return chunks
 

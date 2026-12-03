@@ -217,3 +217,15 @@ def test_docx_long_table_caption_repeated_across_table_chunks():
     table_chunks = [c for c in chunks if "| 编号 | 内容 |" in c.text]
     assert len(table_chunks) > 1
     assert all("表16　异常与边界场景处理要求" in c.text for c in table_chunks)
+
+
+def test_wide_table_split_by_cell_budget():
+    """docs/16 P2-① 补强：宽表按单元格预算切分（行/字符均未超限时）。"""
+    from app.requirement.chunker import MAX_TABLE_CELLS, _table_chunks
+
+    rows = [["c" + str(i) for i in range(6)]] + [["v"] * 6 for _ in range(12)]
+    parts = _table_chunks(rows)
+    assert len(parts) > 1
+    for part in parts:
+        cells = sum(len([c for c in line.split("|") if c.strip()]) for line in part.splitlines() if line.strip().startswith("|"))
+        assert cells <= MAX_TABLE_CELLS
