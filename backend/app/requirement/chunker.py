@@ -4,20 +4,21 @@ from dataclasses import dataclass, field
 
 CONTEXT_TAIL_CHARS = 200
 # 超大表格保护：超过行数或字符阈值时按行切分，每段重复表头，避免单块超长吞没上下文。
-# docs/16 重标定：行数上限对齐「单块产出预算 ≤25 条 × 1.2 冗余」；字符上限 ≈ 30 行 × ~80 字符/行。
-MAX_TABLE_ROWS = 30
-MAX_TABLE_CHARS = 2400
+# docs/16 标定后收紧：10 行 × ~4 列 ≈ 40 单元格 → 规划产出 ≈ 16 条 × 1.75 安全系数 ≈ 28，
+# 略高于 25 条预算线但远低于实测 provider 上限（26,499 tokens）；字符上限 ≈ 10 行 × ~80 字符/行。
+MAX_TABLE_ROWS = 10
+MAX_TABLE_CHARS = 800
 # 小表格并入相邻段落块：避免 PRD 里大量小表格各自独立成块导致块碎、分析变慢。
 SMALL_TABLE_MERGE_CHARS = 400
 
 # docs/16 产出预算驱动的动态分块（docx ordered 路径）：
 # - 输入预算 DOCX_INPUT_CAP_CHARS：单块字符上限（实测 max_in 仅 1,649 tokens，输入侧远未到瓶颈）
 # - 输出预算 OUTPUT_BUDGET_REQS：单块预计产出 ≤25 条（实测 max_out 26,499 tokens 疑似 provider 上限）
-# - EST_SAFETY：预估安全系数，规划值 = est × SAFETY ≤ OUTPUT_BUDGET_REQS
+# - EST_SAFETY：预估安全系数（2026-12-03 job27 标定：est×1.75 覆盖 17/17 块实际产出）
 DOCX_INPUT_CAP_CHARS = 12_000
 OUTPUT_BUDGET_REQS = 25
-EST_SAFETY = 1.5
-EST_LIMIT = OUTPUT_BUDGET_REQS / EST_SAFETY  # ≈ 16.7 条
+EST_SAFETY = 1.75
+EST_LIMIT = OUTPUT_BUDGET_REQS / EST_SAFETY  # ≈ 14.3 条
 
 
 @dataclass
@@ -50,7 +51,7 @@ def estimate_output_potential(text: str) -> int:
     - 散文段落：max(段数×0.3, 总字符/500)——字符项是保守下限：
       900 字符散文即使只数出 1 段，实际可拆点也多（生产实测 75 字符/条），
       纯段数系数会把长段落低估到 est=1 而漏掉 too_coarse 触发。
-    只用于「切块预算」与「too_coarse/too_fine 相对判定」，不参与业务判定。
+    只用于 too_coarse/too_fine 质量门相对判定（切块预算改用 estimate_planned_output）。
     """
     text = text or ""
     if not text.strip():
@@ -73,6 +74,38 @@ def estimate_output_potential(text: str) -> int:
     rows = max(0, rows - 2)  # 表头 + 分隔行
     prose_component = max(paras * 0.3, prose_chars / 500.0)
     est = 1.0 * rows + 0.7 * items + prose_component
+    return max(1, int(round(est)))
+
+
+_SENTENCE_RE = re.compile(r"[。！？；]")
+
+
+def estimate_planned_output(text: str) -> int:
+    """打包用产出预估（docs/16 Q1 标定结果，2026-12-03 job27 实证）。
+
+    est = 0.4×表格单元格数 + 2.7×列表条目数 + 0.9×句数
+    - 标定数据：doc6 v2 的 17 块 × 实际产出 632 条（检查点全量标签）；
+    - 拟合质量：相对 MAE 29%（验收线 ≤30%）；
+    - 上包络：est × EST_SAFETY(1.75) 覆盖 17/17 块实际产出。
+
+    与 estimate_output_potential 的区别：本函数用于「切块预算」（需要上偏安全），
+    后者用于 too_coarse/too_fine 质量门（需要贴近真实中位，语义与既有回归测试绑定，不改动）。
+    """
+    text = text or ""
+    if not text.strip():
+        return 0
+    cells = 0
+    items = 0
+    sentences = len(_SENTENCE_RE.findall(text))
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("|"):
+            cells += len([c for c in s.split("|") if c.strip()])
+        elif _LIST_ITEM_RE.match(s):
+            items += 1
+    est = 0.4 * cells + 2.7 * items + 0.9 * sentences
     return max(1, int(round(est)))
 
 
@@ -322,7 +355,7 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
             est = 0
 
     for text, atom_section in atoms:
-        atom_est = estimate_output_potential(text)
+        atom_est = estimate_planned_output(text)
         if not parts:
             first_section = atom_section
             parts.append(text)

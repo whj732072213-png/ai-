@@ -4,6 +4,19 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-03 · P2-① est 产出预估系数标定（job27 实证拟合）
+
+**修改**
+- 新增 `chunker.estimate_planned_output`：打包用产出预估 = 0.4×表格单元格数 + 2.7×列表条目数 + 0.9×句数（doc6 v2 的 17 块 632 条真实产出拟合，相对 MAE 29%，est×1.75 覆盖全部块）。
+- `estimate_output_potential` 保留原公式，仅用于 too_coarse/too_fine 质量门（语义不变，回归测试绑定）。
+- 常量：EST_SAFETY 1.5→1.75（EST_LIMIT≈14.3）、MAX_TABLE_ROWS 30→10、MAX_TABLE_CHARS 2400→800。
+
+**兼容性说明**：只影响 docx 有序路径未来分析的切块预算；doc6 现有分析结果不回改（检查点 chunk_fp 守卫隔离新旧分块）。
+
+**基线**：pytest **480 passed**（477+3 新增）。
+
+---
+
 ## 2026-12-03 · 需求分析切块粒度修正 P0/P1（产出预算分块 + 检查点指纹守卫）
 
 **新增**

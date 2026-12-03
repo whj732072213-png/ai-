@@ -1,4 +1,4 @@
-from app.requirement.chunker import _split_blocks, chunk_document, estimate_output_potential
+from app.requirement.chunker import _split_blocks, chunk_document, estimate_output_potential, estimate_planned_output
 
 
 def test_estimate_output_potential_table_rows():
@@ -16,6 +16,22 @@ def test_estimate_output_potential_prose_char_floor():
     assert estimate_output_potential("甲" * 1000) == 2
     assert estimate_output_potential("短文本。") == 1
     assert estimate_output_potential("") == 0
+
+
+def test_estimate_planned_output_cells():
+    # 表头+分隔+10 数据行 = 12 行 × 3 列 = 36 单元格 → 0.4×36 = 14.4 → 14
+    text = "\n".join(["| a | b | c |", "| --- | --- | --- |"] + [f"| x{i} | y{i} | z{i} |" for i in range(10)])
+    assert estimate_planned_output(text) == 14
+
+
+def test_estimate_planned_output_sentences():
+    assert estimate_planned_output("句子一。句子二。句子三。") == 3
+    assert estimate_planned_output("") == 0
+
+
+def test_estimate_planned_output_list_items():
+    # 2.7 × 10 = 27（标定系数，docs/16 Q1）
+    assert estimate_planned_output("\n".join(f"- 项{i}" for i in range(10))) == 27
 
 
 def test_long_paragraph_split_within_limit():
