@@ -1,0 +1,146 @@
+[
+  {
+    "id": "A01",
+    "name": "刷新按钮",
+    "status": "PASS",
+    "detail": {
+      "requests": 1,
+      "evidence": "shots/A01-refresh.png"
+    }
+  },
+  {
+    "id": "A02",
+    "name": "分页：下一页/上一页",
+    "status": "PASS",
+    "detail": {
+      "total": 128,
+      "evidence": "shots/A02-pagination.png"
+    }
+  },
+  {
+    "id": "A03",
+    "name": "随机抽验：打开/换一批/查看详情/关闭",
+    "status": "PASS",
+    "detail": {
+      "ids": 5,
+      "requests": "1->2",
+      "evidence": "shots/A03-sample-detail.png"
+    }
+  },
+  {
+    "id": "A04",
+    "name": "批量生成测试点（2 个需求，真实 LLM）",
+    "status": "PASS",
+    "detail": {
+      "ids": [
+        157,
+        158
+      ],
+      "counts": [
+        17,
+        10
+      ],
+      "evidence": "shots/A04-bulk-generated.png"
+    }
+  },
+  {
+    "id": "A05",
+    "name": "批量通过（2 个待复核需求）",
+    "status": "PASS",
+    "detail": {
+      "ids": [
+        142,
+        137
+      ],
+      "evidence": "shots/A05-bulk-approve.png"
+    }
+  },
+  {
+    "id": "A06",
+    "name": "批量驳回（2 个待复核需求）",
+    "status": "PASS",
+    "detail": {
+      "ids": [
+        123,
+        167
+      ],
+      "evidence": "shots/A06-bulk-reject.png"
+    }
+  },
+  {
+    "id": "A07",
+    "name": "行内详情 + 查看测试点跳转",
+    "status": "PASS",
+    "detail": {
+      "rows": 10,
+      "url": "/testpoints?project_id=2&requirement_id=165",
+      "evidence": "shots/A07-goto-testpoints.png"
+    }
+  },
+  {
+    "id": "A08",
+    "name": "行内详情 + 查看用例跳转（req 39）",
+    "status": "PASS",
+    "detail": {
+      "rows": 3,
+      "evidence": "shots/A08-goto-testcases.png"
+    }
+  },
+  {
+    "id": "A09",
+    "name": "抽屉保存修改（需求标题）",
+    "status": "PASS",
+    "detail": {
+      "before": "零元、组合与余额支付链路验收",
+      "after": "零元、组合与余额支付链路验收 [按钮覆盖]",
+      "evidence": "shots/A09-saved.png"
+    }
+  },
+  {
+    "id": "A10",
+    "name": "AI 评审需求（真实 LLM）",
+    "status": "PASS",
+    "detail": {
+      "clarifications": "0->7",
+      "toast": "评审完成：新增质疑点 7 条",
+      "evidence": "shots/A10-ai-review.png"
+    }
+  },
+  {
+    "id": "A11",
+    "name": "行内生成测试点 + 重新生成",
+    "status": "PASS",
+    "detail": {
+      "first": 1,
+      "evidence": "shots/A11-regenerated.png"
+    }
+  },
+  {
+    "id": "A12",
+    "name": "行内通过 / 驳回",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/A12-row-review.png"
+    }
+  },
+  {
+    "id": "A13",
+    "name": "行内删除需求（整链软删）",
+    "status": "PASS",
+    "detail": {
+      "target": 161,
+      "points": 0,
+      "evidence": "shots/A13-deleted.png"
+    }
+  },
+  {
+    "id": "A14",
+    "name": "批量删除需求（预演 + 整链软删）",
+    "status": "PASS",
+    "detail": {
+      "target": 158,
+      "preview": "批量删除确认\n\n将删除 1 条需求，影响测试点 10、用例 0（整链软删除）。确认？\n\n取消\n删除",
+      "evidence": "shots/A14-bulk-confirm.png"
+    }
+  }
+]

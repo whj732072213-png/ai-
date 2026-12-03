@@ -510,7 +510,11 @@ async function bulkRemove() {
 
 async function remove(row: TestCase) {
   try {
-    await ElMessageBox.confirm(`删除用例「${row.name}」？（行数据不物理删除，列表中不再显示）`, "删除确认", { type: "warning" });
+    await ElMessageBox.confirm(`删除用例「${row.name}」？（行数据不物理删除，列表中不再显示）`, "删除确认", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
   } catch {
     return;
   }

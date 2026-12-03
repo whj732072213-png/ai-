@@ -1,0 +1,116 @@
+[
+  {
+    "id": "C01",
+    "name": "刷新按钮",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C01-refresh.png"
+    }
+  },
+  {
+    "id": "C02",
+    "name": "批量通过用例",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C02-approve.png"
+    }
+  },
+  {
+    "id": "C03",
+    "name": "批量驳回用例",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C03-reject.png"
+    }
+  },
+  {
+    "id": "C04",
+    "name": "抽屉保存修改（版本 +1）",
+    "status": "PASS",
+    "detail": {
+      "name": "请假2天不触发二次审批 [按钮覆盖]",
+      "version": 2,
+      "evidence": "shots/C04-saved.png"
+    }
+  },
+  {
+    "id": "C05",
+    "name": "抽屉回滚到 v1",
+    "status": "PASS",
+    "detail": {
+      "name": "请假2天不触发二次审批",
+      "version": 3,
+      "versions": 3,
+      "evidence": "shots/C05-rolled-back.png"
+    }
+  },
+  {
+    "id": "C06",
+    "name": "抽屉通过并锁定",
+    "status": "PASS",
+    "detail": {
+      "status": "approved",
+      "locked": 1,
+      "evidence": "shots/C06-approved.png"
+    }
+  },
+  {
+    "id": "C07",
+    "name": "抽屉驳回",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C07-rejected.png"
+    }
+  },
+  {
+    "id": "C08",
+    "name": "行内详情（抽屉）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C08-detail.png"
+    }
+  },
+  {
+    "id": "C09",
+    "name": "批量删除用例（预演 + 软删）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C09-confirm.png"
+    }
+  },
+  {
+    "id": "C10",
+    "name": "行内删除用例",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C10-deleted.png"
+    }
+  },
+  {
+    "id": "C11",
+    "name": "导出 Excel（真实文件）",
+    "status": "PASS",
+    "detail": {
+      "count": 2,
+      "evidence": "shots/C11-exported.png"
+    }
+  },
+  {
+    "id": "C12",
+    "name": "随机抽验：打开/换一批/查看详情/关闭",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/C12-sample-detail.png"
+    }
+  },
+  {
+    "id": "C13",
+    "name": "分页：下一页/上一页（补数据后）",
+    "status": "PASS",
+    "detail": {
+      "total": 23,
+      "inserted": 19,
+      "evidence": "shots/C13-pagination.png"
+    }
+  }
+]

@@ -1,0 +1,101 @@
+[
+  {
+    "id": "B01",
+    "name": "刷新按钮",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/B01-refresh.png"
+    }
+  },
+  {
+    "id": "B02",
+    "name": "分页：下一页/上一页",
+    "status": "PASS",
+    "detail": {
+      "total": 33,
+      "evidence": "shots/B02-pagination.png"
+    }
+  },
+  {
+    "id": "B04",
+    "name": "批量生成功能用例（2 条，真实 LLM）+ 跳转",
+    "status": "PASS",
+    "detail": {
+      "ids": [
+        14,
+        13
+      ],
+      "inserted": 7,
+      "evidence": "shots/B04-generated.png"
+    }
+  },
+  {
+    "id": "B05",
+    "name": "批量通过测试点",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/B05-approve.png"
+    }
+  },
+  {
+    "id": "B06",
+    "name": "批量驳回测试点",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/B06-reject.png"
+    }
+  },
+  {
+    "id": "B03",
+    "name": "随机抽验：打开/换一批/查看详情/关闭",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/B03-sample-detail.png"
+    }
+  },
+  {
+    "id": "B07",
+    "name": "行内详情（抽屉）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/B07-detail.png"
+    }
+  },
+  {
+    "id": "B08",
+    "name": "行内生成用例（真实 LLM）",
+    "status": "PASS",
+    "detail": {
+      "inserted": 1,
+      "evidence": "shots/B08-single-generated.png"
+    }
+  },
+  {
+    "id": "B09",
+    "name": "行内编辑：保存 + 取消",
+    "status": "PASS",
+    "detail": {
+      "title": "超时后支付成功自动退款通知文案正确 [按钮覆盖]",
+      "evidence": "shots/B09-saved.png"
+    }
+  },
+  {
+    "id": "B10",
+    "name": "批量删除测试点（预演 + 整链软删）",
+    "status": "PASS",
+    "detail": {
+      "target": 13,
+      "cases": 3,
+      "evidence": "shots/B10-confirm.png"
+    }
+  },
+  {
+    "id": "B11",
+    "name": "行内删除测试点",
+    "status": "PASS",
+    "detail": {
+      "target": 76,
+      "evidence": "shots/B11-deleted.png"
+    }
+  }
+]

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "D01",
+    "name": "AI 分析文档（未选文档门禁）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/D01-analyze-guard.png"
+    }
+  },
+  {
+    "id": "D02",
+    "name": "重试失败分块（未选文档门禁）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/D02-retry-guard.png"
+    }
+  },
+  {
+    "id": "D03",
+    "name": "AI 分析文档（上传小文档 + 真实分析）",
+    "status": "PASS",
+    "detail": {
+      "document_id": 9,
+      "requirements": 6,
+      "job": "succeeded",
+      "evidence": "shots/D03-analyzed.png"
+    }
+  },
+  {
+    "id": "D04",
+    "name": "重试失败分块（无失败分块提示）",
+    "status": "PASS",
+    "detail": {
+      "evidence": "shots/D04-retry-none.png"
+    }
+  },
+  {
+    "id": "D05",
+    "name": "澄清点按钮：已解决/重新打开/忽略",
+    "status": "PASS",
+    "detail": {
+      "clarification_id": 1,
+      "evidence": "shots/D05-clarification.png"
+    }
+  }
+]
