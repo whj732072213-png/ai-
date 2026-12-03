@@ -28,7 +28,8 @@ npm-debug.log*
 yarn-error.log*
 
 # ---- 派生产物 ----
-/.tmp/          # E2E/临时脚本与截图（不入库）
+# E2E/临时脚本与截图（不入库）
+/.tmp/
 *.tar.gz
 
 # ---- IDE / 系统 ----
