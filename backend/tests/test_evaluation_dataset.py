@@ -1,4 +1,4 @@
-"""docs/17 阶段三：人工金标评测闭环 · 数据集 + API 用例评测 + LLM 评审（带可验证原文依据）。"""
+"""docs/plans/17 阶段三：人工金标评测闭环 · 数据集 + API 用例评测 + LLM 评审（带可验证原文依据）。"""
 
 import pytest
 from fastapi.testclient import TestClient

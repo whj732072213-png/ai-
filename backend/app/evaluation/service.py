@@ -1,7 +1,7 @@
 """AI 评测中心 · 服务层：任务创建、执行（后台线程）、报告聚合、人工复核。
 
 只读评测：不修改正式 TestCase / 审核状态 / 保护字段。
-docs/17 阶段三：功能/API 用例均可评测、快照保留证据/规则关联/断言、
+docs/plans/17 阶段三：功能/API 用例均可评测、快照保留证据/规则关联/断言、
 人工金标数据集闭环（EvaluationDataset/Sample）、LLM 评审（可验证原文依据、不自动批准）。
 """
 
@@ -51,7 +51,7 @@ def _restore_stale_running(db: Session) -> None:
 
 
 def _case_snapshot(case: TestCase, api_spec_id: int | None = None) -> dict:
-    """docs/17 阶段三：快照保留证据、规则关联、断言；API 用例保留请求与契约引用。
+    """docs/plans/17 阶段三：快照保留证据、规则关联、断言；API 用例保留请求与契约引用。
 
     P1-02：额外记录来源用例 ID、版本号、项目、用例类型与审核状态，
     保证金标样本可追溯（复用 JSON 快照，无数据迁移）。
@@ -109,7 +109,7 @@ def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase
             return [], "手动选择至少需要一条用例"
         query = query.filter(TestCase.id.in_(payload.case_ids))
     elif payload.source_type == "dataset":
-        # docs/17 阶段三：金标数据集来源——按样本的测试点取当前有效用例做目标
+        # docs/plans/17 阶段三：金标数据集来源——按样本的测试点取当前有效用例做目标
         # P1-03：后端强制校验数据集项目/类型与评测任务一致，混入其他项目资产时明确报错
         try:
             dataset_id = int(str(payload.source_ref or "").split(":")[-1])
@@ -172,7 +172,7 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
     _restore_stale_running(db)
     if db.get(Project, payload.project_id) is None:
         return None, "项目不存在"
-    # docs/17 阶段三：指标白名单按用例类型校验（API 评测需契约类指标；金标对照 reference_match 始终有效）
+    # docs/plans/17 阶段三：指标白名单按用例类型校验（API 评测需契约类指标；金标对照 reference_match 始终有效）
     allowed = (API_METRICS if payload.target_type == "api_testcase" else RULE_METRICS) + ("reference_match",)
     if not any(payload.metrics.get(code) for code in allowed):
         return None, "至少开启一项该类型的评测指标"
@@ -228,7 +228,7 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
 
 
 def _metric_summary(results: list[dict], total_samples: int, codes: list[str]) -> dict:
-    """按本任务启用的指标码聚合分子/分母/跳过（docs/17 阶段三泛化：功能与 API 指标同口径）。"""
+    """按本任务启用的指标码聚合分子/分母/跳过（docs/plans/17 阶段三泛化：功能与 API 指标同口径）。"""
     summary: dict = {}
     for code in codes:
         relevant = [result for result in results if code in result and isinstance(result.get(code), dict)]
@@ -258,7 +258,7 @@ def _metric_summary(results: list[dict], total_samples: int, codes: list[str]) -
 
 
 def _quote_in_text(quote: str, *texts: str) -> bool:
-    """可验证原文依据：quote 规范化空白后必须完整出现在任一快照原文中（docs/17 阶段三）。"""
+    """可验证原文依据：quote 规范化空白后必须完整出现在任一快照原文中（docs/plans/17 阶段三）。"""
     normalized_quote = re.sub(r"\s+", "", quote)
     if not normalized_quote:
         return False
@@ -482,7 +482,7 @@ def execute_run(db: Session, run_id: int, *, wait: bool = False) -> tuple[dict, 
     return {"ok": True, "run_id": run_id, "status": "running"}, 200
 
 
-# ---------------------------------------------------------------- docs/17 阶段三：人工金标数据集
+# ---------------------------------------------------------------- docs/plans/17 阶段三：人工金标数据集
 
 
 def _dataset_brief(dataset: EvaluationDataset) -> dict:

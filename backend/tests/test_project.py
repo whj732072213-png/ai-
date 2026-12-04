@@ -69,7 +69,7 @@ def test_document_upload_list_delete_and_reparse():
     reparse = client.post(f"/api/documents/{document_id}/reparse")
     assert reparse.status_code == 200
     assert reparse.json()["reparsed"] is True
-    # docs/16 第 2 步：reparse 不再原地覆盖同版本 parsed，而是新建版本行
+    # docs/plans/16 第 2 步：reparse 不再原地覆盖同版本 parsed，而是新建版本行
     assert reparse.json()["version"] == 2
     session = factory()
     versions = (

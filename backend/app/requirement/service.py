@@ -101,7 +101,7 @@ def _quote_ok(quote: str, source: str) -> bool:
 
 
 def _is_too_coarse(chunk_text: str, produced: list) -> bool:
-    """拆解颗粒度判定（docs/16 Q2 相对阈值）：以确定性「产出潜力」为基准，
+    """拆解颗粒度判定（docs/plans/16 Q2 相对阈值）：以确定性「产出潜力」为基准，
     潜力 ≥2 且实际产出 < max(2, 0.3×潜力) 视为偏粗。
     原 800 字符绝对阈值随块粒度变化会静默失效（长块恒真、细块恒假），故改相对式；
     潜力估算见 chunker.estimate_output_potential（散文段落含 字符/500 保守下限）。"""
@@ -112,7 +112,7 @@ def _is_too_coarse(chunk_text: str, produced: list) -> bool:
 
 
 def _is_too_fine(chunk_text: str, produced: list) -> bool:
-    """过度拆分判定（docs/16 Q2）：短文本产出远超潜力（>2×）视为过度拆分。"""
+    """过度拆分判定（docs/plans/16 Q2）：短文本产出远超潜力（>2×）视为过度拆分。"""
     if len(chunk_text) >= 400:
         return False
     est = estimate_output_potential(chunk_text)
@@ -296,7 +296,7 @@ def analyze_document(
     job = None
     checkpoints: dict[int, AnalysisChunkCheckpoint] = {}
 
-    # docs/16 Q3：全局大纲（确定性、默认关）。大纲口径变化时旧检查点不得复用。
+    # docs/plans/16 Q3：全局大纲（确定性、默认关）。大纲口径变化时旧检查点不得复用。
     outline = ""
     outline_fp = ""
     prior_outline_fp = ""
@@ -309,7 +309,7 @@ def analyze_document(
         if outline:
             outline_fp = chunk_fingerprint(outline)
 
-    # docs/17 阶段四：人工粒度反馈——文档存在「拆得太粗」反馈 → 全文档细粒度抽取，
+    # docs/plans/17 阶段四：人工粒度反馈——文档存在「拆得太粗」反馈 → 全文档细粒度抽取，
     # 且不复用旧检查点（抽取口径变化，检查点产物不再同口径）
     force_fine = any(
         (item.meta or {}).get("granularity_feedback") == "too_coarse"
@@ -405,7 +405,7 @@ def analyze_document(
     for chunk in chunks:
         checkpoint = checkpoints.get(chunk.index)
         # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取；
-        # docs/17 阶段四：细粒度反馈驱动的重分析不复用检查点（口径不同）
+        # docs/plans/17 阶段四：细粒度反馈驱动的重分析不复用检查点（口径不同）
         if (
             not force_fine
             and checkpoint is not None
@@ -1133,7 +1133,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             .filter(BusinessRule.requirement_id == row.id, BusinessRule.fingerprint == rule_fp)
             .first()
         )
-        # docs/17 阶段一：规则级证据——复用 _quote_ok 逐字校验（与需求级证据同路径）；
+        # docs/plans/17 阶段一：规则级证据——复用 _quote_ok 逐字校验（与需求级证据同路径）；
         # 无有效引文的规则不得标 explicit，降级为待确认（历史/旧模型输出同样保守处理）。
         valid_rule_evidence = [item for item in (rule.evidence or []) if _quote_ok(item.quote, chunk.text)]
         rule_reasoning = rule.reasoning_type
@@ -1192,7 +1192,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
     # A1 编号/章节追溯：确定性提取块内编号与章节引用，合并进 Requirement.meta（不覆盖既有键）
     trace_meta = build_trace_meta(getattr(chunk, "text", "") or "", data.rules)
     merged_meta = dict(row.meta or {})
-    # docs/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载，测试点/用例各有列）
+    # docs/plans/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载，测试点/用例各有列）
     merged_meta["prompt_version"] = get_prompt_version()
     if trace_meta:
         for key, value in trace_meta.items():
@@ -1279,7 +1279,7 @@ def get_requirement(db: Session, requirement_id: int) -> dict | None:
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
     evidence = db.query(Evidence).filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id).all()
     clarifications = db.query(Clarification).filter(Clarification.requirement_id == requirement.id).all()
-    # docs/17 体验优化 C：规则级证据映射（前端业务规则表证据列的数据来源）
+    # docs/plans/17 体验优化 C：规则级证据映射（前端业务规则表证据列的数据来源）
     rule_evidence: dict[int, list] = defaultdict(list)
     if rules:
         for item in (

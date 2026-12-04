@@ -128,7 +128,7 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
     )
     has_requirement_evidence = bool(requirement_evidence_rows)
     if requirement.description and (has_explicit_rule or has_requirement_evidence):
-        # docs/17 阶段一：泛化主流程点只承载需求级证据，不声明覆盖任何具体规则
+        # docs/plans/17 阶段一：泛化主流程点只承载需求级证据，不声明覆盖任何具体规则
         # （rule_refs=[] 防止"一个主流程点让全部规则显示已覆盖"的虚假覆盖）。
         requirement_evidence = [
             {
@@ -259,7 +259,7 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
                     {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
                 )
                 break
-        # docs/17 阶段一：LLM 未精确命中任何规则时保持空关联，不得兜底全关联
+        # docs/plans/17 阶段一：LLM 未精确命中任何规则时保持空关联，不得兜底全关联
         # （否则一个不相关的 LLM 点会虚报覆盖全部规则）。
         points.append(
             {
@@ -349,7 +349,7 @@ def regenerate_for_requirement(
 
     # B2 生成前覆盖规划：以当前有效测试点为基线计算「规则×维度」缺口，
     # 注入 LLM 生成提示，生成后同算法回算对照（不落新表、不阻断生成）。
-    # docs/17 阶段一：覆盖三态——已验证（关联+规则级证据）/ 未验证关联 / 未覆盖。
+    # docs/plans/17 阶段一：覆盖三态——已验证（关联+规则级证据）/ 未验证关联 / 未覆盖。
     valid_rules = [rule for rule in rules if not rule.needs_confirmation]
     existing_points = (
         db.query(TestPoint)
@@ -386,7 +386,7 @@ def regenerate_for_requirement(
     llm_status = {"called": False, "status": "skipped", "error": ""}
     if use_llm:
         coverage_hint = coverage_plan.coverage_hint_text(plan)
-        # docs/17 阶段四：人工粒度反馈——「拆得过细」注入生成提示，合并碎片化场景
+        # docs/plans/17 阶段四：人工粒度反馈——「拆得过细」注入生成提示，合并碎片化场景
         if (requirement.meta or {}).get("granularity_feedback") == "too_fine":
             granularity_note = "该需求已被人工确认「拆得过细」：请输出精炼的测试点，相近场景合并，避免过度拆分。"
             coverage_hint = f"{coverage_hint}\n\n{granularity_note}" if coverage_hint else granularity_note

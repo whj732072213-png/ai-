@@ -1,4 +1,4 @@
-"""docs/16 Q4 试点：表格行确定性直采的单元测试。"""
+"""docs/plans/16 Q4 试点：表格行确定性直采的单元测试。"""
 from app.requirement.table_rows import extract_table_candidates
 
 

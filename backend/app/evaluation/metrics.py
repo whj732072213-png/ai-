@@ -98,7 +98,7 @@ def overall_status(results: list[dict]) -> str:
     return "passed"
 
 
-# ---------------------------------------------------------------- docs/17 阶段三：API 用例 + 金标对照
+# ---------------------------------------------------------------- docs/plans/17 阶段三：API 用例 + 金标对照
 
 
 def metric_contract(snapshot: dict, spec) -> dict:

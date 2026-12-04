@@ -1,4 +1,4 @@
-"""docs/17 阶段二：API 用例生成前的接口契约校验 · 纯函数与生成钩子回归。"""
+"""docs/plans/17 阶段二：API 用例生成前的接口契约校验 · 纯函数与生成钩子回归。"""
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine

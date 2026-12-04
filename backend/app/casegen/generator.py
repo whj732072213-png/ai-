@@ -111,7 +111,7 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
         row = _to_row(point, model, "draft")
         # C1 断言字段白名单：未声明字段 → needs_review + 质量问题（不静默丢弃）
         field_issues = assertion_guard.validate_assertions(api, row.get("assertions"))
-        # docs/17 阶段二：接口契约校验（方法/路径/路径参数/必填字段/状态码/空断言）
+        # docs/plans/17 阶段二：接口契约校验（方法/路径/路径参数/必填字段/状态码/空断言）
         contract_issues = contract_guard.validate_case(api, row.get("request"), row.get("assertions"))
         issues = list(dict.fromkeys(contract_issues + field_issues))
         if issues:

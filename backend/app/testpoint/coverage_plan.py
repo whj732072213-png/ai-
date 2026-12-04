@@ -1,4 +1,4 @@
-"""生成前覆盖规划（docs/11 方案 B2 · 关联 DEF-017/DEF-011）。
+"""生成前覆盖规划（docs/plans/11 方案 B2 · 关联 DEF-017/DEF-011）。
 
 生成测试点**之前**按「规则 × 维度（正/反/边界/状态/权限/幂等）」计算缺口清单：
 - 维度由确定性关键字提示（无需 LLM）；
@@ -87,7 +87,7 @@ def covered_dimensions_of_rule(points: Iterable, rule_id: int) -> set[str]:
 def build_coverage_plan(requirement, rules: list, existing_points: list, *, evidence_rule_ids: set[int] | None = None) -> dict:
     """生成前缺口清单（rules 应为非失效、非待确认规则；existing_points 为当前有效测试点）。
 
-    docs/17 阶段一（三态口径）：
+    docs/plans/17 阶段一（三态口径）：
     - 已验证覆盖 verified = 关联 + 规则级有效证据（rule.id ∈ evidence_rule_ids）；
     - 未验证关联 unverified = 有关联点但规则无证据，**不得消除缺口**，另行列「待验证」；
     - 未覆盖 missing = 未经验证覆盖的建议维度（无关联，或关联但未验证）。
@@ -154,7 +154,7 @@ def unresolved_after_generation(
     *,
     evidence_rule_ids: set[int] | None = None,
 ) -> list[dict]:
-    """生成后对照（docs/17 三态口径）：缺口规则中仍未被「验证覆盖」维度的清单；
+    """生成后对照（docs/plans/17 三态口径）：缺口规则中仍未被「验证覆盖」维度的清单；
     未验证关联（有关联无证据）不得视为已解决，随条目以 unverified_dimensions 呈现。"""
     evidence_ids = evidence_rule_ids or set()
     rules_by_id = {rule.id: rule for rule in rules}

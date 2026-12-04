@@ -1,4 +1,4 @@
-"""rule_refs / covered_rules 统一口径（docs/11 方案 A2 · DEF-005/017 残留）。
+"""rule_refs / covered_rules 统一口径（docs/plans/11 方案 A2 · DEF-005/017 残留）。
 
 权威键 = `BusinessRule.id`（库内稳定，rule_refs 已写入）；
 历史行只有 `name` 时按「当前有效规则」名称兜底解析，**限定 requirement_id**

@@ -223,7 +223,7 @@ def test_a2_covered_rule_refs_subset_and_uncovered_rule_ids(monkeypatch):
 
 
 def test_empty_covered_rules_no_blanket_refs(monkeypatch):
-    """docs/17 验收③：模型返回空规则覆盖时不得兜底全关联（虚假覆盖）。"""
+    """docs/plans/17 验收③：模型返回空规则覆盖时不得兜底全关联（虚假覆盖）。"""
     def fake_call(system, user, schema, **kwargs):
         return FunctionalCaseResult(
             cases=[

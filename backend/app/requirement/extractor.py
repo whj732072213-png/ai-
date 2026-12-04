@@ -21,7 +21,7 @@ class ExtractedRule(BaseModel):
     is_explicit: bool = True
     needs_confirmation: bool = False
     reasoning_type: Literal["explicit", "inferred", "unknown"] = "explicit"
-    # docs/17 阶段一：规则级引文——与需求级证据同构，quote 必须逐字摘自块原文
+    # docs/plans/17 阶段一：规则级引文——与需求级证据同构，quote 必须逐字摘自块原文
     evidence: list[ExtractedEvidence] = Field(default_factory=list)
 
 
@@ -56,7 +56,7 @@ def extract_from_chunk(
         title, chunk.section, chunk.page, chunk.text, prev_tail=getattr(chunk, "prev_tail", ""), fine_grained=fine_grained
     )
     if outline:
-        # docs/16 Q3：全局大纲注入 user 提示（追加段，不改既有文案），纪律与 prev_tail 相同
+        # docs/plans/16 Q3：全局大纲注入 user 提示（追加段，不改既有文案），纪律与 prev_tail 相同
         user = (
             user
             + "\n\n文档全局大纲（仅用于理解上下文，不得作为需求或证据来源）：\n"

@@ -232,7 +232,7 @@ def test_stalled_ignores_alive_thread():
 
 
 def test_resume_does_not_reuse_mismatched_chunk_fingerprint(monkeypatch):
-    """docs/16 第 2 步：检查点复用前校验块内容指纹，指纹不匹配不得复用。"""
+    """docs/plans/16 第 2 步：检查点复用前校验块内容指纹，指纹不匹配不得复用。"""
     db = _session()
     document, _ = ingest_document(db, "prd.md", PRD_MULTI)
     job = _make_job(db, document)

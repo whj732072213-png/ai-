@@ -1,4 +1,4 @@
-"""docs/17 阶段四：拆分粒度人工反馈 + 生成产物 Prompt 版本追溯。"""
+"""docs/plans/17 阶段四：拆分粒度人工反馈 + 生成产物 Prompt 版本追溯。"""
 
 import pytest
 from fastapi.testclient import TestClient

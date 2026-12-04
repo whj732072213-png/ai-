@@ -169,7 +169,7 @@ def test_docx_front_matter_and_toc_skipped():
 
 
 def test_docx_small_sections_merge_with_heading_prefix():
-    # docs/16 第 2 步：不再「每章节必切」；产出预算内的小章节合并为一块，
+    # docs/plans/16 第 2 步：不再「每章节必切」；产出预算内的小章节合并为一块，
     # 跨章节合并时正文前补章节标题，chunk.section 记首节。
     parsed = {
         "ordered_blocks": [
@@ -220,7 +220,7 @@ def test_docx_long_table_caption_repeated_across_table_chunks():
 
 
 def test_wide_table_split_by_cell_budget():
-    """docs/16 P2-① 补强：宽表按单元格预算切分（行/字符均未超限时）。"""
+    """docs/plans/16 P2-① 补强：宽表按单元格预算切分（行/字符均未超限时）。"""
     from app.requirement.chunker import MAX_TABLE_CELLS, _table_chunks
 
     rows = [["c" + str(i) for i in range(6)]] + [["v"] * 6 for _ in range(12)]

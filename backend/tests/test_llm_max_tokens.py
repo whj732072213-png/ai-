@@ -1,4 +1,4 @@
-"""docs/16 P3：call_structured 显式 max_tokens（默认 0 = provider 默认，行为不变）。"""
+"""docs/plans/16 P3：call_structured 显式 max_tokens（默认 0 = provider 默认，行为不变）。"""
 from types import SimpleNamespace
 
 from pydantic import BaseModel

@@ -162,7 +162,7 @@ def call_structured(
     config = _resolve_config()
     model = config["model"]
     temperature = config["temperature"]
-    # docs/16 P3：显式输出上限（0=provider 默认）；参与缓存键，改配置不命中旧缓存
+    # docs/plans/16 P3：显式输出上限（0=provider 默认）；参与缓存键，改配置不命中旧缓存
     max_tokens = settings.llm_max_output_tokens
     key = build_llm_cache_key(
         spec_hash=spec_hash,

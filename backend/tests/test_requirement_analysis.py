@@ -138,7 +138,7 @@ def test_invalid_evidence_downgrades(monkeypatch):
     assert requirement.review_status == "needs_review"
 
 
-# ---------------------------------------------------------------- docs/17 阶段一：规则证据链
+# ---------------------------------------------------------------- docs/plans/17 阶段一：规则证据链
 
 def test_rule_evidence_persisted_as_business_rule(monkeypatch):
     """规则携带合法引文 → 写入 target_type='business_rule' 证据，规则保持 explicit。"""
@@ -415,7 +415,7 @@ def test_estimate_eta_generating_stage_is_linear():
     assert _estimate_eta(2000, 1, 8, "generating") is None
 
 
-# ---------------------------------------------------------------- docs/17 体验优化 C：详情携带规则级证据
+# ---------------------------------------------------------------- docs/plans/17 体验优化 C：详情携带规则级证据
 
 def test_get_requirement_includes_rule_evidence(monkeypatch):
     """需求详情必须携带规则级证据映射（前端业务规则表证据列的数据来源）。"""

@@ -1,4 +1,4 @@
-"""docs/16 Q3：全局大纲确定性注入（开关默认关）相关测试。"""
+"""docs/plans/16 Q3：全局大纲确定性注入（开关默认关）相关测试。"""
 from app.requirement.chunker import Chunk, build_document_outline, chunk_fingerprint
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 
@@ -70,7 +70,7 @@ def test_extract_outline_injected_and_cache_key(monkeypatch):
 
 
 def test_analyze_outline_toggle_invalidates_checkpoints(monkeypatch):
-    """大纲口径切换（开/关）后，旧检查点整体失效并全量重抽（docs/16 Q3 守卫）。"""
+    """大纲口径切换（开/关）后，旧检查点整体失效并全量重抽（docs/plans/16 Q3 守卫）。"""
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool

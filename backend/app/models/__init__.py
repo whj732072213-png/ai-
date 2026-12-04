@@ -300,7 +300,7 @@ class AnalysisChunkCheckpoint(Base):
     document_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chunk_index: Mapped[int] = mapped_column(Integer)
     section: Mapped[str | None] = mapped_column(String(255), default="")
-    # 块文本内容指纹：续跑复用守卫（docs/16 第 2 步），存量行为 NULL（不参与复用）
+    # 块文本内容指纹：续跑复用守卫（docs/plans/16 第 2 步），存量行为 NULL（不参与复用）
     chunk_fp: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)

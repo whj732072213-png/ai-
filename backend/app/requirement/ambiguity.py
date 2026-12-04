@@ -26,7 +26,7 @@ from app.models import BusinessRule, Clarification, Document, Requirement
 
 FINDING_KINDS = ("ambiguity", "inconsistency", "incomplete")
 
-# docs/17 阶段四：LLM 评审分块化——每块输入预算受控，超上限显式「部分完成」而非静默截断
+# docs/plans/17 阶段四：LLM 评审分块化——每块输入预算受控，超上限显式「部分完成」而非静默截断
 AMBIGUITY_LLM_CHUNK_SIZE = 60
 AMBIGUITY_LLM_MAX_REQUIREMENTS = 400
 
@@ -278,7 +278,7 @@ def _llm_review(
     requirements: list[Requirement],
     rules_by_requirement: dict[int, list[BusinessRule]],
 ) -> tuple[list[dict], dict]:
-    """文档级 LLM 评审（docs/17 阶段四分块化）：
+    """文档级 LLM 评审（docs/plans/17 阶段四分块化）：
     需求清单按块（60 条/块）逐块评审，块内失败不影响其余块；
     超过上限的需求显式计入「未评审」，由调用方汇报部分完成状态（不再静默截断）。"""
     llm_status: dict = {
@@ -366,7 +366,7 @@ def review_document_ambiguities(db: Session, document: Document) -> dict:
         "deterministic": len(det),
         "llm": llm_status,
         "total": len(findings),
-        # docs/17 阶段四：已评审数量与部分完成状态（确定性规则始终全量）
+        # docs/plans/17 阶段四：已评审数量与部分完成状态（确定性规则始终全量）
         "total_requirements": total_count,
         "reviewed_count": reviewed_count,
         "partial": partial,

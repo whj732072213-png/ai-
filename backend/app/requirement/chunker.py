@@ -4,17 +4,17 @@ from dataclasses import dataclass, field
 
 CONTEXT_TAIL_CHARS = 200
 # 超大表格保护：超过行数或字符阈值时按行切分，每段重复表头，避免单块超长吞没上下文。
-# docs/16 标定后收紧：10 行 × ~4 列 ≈ 40 单元格 → 规划产出 ≈ 16 条 × 1.75 安全系数 ≈ 28，
+# docs/plans/16 标定后收紧：10 行 × ~4 列 ≈ 40 单元格 → 规划产出 ≈ 16 条 × 1.75 安全系数 ≈ 28，
 # 略高于 25 条预算线但远低于实测 provider 上限（26,499 tokens）；字符上限 ≈ 10 行 × ~80 字符/行。
 MAX_TABLE_ROWS = 10
 MAX_TABLE_CHARS = 800
-# 单元格预算（docs/16 P2-① 补强）：宽表（多列）按单元格数切分，
+# 单元格预算（docs/plans/16 P2-① 补强）：宽表（多列）按单元格数切分，
 # 36 格 → 规划产出 ≈ 14.4 条 × 1.75 安全系数 ≈ 25，与单块产出预算线对齐。
 MAX_TABLE_CELLS = 36
 # 小表格并入相邻段落块：避免 PRD 里大量小表格各自独立成块导致块碎、分析变慢。
 SMALL_TABLE_MERGE_CHARS = 400
 
-# docs/16 产出预算驱动的动态分块（docx ordered 路径）：
+# docs/plans/16 产出预算驱动的动态分块（docx ordered 路径）：
 # - 输入预算 DOCX_INPUT_CAP_CHARS：单块字符上限（实测 max_in 仅 1,649 tokens，输入侧远未到瓶颈）
 # - 输出预算 OUTPUT_BUDGET_REQS：单块预计产出 ≤25 条（实测 max_out 26,499 tokens 疑似 provider 上限）
 # - EST_SAFETY：预估安全系数（2026-12-03 job27 标定：est×1.75 覆盖 17/17 块实际产出）
@@ -46,9 +46,9 @@ def chunk_fingerprint(text: str) -> str:
 
 
 def estimate_output_potential(text: str) -> int:
-    """确定性预估一段文本可拆出的需求条数（无 LLM，docs/16 Q1）。
+    """确定性预估一段文本可拆出的需求条数（无 LLM，docs/plans/16 Q1）。
 
-    依据（初始系数，待 docs/16 标定实验校准）：
+    依据（初始系数，待 docs/plans/16 标定实验校准）：
     - 表格数据行 ≈ 1.0 条/行（Markdown 前两行是表头+分隔行，不计入）；
     - 列表条目 ≈ 0.7 条/项（编号/符号开头的行）；
     - 散文段落：max(段数×0.3, 总字符/500)——字符项是保守下限：
@@ -84,7 +84,7 @@ _SENTENCE_RE = re.compile(r"[。！？；]")
 
 
 def estimate_planned_output(text: str) -> int:
-    """打包用产出预估（docs/16 Q1 标定结果，2026-12-03 job27 实证）。
+    """打包用产出预估（docs/plans/16 Q1 标定结果，2026-12-03 job27 实证）。
 
     est = 0.4×表格单元格数 + 2.7×列表条目数 + 0.9×句数
     - 标定数据：doc6 v2 的 17 块 × 实际产出 632 条（检查点全量标签）；
@@ -116,7 +116,7 @@ _GLOSSARY_HINTS = ("术语", "缩略语", "缩写")
 
 
 def build_document_outline(parsed: dict, doc_type: str, *, max_chars: int = 800) -> str:
-    """确定性生成文档全局大纲（零 LLM，docs/16 Q3）：
+    """确定性生成文档全局大纲（零 LLM，docs/plans/16 Q3）：
     docx/markdown 的章节树 + 术语/缩略语表（表题含关键词的表），供抽取 user 提示
     注入「仅作上下文理解」段。其余格式返回空串（不注入）。超预算时优先保留章节树。
     """
@@ -332,7 +332,7 @@ def _pdf(parsed: dict, max_chars: int) -> list[Chunk]:
 
 
 def _split_atom_by_budget(text: str, limit: float) -> list[str]:
-    """单原子超产出预算时按句边界切分（docs/16 P2-① 补强）：
+    """单原子超产出预算时按句边界切分（docs/plans/16 P2-① 补强）：
     散文长段 est 可能远超 EST_LIMIT（如 12K 字符上限内的密集段落），
     切成多段让打包循环可重新定界。含表格的原子不切（避免破坏 Markdown 行）。"""
     if "\n|" in text or text.lstrip().startswith("|"):
@@ -377,7 +377,7 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
     - 只分析正文：标题页/目录/封面信息表不进入需求抽取；
     - 表题（TableCaption）必须与紧随其后的表格同块，避免模型只看到“表X”标题
       就得出“表内容缺失”的错误结论；
-    - 产出预算定界（docs/16 第 2 步）：不再「每章节必切」；小章节/小表组按
+    - 产出预算定界（docs/plans/16 第 2 步）：不再「每章节必切」；小章节/小表组按
       「预计产出 ≤ EST_LIMIT」合并为一块，跨章节合并时正文前补章节标题，
       chunk.section 记首节。
     """
@@ -445,7 +445,7 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
     if pending_caption:
         atoms.append((pending_caption, section))
 
-    # 产出预算组装（docs/16 第 2 步）：小章节/小表组合并到一块，直到
+    # 产出预算组装（docs/plans/16 第 2 步）：小章节/小表组合并到一块，直到
     # 预计产出或输入字符超预算；单原子超限（大表格段）允许独立成块。
     chunks: list[Chunk] = []
     parts: list[str] = []
@@ -488,7 +488,7 @@ def _docx_ordered(ordered: list[dict], max_chars: int) -> list[Chunk]:
 def _docx(parsed: dict, max_chars: int) -> list[Chunk]:
     ordered = parsed.get("ordered_blocks")
     if ordered:
-        # 有序路径按产出预算 + 输入预算常量定界，忽略调用方 max_chars（docs/16）
+        # 有序路径按产出预算 + 输入预算常量定界，忽略调用方 max_chars（docs/plans/16）
         return _docx_ordered(ordered, DOCX_INPUT_CAP_CHARS)
     # 历史 parsed 数据无 ordered_blocks：走旧逻辑（表格不进 chunk）
     chunks: list[Chunk] = []

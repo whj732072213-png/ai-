@@ -1,6 +1,6 @@
 """P1-04：金标对照（reference_match）确定性增强回归。
 
-口径（docs/19 收尾任务 P1-04）：
+口径（docs/plans/19 收尾任务 P1-04）：
 - 完全一致/等价改写 → passed（verdict=exact_match）；
 - 非关键差异（新增步骤/字段值变化/措辞改写）→ needs_review（verdict=partial_coverage）；
 - 关键内容缺失（步骤语义漂移/预期遗漏/必填字段缺失/断言缺失）→ failed（verdict=critical_missing）；

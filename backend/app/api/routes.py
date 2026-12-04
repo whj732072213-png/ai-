@@ -688,7 +688,7 @@ def _evaluation_sample_brief(row) -> dict:
     }
 
 
-# ---------------- docs/17 阶段三：人工金标数据集 ----------------
+# ---------------- docs/plans/17 阶段三：人工金标数据集 ----------------
 
 @router.post("/evaluations/datasets")
 def create_evaluation_dataset(payload: EvaluationDatasetIn, db: Session = Depends(get_db)):
@@ -945,7 +945,7 @@ class MergeIn(BaseModel):
 
 
 class GranularityFeedbackIn(BaseModel):
-    """docs/17 阶段四：人工拆分粒度反馈（驱动重新分析/测试点生成粒度）。"""
+    """docs/plans/17 阶段四：人工拆分粒度反馈（驱动重新分析/测试点生成粒度）。"""
     feedback: Literal["too_coarse", "too_fine", "ok"]
     note: str = ""
 
@@ -1596,9 +1596,9 @@ def _requirement_brief(requirement: Requirement) -> dict:
         "manual_edited": bool(requirement.manual_edited),
         "stale": bool(requirement.stale),
         "superseded_by": meta.get("superseded_by"),
-        # docs/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载）
+        # docs/plans/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载）
         "prompt_version": meta.get("prompt_version") or "",
-        # docs/17 阶段四：人工拆分粒度反馈
+        # docs/plans/17 阶段四：人工拆分粒度反馈
         "granularity_feedback": meta.get("granularity_feedback") or "",
         # A1 编号/章节追溯：meta 承载，历史行无键时为「待回溯」
         "trace": {
@@ -1971,7 +1971,7 @@ def merge_requirement_endpoint(requirement_id: int, payload: MergeIn, db: Sessio
 
 @router.post("/requirements/{requirement_id}/granularity-feedback")
 def granularity_feedback_endpoint(requirement_id: int, payload: GranularityFeedbackIn, db: Session = Depends(get_db)):
-    """docs/17 阶段四：人工拆分粒度反馈——写需求 meta + 澄清 + 审计，驱动重新分析/测试点生成粒度。"""
+    """docs/plans/17 阶段四：人工拆分粒度反馈——写需求 meta + 澄清 + 审计，驱动重新分析/测试点生成粒度。"""
     requirement = db.get(Requirement, requirement_id)
     if requirement is None or requirement.deleted_at is not None:
         raise HTTPException(status_code=404, detail="需求不存在")
@@ -2031,7 +2031,7 @@ def get_requirement(requirement_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="requirement not found")
     return {
         "requirement": _requirement_with_links(db, data["requirement"]),
-        # docs/17 体验优化 C：规则 brief 携带规则级证据（业务规则表证据列）
+        # docs/plans/17 体验优化 C：规则 brief 携带规则级证据（业务规则表证据列）
         "rules": [
             {**_rule_brief(item), "evidence": [_evidence_brief(row) for row in data["rule_evidence"].get(item.id, [])]}
             for item in data["rules"]
@@ -3130,7 +3130,7 @@ def reparse_document(document_id: int, db: Session = Depends(get_db)):
     parsed, diagnosis, meta, _ = ingest_service._extract(
         document.doc_type or "text", document.name, document.raw, document.raw
     )
-    # docs/16 第 2 步：不再原地覆盖同版本 parsed（会与旧检查点的 chunk 内容错配），
+    # docs/plans/16 第 2 步：不再原地覆盖同版本 parsed（会与旧检查点的 chunk 内容错配），
     # 改为新建版本行；旧版本与旧分析结果完整保留，新分析按新版本重跑。
     max_version = (
         db.query(func.max(DocumentVersion.version))

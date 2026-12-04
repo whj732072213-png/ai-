@@ -30,7 +30,7 @@ def test_estimate_planned_output_sentences():
 
 
 def test_estimate_planned_output_list_items():
-    # 2.7 × 10 = 27（标定系数，docs/16 Q1）
+    # 2.7 × 10 = 27（标定系数，docs/plans/16 Q1）
     assert estimate_planned_output("\n".join(f"- 项{i}" for i in range(10))) == 27
 
 

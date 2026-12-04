@@ -224,7 +224,7 @@ def test_llm_inferred_point_links_rules_and_needs_review(monkeypatch):
     db = _session()
     requirement = _seed(db)
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
-    # 标题精确命中规则名 → 关联该规则（docs/17 阶段一后仅精确命中才关联，不再兜底全关联）
+    # 标题精确命中规则名 → 关联该规则（docs/plans/17 阶段一后仅精确命中才关联，不再兜底全关联）
     content = (
         '{"points": [{"title": "审批通过后才能创建账号", "priority": "P1", "category": "state", '
         '"expected_behavior": "账号创建成功", "reasoning_type": "inferred"}]}'
@@ -294,10 +294,10 @@ def test_conflict_boundary_reviews_negative_and_rejects_success():
     assert keep["review_status"] == "draft"
 
 
-# ---------------------------------------------------------------- B2 生成前覆盖规划（docs/17 三态口径）
+# ---------------------------------------------------------------- B2 生成前覆盖规划（docs/plans/17 三态口径）
 
 def test_b2_coverage_plan_before_and_after(monkeypatch):
-    """规则无规则级证据：关联维度为「未验证」，不消除缺口（docs/17 §3.5）。"""
+    """规则无规则级证据：关联维度为「未验证」，不消除缺口（docs/plans/17 §3.5）。"""
     db = _session()
     requirement = _seed(db)
     stats = regenerate_for_requirement(db, requirement.id, use_llm=False)
@@ -338,7 +338,7 @@ def test_b2_coverage_plan_rule_evidence_verifies_coverage():
 
 
 def test_template_positive_point_does_not_claim_all_rules():
-    """docs/17 验收④：泛化主流程点不得声明覆盖全部规则。"""
+    """docs/plans/17 验收④：泛化主流程点不得声明覆盖全部规则。"""
     db = _session()
     requirement = _seed(db)
     regenerate_for_requirement(db, requirement.id, use_llm=False)
@@ -353,7 +353,7 @@ def test_template_positive_point_does_not_claim_all_rules():
 
 
 def test_llm_unmatched_point_does_not_link_all_rules(monkeypatch):
-    """docs/17 验收③：LLM 点精确匹配失败时保持空关联，不得兜底全关联。"""
+    """docs/plans/17 验收③：LLM 点精确匹配失败时保持空关联，不得兜底全关联。"""
     db = _session()
     requirement = _seed(db)
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()

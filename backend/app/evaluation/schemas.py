@@ -1,4 +1,4 @@
-"""AI 评测中心 · Pydantic 输入输出 Schema（规则型指标 + docs/17 阶段三金标/API/LLM 评审）。"""
+"""AI 评测中心 · Pydantic 输入输出 Schema（规则型指标 + docs/plans/17 阶段三金标/API/LLM 评审）。"""
 
 from typing import Literal
 
@@ -27,7 +27,7 @@ class EvaluationRunIn(BaseModel):
             "reference_match": True,
         }
     )
-    # docs/17 阶段三：LLM 评审开关——结论仅作复核建议，不自动批准
+    # docs/plans/17 阶段三：LLM 评审开关——结论仅作复核建议，不自动批准
     judge: dict = Field(default_factory=lambda: {"enabled": False})
     sample_limit: int = 200
 

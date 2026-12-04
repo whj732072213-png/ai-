@@ -52,7 +52,7 @@ def test_build_coverage_plan_gaps_and_covered():
 
 
 def test_unverified_association_keeps_gap_and_lists_unverified():
-    """docs/17 §3.5：有关联但规则无证据 → 维度不验证、缺口不消除，另行列「待验证」。"""
+    """docs/plans/17 §3.5：有关联但规则无证据 → 维度不验证、缺口不消除，另行列「待验证」。"""
     rules = [SimpleNamespace(id=1, name="审批通过后才能创建账号", description="审批")]
     points = [SimpleNamespace(category="positive", rule_refs=[{"rule_id": 1}])]
     plan = build_coverage_plan(SimpleNamespace(id=9), rules, points, evidence_rule_ids=set())

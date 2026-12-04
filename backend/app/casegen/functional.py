@@ -220,7 +220,7 @@ def _case_row(
     covered_rule_ids: set[int] | None = None,
 ) -> dict:
     # A2：rule_refs 与 covered_rules 同源——用例覆盖了哪些规则就写哪些 rule_id；
-    # docs/17 阶段一：LLM 未给出 covered_rules（空）时保持空关联，不得兜底全关联（虚假覆盖）。
+    # docs/plans/17 阶段一：LLM 未给出 covered_rules（空）时保持空关联，不得兜底全关联（虚假覆盖）。
     if covered_rule_ids:
         refs = [
             {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}

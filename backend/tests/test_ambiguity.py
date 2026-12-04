@@ -170,7 +170,7 @@ def test_review_document_ambiguities_degraded_without_llm(monkeypatch):
     assert result["llm"]["status"] == "unavailable"
 
 
-# ---------------------------------------------------------------- docs/17 阶段四：LLM 评审分块化 + 部分完成状态
+# ---------------------------------------------------------------- docs/plans/17 阶段四：LLM 评审分块化 + 部分完成状态
 
 def test_llm_review_chunked_calls_and_counts(monkeypatch):
     """需求清单分块评审：多次调用、汇报已评审数量与分块数（不再静默截断）。"""

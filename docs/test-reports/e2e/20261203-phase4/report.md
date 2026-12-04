@@ -1,4 +1,4 @@
-# E2E 自测报告 · 2026-12-03 · commit a40f576（docs/17 四阶段全部完成后）
+# E2E 自测报告 · 2026-12-03 · commit a40f576（docs/plans/17 四阶段全部完成后）
 
 **结论**：✅ 放行（P0=0，P1=0）
 
@@ -17,7 +17,7 @@
 - 链路完整闭环：OpenAPI 解析 2 接口 → 测试点 86（rule 10 + schemathesis 60 + llm 16）→ 用例 78（draft 71 / needs_review 7）→ 执行 27 条（22 过 / 5 败）→ pytest 导出 71 条。
 - 5 条失败归因：均为 jsonpath 断言与脚本内置 mock 目标的响应差异（`$.token` 实际 demo-token ≠ 期望、`$.code` 实际 0 ≠ 401），属负向断言对 mock 目标的历史口径差异，**非本轮回归**（本轮未动执行引擎/断言引擎）；产物已清理（/tmp/e2e-run.db、storage 临时 allure/导出文件）。
 
-### 3) Chrome 浏览器动作模拟（CDP，docs/14 三一致协议）
+### 3) Chrome 浏览器动作模拟（CDP，docs/plans/14 三一致协议）
 | 场景 | 动作 → UI/网络/状态 | 结果 | 证据 |
 |---|---|---|---|
 | A-1 需求分析页冒烟 | 加载（20 行）、0 未捕获异常、0 4xx/5xx | ✅ | screenshots/requirements.png |
