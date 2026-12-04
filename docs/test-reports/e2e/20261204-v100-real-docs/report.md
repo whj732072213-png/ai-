@@ -2,7 +2,8 @@
 
 > 对应规划 §5.2/§5.3（`docs/plans/19`）。输入 = 用户提供的 4 份真实文档；
 > 环境 = 隔离库 `backend/storage/e2e-acceptance-20261204-v100.db`（生产库 sqlite 安全备份）+ 隔离端口 8012 + 本机 mock（9777），**生产库 8000 零写入**；
-> 完整证据：`docs/test-reports/e2e/20261204-v100-real-docs/evidence.json`；输入文件 SHA256 见同目录 `inputs.sha256`。
+> 完整证据：`docs/test-reports/e2e/20261204-v100-real-docs/evidence.json`；输入文件 SHA256 见同目录 `inputs.sha256`；
+> 验收驱动脚本（复现用，未入库）：`backend/storage/acceptance/driver_v100{,_b,_c,_d,_e}.py` + `mock_server.py`（storage/ 为 gitignore 运行时目录）。
 
 ---
 
