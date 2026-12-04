@@ -32,7 +32,7 @@ tar \
   --exclude='.~*' \
   --exclude='*.pyc' \
   -czf "$OUT" \
-  AGENTS.md README.md .gitignore docs backend frontend 启动平台.command 停止平台.command 打包审查.command 2>/dev/null || {
+  AGENTS.md README.md CHANGELOG.md 审查指南.md .gitignore docs backend frontend 启动平台.command 停止平台.command 打包审查.command 2>/dev/null || {
   echo "打包失败，请检查项目文件"
   pause
   exit 1
