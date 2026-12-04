@@ -4,6 +4,23 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-04 · V1.0.0 真实文档端到端验收（4 文档全链路 + 2 缺陷修复）
+
+**验收**（隔离库 + 8012 + mock 9777，生产库零写入；证据 `docs/test-reports/e2e/20261204-v100-real-docs/`）
+- 功能链路：HR-PRD 741 需求→62 测试点→14 用例；支付-PRD 735 需求→22 测试点→10 用例；审核/编辑/回滚/审计全走通。
+- 接口链路：Word 接口文档 31+30 specs→测试点 664/594→LLM 用例 12/8（契约校验真实拦截 1 条未声明断言字段）；mock 执行（1 通过/10 业务码差异，原因清晰）+ pytest 导出 11 条。
+- 金标闭环（真实数据）：draft 拒绝 400；跨项目/类型/不存在 3×400；干净基线 5/5 exact_match 100%→漂移精准检出 failed/critical_missing（80%）；质量检查 817 对象；A3 新口径真实分布 709/55/29/0。
+
+**修复（验收发现，先补失败测试后修复）**
+- 功能用例回滚不恢复业务内容：`rollback_case` 扩展为恢复快照中存在的全部业务内容字段（steps/preconditions/expected_result/test_data/module_name）。
+- 空 token 执行整批崩溃（`Illegal header value b'Bearer '`）：`_prepare_headers` 替换 `{{token}}` 后丢弃空值/裸 `Bearer` 头，未鉴权直接执行并如实记录。
+
+**兼容性说明**：零迁移、零端点增删；回滚行为变化（修复缺陷，向后兼容——历史快照缺字段时按 `field in snapshot` 守卫跳过）。
+
+**基线**：pytest **583 passed**（581 + 2 回归）；前端 build 通过；迁移 0016。
+
+---
+
 ## 2026-12-04 · 文档目录分层重组（活文档留根 + plans/ + releases/）
 
 **修改**

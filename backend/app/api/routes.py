@@ -1337,7 +1337,15 @@ def rollback_case(case_id: int, payload: RollbackIn, db: Session = Depends(get_d
         raise HTTPException(status_code=404, detail="version not found")
     snapshot = target.snapshot or {}
     before = _case_brief(case)
-    for field in CASE_FIELDS:
+    # V1.0.0 收尾修复（真实文档验收发现）：回滚必须恢复业务内容——
+    # 原 CASE_FIELDS 只覆盖 API 用例字段，功能用例的步骤/前置/预期/数据/模块不恢复，
+    # 导致功能用例「回滚」只改状态与版本号、内容不还原。快照中存在的字段一律恢复
+    # （旧快照可能缺字段，用 `field in snapshot` 守卫保持兼容）。
+    rollback_fields = (
+        "name", "request", "assertions", "level", "status", "review_reason",
+        "preconditions", "steps", "test_data", "expected_result", "module_name",
+    )
+    for field in rollback_fields:
         if field in snapshot:
             setattr(case, field, snapshot[field])
     case.manual_edited = True

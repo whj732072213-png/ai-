@@ -34,6 +34,14 @@ def test_prepare_headers_token():
     assert "Authorization" not in _prepare_headers({}, "")
 
 
+def test_prepare_headers_empty_token_template_dropped():
+    # V1.0.0 收尾修复：token 未配置时 "Bearer {{token}}" 替换后不得产生非法头值 "Bearer "
+    assert "Authorization" not in _prepare_headers({"Authorization": "Bearer {{token}}"}, "")
+    assert "Authorization" not in _prepare_headers({"authorization": "Bearer {{token}}"}, "")
+    assert _prepare_headers({"X-Trace": "t1", "Authorization": "Bearer {{token}}"}, "") == {"X-Trace": "t1"}
+    assert _prepare_headers({"Authorization": "Bearer {{token}}"}, "tok2")["Authorization"] == "Bearer tok2"
+
+
 def test_case_model_validation():
     model = TestCaseModel.model_validate(
         {

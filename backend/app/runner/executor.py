@@ -117,6 +117,15 @@ def _prepare_headers(raw_headers: dict, token: str) -> dict:
         key: (value.replace("{{token}}", token) if isinstance(value, str) else value)
         for key, value in (raw_headers or {}).items()
     }
+    # V1.0.0 收尾修复（真实文档验收发现）：token 未配置时，模板 "Bearer {{token}}" 替换后
+    # 会变成 "Bearer "（非法请求头值），导致整批执行报 Illegal header value。
+    # 未配置 token 的鉴权头应整体丢弃，由目标接口按未鉴权处理并如实记录结果。
+    headers = {
+        key: value
+        for key, value in headers.items()
+        if value is not None
+        and not (isinstance(value, str) and (not value.strip() or value.strip() == "Bearer"))
+    }
     if token and not any(key.lower() == "authorization" for key in headers):
         headers["Authorization"] = f"Bearer {token}"
     return headers

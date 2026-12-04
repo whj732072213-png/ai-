@@ -1,0 +1,399 @@
+{
+  "documents": [
+    {
+      "id": 9,
+      "project_id": 3,
+      "name": "人力资源数字化平台产品需求文档V1.3.docx",
+      "doc_type": "docx",
+      "version": 1
+    },
+    {
+      "id": 10,
+      "project_id": 4,
+      "name": "电商平台支付中心产品需求文档V1.2.docx",
+      "doc_type": "docx",
+      "version": 1
+    },
+    {
+      "id": 11,
+      "project_id": 3,
+      "name": "人力资源数字化平台接口文档V1.0.docx",
+      "doc_type": "api_markdown",
+      "version": 1
+    },
+    {
+      "id": 12,
+      "project_id": 4,
+      "name": "支付中心对外接口文档V1.0.docx",
+      "doc_type": "api_markdown",
+      "version": 1
+    }
+  ],
+  "requirements": {
+    "3": [
+      {
+        "c": 735,
+        "review_status": "draft"
+      },
+      {
+        "c": 6,
+        "review_status": "needs_review"
+      }
+    ],
+    "4": [
+      {
+        "c": 732,
+        "review_status": "draft"
+      },
+      {
+        "c": 3,
+        "review_status": "needs_review"
+      }
+    ]
+  },
+  "hr_testpoints": [
+    {
+      "source": "llm",
+      "review_status": "approved",
+      "reasoning_type": "inferred",
+      "c": 7
+    },
+    {
+      "source": "llm",
+      "review_status": "draft",
+      "reasoning_type": "",
+      "c": 203
+    },
+    {
+      "source": "llm",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "c": 17
+    },
+    {
+      "source": "llm",
+      "review_status": "needs_review",
+      "reasoning_type": "inferred",
+      "c": 18
+    },
+    {
+      "source": "llm",
+      "review_status": "needs_review",
+      "reasoning_type": "unknown",
+      "c": 11
+    },
+    {
+      "source": "requirement",
+      "review_status": "approved",
+      "reasoning_type": "inferred",
+      "c": 1
+    },
+    {
+      "source": "requirement",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "c": 8
+    },
+    {
+      "source": "rule",
+      "review_status": "draft",
+      "reasoning_type": "",
+      "c": 461
+    }
+  ],
+  "pay_testpoints": [
+    {
+      "source": "llm",
+      "review_status": "draft",
+      "c": 186
+    },
+    {
+      "source": "llm",
+      "review_status": "needs_review",
+      "c": 8
+    },
+    {
+      "source": "requirement",
+      "review_status": "draft",
+      "c": 4
+    },
+    {
+      "source": "rule",
+      "review_status": "draft",
+      "c": 418
+    }
+  ],
+  "hr_cases": [
+    {
+      "case_type": "api",
+      "status": "approved",
+      "c": 11
+    },
+    {
+      "case_type": "api",
+      "status": "needs_review",
+      "c": 1
+    },
+    {
+      "case_type": "functional",
+      "status": "approved",
+      "c": 6
+    },
+    {
+      "case_type": "functional",
+      "status": "draft",
+      "c": 2
+    },
+    {
+      "case_type": "functional",
+      "status": "needs_review",
+      "c": 6
+    }
+  ],
+  "pay_cases": [
+    {
+      "case_type": "api",
+      "status": "draft",
+      "c": 8
+    },
+    {
+      "case_type": "functional",
+      "status": "needs_review",
+      "c": 10
+    }
+  ],
+  "datasets": [
+    {
+      "id": 1,
+      "name": "验收金标-人资",
+      "target_type": "functional_testcase",
+      "version": 1
+    },
+    {
+      "id": 2,
+      "name": "验收金标-人资-当前版",
+      "target_type": "functional_testcase",
+      "version": 1
+    }
+  ],
+  "eval_runs": [
+    {
+      "id": 1,
+      "status": "completed",
+      "total": 5,
+      "ref_match": {
+        "numerator": 2,
+        "denominator": 5,
+        "value": 40.0,
+        "skipped": 0
+      }
+    },
+    {
+      "id": 2,
+      "status": "completed",
+      "total": 5,
+      "ref_match": {
+        "numerator": 2,
+        "denominator": 5,
+        "value": 40.0,
+        "skipped": 0
+      }
+    },
+    {
+      "id": 3,
+      "status": "completed",
+      "total": 5,
+      "ref_match": {
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100.0,
+        "skipped": 0
+      }
+    },
+    {
+      "id": 4,
+      "status": "completed",
+      "total": 5,
+      "ref_match": {
+        "numerator": 4,
+        "denominator": 5,
+        "value": 80.0,
+        "skipped": 0
+      }
+    }
+  ],
+  "executions": [
+    {
+      "id": 1,
+      "status": "completed",
+      "total": 11,
+      "passed": 0,
+      "failed": 11
+    },
+    {
+      "id": 2,
+      "status": "completed",
+      "total": 11,
+      "passed": 1,
+      "failed": 10
+    },
+    {
+      "id": 3,
+      "status": "completed",
+      "total": 11,
+      "passed": 1,
+      "failed": 10
+    }
+  ],
+  "exec2_results": [
+    {
+      "case_id": 192,
+      "status": "passed",
+      "e": ""
+    },
+    {
+      "case_id": 193,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1001'"
+    },
+    {
+      "case_id": 194,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1001'"
+    },
+    {
+      "case_id": 195,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1001'"
+    },
+    {
+      "case_id": 196,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1002'"
+    },
+    {
+      "case_id": 197,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1003'"
+    },
+    {
+      "case_id": 198,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1004'"
+    },
+    {
+      "case_id": 199,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1006'"
+    },
+    {
+      "case_id": 200,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'SYS_1008'"
+    },
+    {
+      "case_id": 201,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'HR_5001'"
+    },
+    {
+      "case_id": 202,
+      "status": "failed",
+      "e": "jsonpath $.code 实际 '0' != 'HR_5002'"
+    }
+  ],
+  "version_case176": [
+    {
+      "version": 1,
+      "change_source": "ai"
+    },
+    {
+      "version": 2,
+      "change_source": "manual"
+    },
+    {
+      "version": 3,
+      "change_source": "rollback"
+    }
+  ],
+  "review_actions": [
+    {
+      "action": "approve",
+      "c": 235
+    },
+    {
+      "action": "reject",
+      "c": 9
+    },
+    {
+      "action": "rollback",
+      "c": 4
+    },
+    {
+      "action": "update",
+      "c": 6
+    }
+  ],
+  "case176_after_refix": {
+    "status": "approved",
+    "version": 3,
+    "expected": "查询返回成功，结果中包含版本字段，且可读取到该修订记录的版本值（示例为 V1.0）；版本字段的名称、类型与展示格式以确认",
+    "steps": [
+      "执行文档修订记录查询，查询目标为已存在的修订记录",
+      "查看返回结果中的字段列表及版本字段值"
+    ]
+  },
+  "negative_controls": {
+    "cross_project": {
+      "http": 400,
+      "detail": "数据集不属于当前项目，禁止跨项目引用"
+    },
+    "type_mismatch": {
+      "http": 400,
+      "detail": "数据集类型（functional_testcase）与评测类型（api_testcase）不一致，禁止引用"
+    },
+    "missing_dataset": {
+      "http": 400,
+      "detail": "数据集不存在"
+    }
+  },
+  "dataset_reject_draft": {
+    "http": 400,
+    "detail": "以下用例不可作为金标（仅限本项目已审核通过、未删除、未失效的用例）：170"
+  },
+  "quality_check_9": {
+    "status": "warning",
+    "total": 817,
+    "passed": 23,
+    "warning": 794,
+    "failed": 0,
+    "scores": {
+      "requirement": 50,
+      "test_point": 100,
+      "test_case": 100
+    },
+    "evidence_support": {
+      "title": "证据文本匹配度观测（A3）",
+      "limitation": "文本重叠度只能说明规则文本与证据引文在字面上有多接近，不能证明引文在逻辑上充分支持规则（条件、适用范围、例外与否定关系未校验），supported 不代表规则语义正确，unsupported 也不代表规则错误，建议结合人工复核",
+      "counts": {
+        "supported": 709,
+        "partial": 55,
+        "unsupported": 29,
+        "no_evidence": 0
+      }
+    }
+  },
+  "requirement_trace_sample": {
+    "id": 3825,
+    "title": "生效组织单元状态与允许操作",
+    "trace": {
+      "rule_codes": [],
+      "sections": [
+        "表6",
+        "4.4"
+      ],
+      "rule_trace": []
+    },
+    "rules": 5
+  }
+}
