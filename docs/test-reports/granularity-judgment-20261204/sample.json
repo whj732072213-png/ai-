@@ -1,0 +1,546 @@
+{
+ "hr": [
+  {
+   "id": 3660,
+   "module": "修订记录",
+   "title": "修订记录包含修订内容字段",
+   "desc": "文档修订记录表中包含修订内容字段。",
+   "reasoning": "inferred",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3763,
+   "module": "员工异动",
+   "title": "异动更新档案时留存变更前快照",
+   "desc": "异动流程审批通过并更新档案时，留存变更前快照。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3782,
+   "module": "员工状态机",
+   "title": "试用状态参与考勤",
+   "desc": "试用状态下参与考勤。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3812,
+   "module": "生效日期与历史版本",
+   "title": "撤销时失效日期置为撤销生效日",
+   "desc": "组织单元被撤销时，其失效日期置为撤销生效日。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3832,
+   "module": "档案建档",
+   "title": "员工档案五组字段",
+   "desc": "员工档案包含基础信息、任职信息、合同信息、联系信息、紧急联系人五组字段。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3873,
+   "module": "晋升与调薪",
+   "title": "调薪生效日期可选当月1日或次月1日",
+   "desc": "调薪生效日期支持设置为当月1日或次月1日。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3911,
+   "module": "请假",
+   "title": "假期类型共九类",
+   "desc": "请假按假期类型区分为年假、调休假、病假、事假、婚假、产假、陪产假、丧假、工伤假九类。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3923,
+   "module": "请假",
+   "title": "审批通过后立即扣减额度",
+   "desc": "请假审批通过后立即扣减额度。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3936,
+   "module": "加班与调休",
+   "title": "调休有效期6个月",
+   "desc": "调休有效期6个月。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3962,
+   "module": "假期类型与额度来源",
+   "title": "调休假额度来源为休息日加班折算",
+   "desc": "调休假的额度来源为休息日加班折算。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 3998,
+   "module": "年假额度计算",
+   "title": "离职折算结果向下取整",
+   "desc": "年度中间离职折算应享天数时，向下取整到整天。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4006,
+   "module": "年假结转与失效",
+   "title": "超出结转上限部分失效时生成失效记录",
+   "desc": "超出结转上限的部分自动失效并生成失效记录。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4024,
+   "module": "薪资结构",
+   "title": "薪级项包含是否计入加班费基数属性",
+   "desc": "每个薪级项包含是否计入加班费基数属性。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4027,
+   "module": "月度核算流程",
+   "title": "每步完成后推进流程状态",
+   "desc": "每个核算步骤完成后，流程状态向前推进。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4034,
+   "module": "薪酬核算",
+   "title": "核算中后续状态包含核算失败",
+   "desc": "核算中状态的后续状态包含“核算失败”。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4036,
+   "module": "薪酬核算",
+   "title": "待复核状态允许复核通过",
+   "desc": "待复核状态下允许执行“复核通过”。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4038,
+   "module": "薪酬核算",
+   "title": "待复核后续状态包含已确认",
+   "desc": "待复核状态的后续状态包含“已确认”。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4072,
+   "module": "个人所得税",
+   "title": "第1级预扣率与速算扣除数",
+   "desc": "累计应纳税所得额不超过36000元时，适用3%税率，速算扣除数为0。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4076,
+   "module": "个人所得税",
+   "title": "第5级预扣率与速算扣除数",
+   "desc": "累计应纳税所得额超过420000元至660000元时，适用30%税率，速算扣除数为52920。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4092,
+   "module": "社保与公积金",
+   "title": "跨城市调动按社保缴纳地对应比例计算",
+   "desc": "同一员工在当月发生跨城市调动时，按社保缴纳地对应的比例计算。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4119,
+   "module": "审批流",
+   "title": "审批流节点类型五类",
+   "desc": "节点类型包含发起节点、审批节点、抄送节点、条件分支节点、结束节点五类。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4132,
+   "module": "审批流",
+   "title": "未覆盖情况保存流程配置被拒绝",
+   "desc": "存在未覆盖情况时保存流程配置必须被拒绝。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4227,
+   "module": "安全与合规",
+   "title": "访问记录写入审计日志",
+   "desc": "全部访问记录需写入审计日志。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4231,
+   "module": "安全与合规",
+   "title": "权限变更前后快照留存",
+   "desc": "权限变更前后需留存权限快照。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4243,
+   "module": "异常与边界场景",
+   "title": "异常场景必须覆盖实现与测试",
+   "desc": "本章列出的异常与边界场景是实现与测试必须覆盖的情形。",
+   "reasoning": "inferred",
+   "status": "needs_review",
+   "rules": 1
+  },
+  {
+   "id": 4250,
+   "module": "组织管理",
+   "title": "未来生效组织变更仅允许修改待生效版本",
+   "desc": "未来生效的组织变更在生效前被再次修改时，仅允许修改待生效版本。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4260,
+   "module": "薪酬管理",
+   "title": "离职日期为当月1日当月不计薪",
+   "desc": "离职日期为当月1日时，当月不计薪。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4297,
+   "module": "功能验收",
+   "title": "全部验收项通过后方可进入上线流程",
+   "desc": "下列各项须全部通过方可进入上线流程。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4306,
+   "module": "编制管理",
+   "title": "待入职员工不计入编制占用",
+   "desc": "待入职员工不计入编制占用。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4310,
+   "module": "考勤管理",
+   "title": "节假日考勤异常判定符合表 7",
+   "desc": "考勤异常判定在节假日场景下的结果符合表 7。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  }
+ ],
+ "pay": [
+  {
+   "id": 4524,
+   "module": "支付单状态机",
+   "title": "状态迁移必须由明确业务动作触发并记录触发来源",
+   "desc": "支付单状态迁移必须由明确的业务动作触发；每次迁移需在操作日志中记录触发来源，来源包括用户操作、渠道回调、定时任务、人工干预。",
+   "reasoning": "inferred",
+   "status": "needs_review",
+   "rules": 2
+  },
+  {
+   "id": 4585,
+   "module": "支付方式可用性规则",
+   "title": "全部支付方式不可用时保留返回订单详情入口",
+   "desc": "全部支付方式均不可用时，收银台保留返回订单详情的入口。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4591,
+   "module": "收银台金额与优惠展示",
+   "title": "优惠明细各项金额之和必须等于优惠总额",
+   "desc": "优惠明细中各项金额之和必须等于展示的优惠总额，不允许出现明细与合计不一致。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4614,
+   "module": "支付中心-渠道下单",
+   "title": "渠道请求超时或网络异常时支付单状态保持支付中且结果未知",
+   "desc": "渠道请求超时或网络异常时，支付单状态保持支付中，结果标记为未知。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4615,
+   "module": "支付中心-渠道下单",
+   "title": "渠道请求超时或网络异常触发主动查单补偿",
+   "desc": "渠道请求超时或网络异常时，触发主动查单补偿。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4623,
+   "module": "支付要素与风控校验",
+   "title": "平台侧仅做风控规则校验",
+   "desc": "平台侧不执行支付要素校验，仅做风控规则校验。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4649,
+   "module": "支付中心-结果页与状态同步",
+   "title": "确认中最多轮询10次",
+   "desc": "确认中状态最多轮询10次。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4690,
+   "module": "退款管理",
+   "title": "退款请求记录退款原因",
+   "desc": "所有退款请求必须记录退款原因。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4708,
+   "module": "退款管理",
+   "title": "部分退款以商品为维度发起",
+   "desc": "部分退款以商品为维度发起。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4711,
+   "module": "退款管理",
+   "title": "可退金额计算公式",
+   "desc": "可退金额 ＝ 实付金额 － 已退款成功金额 － 退款中金额。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4713,
+   "module": "退款管理",
+   "title": "退款金额不超过可退金额",
+   "desc": "部分退款金额不超过可退金额。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4723,
+   "module": "退款执行与失败处理",
+   "title": "三项自动审核条件同时满足时自动通过",
+   "desc": "退款金额不超过 500 元、订单支付成功超过 24 小时、用户无异常退款记录三项条件同时满足时，自动审核通过。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4743,
+   "module": "退款到账时效",
+   "title": "支付宝退款原路退回",
+   "desc": "支付宝退款按原路退回。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4750,
+   "module": "退款到账时效",
+   "title": "组合支付按支付顺序逆向退回",
+   "desc": "组合支付（余额加渠道）退款按支付顺序逆向退回，先退渠道后退余额。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4787,
+   "module": "支付中心-组合支付",
+   "title": "组合支付定义",
+   "desc": "组合支付指余额与渠道支付同时使用。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4820,
+   "module": "风控与限额",
+   "title": "单笔支付限额规则",
+   "desc": "单笔支付限额默认50000元；命中时拦截并提示超出单笔限额。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 2
+  },
+  {
+   "id": 4859,
+   "module": "对账管理",
+   "title": "标记处理结果",
+   "desc": "支持标记差异处理结果。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4872,
+   "module": "支付中心",
+   "title": "渠道下单超时进入主动查单补偿",
+   "desc": "渠道下单超时视为结果未知，必须进入主动查单补偿，不得直接判失败。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4880,
+   "module": "支付回调处理",
+   "title": "超时关单后支付成功补偿等额优惠券",
+   "desc": "订单超时关单后收到支付成功回调并全额退款时，补偿等额优惠券。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4882,
+   "module": "退款管理",
+   "title": "同一订单最多允许5次部分退款",
+   "desc": "同一订单最多允许5次部分退款。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4887,
+   "module": "退款管理",
+   "title": "全额退款按券规则返还优惠券",
+   "desc": "订单发生全额退款时，按券规则返还优惠券。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4907,
+   "module": "支付中心-创建支付单",
+   "title": "clientType 客户端类型必填且限定枚举值",
+   "desc": "创建支付单接口中，clientType 为 String(8) 必填字段，客户端类型取值为 APP、MINI、H5、PC。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 3
+  },
+  {
+   "id": 4916,
+   "module": "创建支付单",
+   "title": "deviceId用于风控",
+   "desc": "deviceId 字段用于风控。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4962,
+   "module": "可用性与容灾",
+   "title": "任务重启后从上次中断位置继续",
+   "desc": "对账任务与关单任务重启后，从上次中断位置继续处理。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4968,
+   "module": "安全与合规",
+   "title": "签名算法与渠道要求保持一致",
+   "desc": "请求报文签名算法与渠道要求保持一致。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 4973,
+   "module": "安全与合规",
+   "title": "禁止硬编码敏感配置",
+   "desc": "敏感配置禁止硬编码在代码与配置文件中。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 5034,
+   "module": "支付保障",
+   "title": "查单机制独立推进支付单至终态",
+   "desc": "查单机制可独立将支付单从支付中推进到终态。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 5056,
+   "module": "上线检查",
+   "title": "支付方式灰度比例检查",
+   "desc": "上线检查清单要求检查支付方式灰度比例，首日灰度 5%，无 P1 问题后每日递增。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 3
+  },
+  {
+   "id": 5099,
+   "module": "支付渠道能力",
+   "title": "银联云闪付订单可退款期限为180天",
+   "desc": "银联云闪付订单可退款期限为 180 天。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  },
+  {
+   "id": 5106,
+   "module": "支付渠道能力",
+   "title": "余额支付支持部分退款",
+   "desc": "余额支付支持部分退款。",
+   "reasoning": "explicit",
+   "status": "draft",
+   "rules": 1
+  }
+ ]
+}

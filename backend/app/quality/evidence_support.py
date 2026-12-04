@@ -17,7 +17,11 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
-# 初始试运行阈值（待验证，非验收标准）
+# 初始试运行阈值（2026-12-04 真实数据校准维持原值，详见
+# docs/test-reports/threshold-calibration-20261204/report.md）：
+# supported/partial 分档可靠（标注 60 条：≥0.35 全部相关、0.15-0.35 75% 相关）；
+# unsupported 档 55% 实为「值型证据」（默认值/目标值/是否类短单元格引文），
+# 属引文切分粒度问题而非阈值问题——任何阈值都无法分离，后续版本在抽取侧根治。
 SUPPORTED_THRESHOLD = 0.35
 PARTIAL_THRESHOLD = 0.15
 ITEMS_CAP = 200
@@ -118,8 +122,10 @@ def evaluate_rules(
         ),
         "limitation": (
             "文本重叠度只能说明规则文本与证据引文在字面上有多接近，"
-            "不能证明引文在逻辑上充分支持规则（条件、适用范围、例外与否定关系未校验），"
-            "supported 不代表规则语义正确，unsupported 也不代表规则错误，建议结合人工复核"
+            "不能证明引文在逻辑上充分支持规则（条件、适用范围、例外与否定关系未校验）；"
+            "另注意：默认值/目标值/是否类规则的值型引文（如「20 元/次」「100%」「否」）"
+            "文本匹配天然偏低，unsupported 不代表证据缺失；"
+            "supported 不代表规则语义正确，建议结合人工复核（2026-12-04 真实数据校准）"
         ),
         "items": items[:items_cap],
         "truncated": truncated,

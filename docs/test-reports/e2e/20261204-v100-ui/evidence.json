@@ -1,0 +1,527 @@
+[
+  {
+    "name": "01-dashboard",
+    "url": "http://127.0.0.1:8012/",
+    "screenshots": [
+      {
+        "file": "01-dashboard.png",
+        "bytes": 86131
+      }
+    ],
+    "must": [
+      "下一步",
+      "最近执行",
+      "最近操作",
+      "最近项目"
+    ],
+    "checks": {
+      "下一步": true,
+      "最近执行": true,
+      "最近操作": true,
+      "最近项目": true
+    },
+    "rows": -1,
+    "title": "工作台 · AI 自动化测试平台",
+    "body_len": 1307,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "cards": 10
+  },
+  {
+    "name": "02-projects",
+    "url": "http://127.0.0.1:8012/projects",
+    "screenshots": [
+      {
+        "file": "02-projects.png",
+        "bytes": 72301
+      }
+    ],
+    "must": [
+      "项目管理",
+      "V1.0验收-人资",
+      "V1.0验收-支付",
+      "示例-商城"
+    ],
+    "checks": {
+      "项目管理": true,
+      "V1.0验收-人资": true,
+      "V1.0验收-支付": true,
+      "示例-商城": true
+    },
+    "rows": 4,
+    "title": "项目管理 · AI 自动化测试平台",
+    "body_len": 403,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": []
+  },
+  {
+    "name": "03-documents",
+    "url": "http://127.0.0.1:8012/documents",
+    "screenshots": [
+      {
+        "file": "03-documents.png",
+        "bytes": 81669
+      },
+      {
+        "file": "04-document-diagnosis.png",
+        "bytes": 140616
+      }
+    ],
+    "must": [
+      "文档中心",
+      "类型",
+      "上传"
+    ],
+    "checks": {
+      "文档中心": true,
+      "类型": true,
+      "上传": true
+    },
+    "rows": 2,
+    "title": "文档中心 · AI 自动化测试平台",
+    "body_len": 439,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "diag": {
+      "诊断报告可见": true
+    }
+  },
+  {
+    "name": "05-requirements",
+    "url": "http://127.0.0.1:8012/requirements",
+    "screenshots": [
+      {
+        "file": "05a-requirement-list.png",
+        "bytes": 115213
+      },
+      {
+        "file": "05b-requirement-all-project3.png",
+        "bytes": 352972
+      },
+      {
+        "file": "05c-requirement-detail.png",
+        "bytes": 194269
+      }
+    ],
+    "must": [
+      "当前仅显示「待复核」",
+      "仅看待复核 ✓",
+      "AI 分析文档"
+    ],
+    "checks": {
+      "当前仅显示「待复核」": true,
+      "仅看待复核 ✓": true,
+      "AI 分析文档": true
+    },
+    "rows": 3,
+    "title": "AI 需求分析 · AI 自动化测试平台",
+    "body_len": 672,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "default_view_rows": 3,
+    "toggle_all": true,
+    "banner_gone_after_toggle": true,
+    "project_filter": {
+      "option_clicked": true,
+      "select_shows_project": true,
+      "total_741_shown": true,
+      "pagination_total": "共 741 条"
+    },
+    "detail": {
+      "checks": {
+        "通过并锁定": true,
+        "驳回": true,
+        "可信度": true,
+        "业务规则": true,
+        "需求证据": true,
+        "待澄清": true
+      }
+    }
+  },
+  {
+    "name": "06-testpoints",
+    "url": "http://127.0.0.1:8012/testpoints?project_id=3",
+    "screenshots": [
+      {
+        "file": "06a-testpoints.png",
+        "bytes": 232205
+      },
+      {
+        "file": "06b-testpoint-detail.png",
+        "bytes": 175278
+      }
+    ],
+    "must": [
+      "测试点管理",
+      "批量生成功能用例"
+    ],
+    "checks": {
+      "测试点管理": true,
+      "批量生成功能用例": true
+    },
+    "rows": 20,
+    "title": "测试点管理 · AI 自动化测试平台",
+    "body_len": 2187,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "detail": {
+      "checks": {
+        "通过并锁定": true,
+        "驳回": true,
+        "描述": true,
+        "预期行为": true,
+        "关联业务规则": true,
+        "来源证据": true
+      }
+    }
+  },
+  {
+    "name": "07-testcases-functional",
+    "url": "http://127.0.0.1:8012/testcases?project_id=3&case_type=functional",
+    "screenshots": [
+      {
+        "file": "07a-testcase-functional.png",
+        "bytes": 141600
+      },
+      {
+        "file": "07b-testcase-functional-detail.png",
+        "bytes": 168079
+      },
+      {
+        "file": "07c-testcase-api.png",
+        "bytes": 85032
+      },
+      {
+        "file": "07d-testcase-api-detail.png",
+        "bytes": 117486
+      }
+    ],
+    "must": [
+      "测试用例管理",
+      "导出 Excel",
+      "功能用例"
+    ],
+    "checks": {
+      "测试用例管理": true,
+      "导出 Excel": true,
+      "功能用例": true
+    },
+    "rows": 6,
+    "title": "测试用例管理 · AI 自动化测试平台",
+    "body_len": 802,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "functional_detail": {
+      "checks": {
+        "测试步骤": true,
+        "预期结果": true,
+        "版本历史": true,
+        "来源需求": true,
+        "来源测试点": true
+      }
+    },
+    "api": {
+      "option_clicked": true,
+      "rows": 2
+    },
+    "api_detail": {
+      "checks": {
+        "测试数据": true,
+        "预期结果": true
+      },
+      "drawer_has_请求": false,
+      "drawer_has_断言": true,
+      "drawer_text": "用例详情与编辑\n来源需求\t-\t来源测试点\tGET /v1/org/units 按 rootCode 查询指定组织子树（默认参数组合）\n场景类型\t-\t依据类型\t\n-\n\n待复核原因\tassertion_field_unverified\t审核状态\t\n待复核\n\n模块\t-\t保护状态\t无\n质量提示\n断言字段「$.data」未在文档声明（响应 schema/业务码字段）中，需人工确认\n标题\n优先级\nP0\n前置条件\n测试步骤\n测试数据\n预期结果\n保存修改\n版本历史（1）\n版本\n\t\n来源\n\t\n原因\n\t\n操作\n1\n\t\nAI 生成\n\t\n用例生成\n\t\n回滚\n通过并锁定\n驳回\n修改用例内容会自动回到草稿并重新审核"
+    }
+  },
+  {
+    "name": "08-evaluations",
+    "url": "http://127.0.0.1:8012/evaluations",
+    "screenshots": [
+      {
+        "file": "08a-evaluations.png",
+        "bytes": 97186
+      },
+      {
+        "file": "08b-evaluation-tasks.png",
+        "bytes": 92978
+      },
+      {
+        "file": "08c-evaluation-datasets.png",
+        "bytes": 78480
+      },
+      {
+        "file": "08d-evaluation-run4.png",
+        "bytes": 129787
+      },
+      {
+        "file": "08e-evaluation-sample.png",
+        "bytes": 158705
+      }
+    ],
+    "must": [
+      "评测概览",
+      "最近评测任务",
+      "累计评测任务"
+    ],
+    "checks": {
+      "评测概览": true,
+      "最近评测任务": true,
+      "累计评测任务": true
+    },
+    "rows": -1,
+    "title": "AI 评测中心 · AI 自动化测试平台",
+    "body_len": 375,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "tasks": {
+      "tab_clicked": true,
+      "project_picked": true,
+      "rows": 8,
+      "checks": {
+        "创建评测任务": true,
+        "查看报告": true,
+        "详情": true
+      }
+    },
+    "datasets": {
+      "tab_clicked": true,
+      "project_picked": true,
+      "rows": 10,
+      "checks": {
+        "创建金标数据集": true,
+        "样本数": true
+      }
+    },
+    "run4": {
+      "detail_clicked": true,
+      "report_visible": true,
+      "checks": {
+        "指标明细": true,
+        "问题分布": true,
+        "样本结果": true,
+        "金标对照一致率": true
+      }
+    },
+    "sample": {
+      "drawer_visible": true,
+      "checks": {
+        "规则结果": true,
+        "人工复核": true,
+        "保存复核": true,
+        "认可结论": true,
+        "标记误报": true
+      }
+    }
+  },
+  {
+    "name": "09-environments",
+    "url": "http://127.0.0.1:8012/environments",
+    "screenshots": [
+      {
+        "file": "09-environments.png",
+        "bytes": 64873
+      }
+    ],
+    "must": [
+      "环境管理",
+      "e2e-mock-hr",
+      "e2e-mock-hr-full",
+      "e2e-mock-hr-empty"
+    ],
+    "checks": {
+      "环境管理": true,
+      "e2e-mock-hr": true,
+      "e2e-mock-hr-full": true,
+      "e2e-mock-hr-empty": true
+    },
+    "rows": 3,
+    "title": "环境管理 · AI 自动化测试平台",
+    "body_len": 416,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": []
+  },
+  {
+    "name": "10-executions",
+    "url": "http://127.0.0.1:8012/executions",
+    "screenshots": [
+      {
+        "file": "10a-executions.png",
+        "bytes": 77777
+      },
+      {
+        "file": "10b-execution-detail.png",
+        "bytes": 132594
+      },
+      {
+        "file": "10c-execution-snapshot.png",
+        "bytes": 95823
+      }
+    ],
+    "must": [
+      "执行中心",
+      "开始执行",
+      "导出 pytest 脚本"
+    ],
+    "checks": {
+      "执行中心": true,
+      "开始执行": true,
+      "导出 pytest 脚本": true
+    },
+    "rows": 3,
+    "title": "执行中心 · AI 自动化测试平台",
+    "body_len": 506,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "detail": {
+      "drawer_visible": true,
+      "checks": {
+        "用例": true,
+        "错误信息": true,
+        "快照": true,
+        "Allure 报告": true
+      },
+      "result_rows": 14
+    },
+    "snapshot": {
+      "dialog_visible": true,
+      "checks": {
+        "请求": true,
+        "响应": true
+      }
+    }
+  },
+  {
+    "name": "11-quality",
+    "url": "http://127.0.0.1:8012/quality",
+    "screenshots": [
+      {
+        "file": "11a-quality.png",
+        "bytes": 123431
+      },
+      {
+        "file": "11b-quality-report9.png",
+        "bytes": 173476
+      },
+      {
+        "file": "11c-quality-filter.png",
+        "bytes": 173966
+      }
+    ],
+    "must": [
+      "质量检查",
+      "历史报告",
+      "执行质量检查"
+    ],
+    "checks": {
+      "质量检查": true,
+      "历史报告": true,
+      "执行质量检查": true
+    },
+    "rows": 9,
+    "title": "质量检查 · AI 自动化测试平台",
+    "body_len": 755,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": [],
+    "report9": {
+      "row9_button": true,
+      "detail_visible": true,
+      "checks": {
+        "总体检查状态": true,
+        "需求": true,
+        "测试用例": true,
+        "关联率": true,
+        "疑似遗漏": true,
+        "问题明细": true
+      },
+      "issue_count_text": "共 853 条",
+      "alert_title": "总体检查状态：待优化（0 个阻断 · 794 个警告 · 23 个通过）"
+    },
+    "filter": {
+      "option_clicked": true,
+      "count_after": "共 0 条"
+    }
+  },
+  {
+    "name": "12-ai-config",
+    "url": "http://127.0.0.1:8012/ai-config",
+    "screenshots": [
+      {
+        "file": "12-ai-config.png",
+        "bytes": 104182
+      }
+    ],
+    "must": [
+      "模型配置",
+      "供应商",
+      "Base URL",
+      "模型名",
+      "API Key",
+      "测试连接",
+      "保存配置"
+    ],
+    "checks": {
+      "模型配置": true,
+      "供应商": true,
+      "Base URL": true,
+      "模型名": true,
+      "API Key": true,
+      "测试连接": true,
+      "保存配置": true
+    },
+    "rows": -1,
+    "title": "AI 配置 · AI 自动化测试平台",
+    "body_len": 39704,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": []
+  },
+  {
+    "name": "13-notfound",
+    "url": "http://127.0.0.1:8012/not-exist-xyz",
+    "screenshots": [
+      {
+        "file": "13-notfound.png",
+        "bytes": 40841
+      }
+    ],
+    "must": [
+      "404",
+      "页面不存在",
+      "返回工作台"
+    ],
+    "checks": {
+      "404": true,
+      "页面不存在": true,
+      "返回工作台": true
+    },
+    "rows": -1,
+    "title": "页面不存在 · AI 自动化测试平台",
+    "body_len": 125,
+    "exceptions": [],
+    "console_errors": [],
+    "bad_responses": [],
+    "loading_failed": []
+  }
+]

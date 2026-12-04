@@ -4,6 +4,25 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-04 · V1.0.0 收尾三项：全量 UI 走查 + 粒度判读反馈 + 评测阈值校准
+
+**新增**
+- 浏览器全量 UI 走查（Chrome CDP headless，12 页 + 抽屉交互，只读）：console error=0、≥400 请求=0、白屏=0；结论 P0=0/P1=0/P2=1/观察项 4；证据 `docs/test-reports/e2e/20261204-v100-ui/`（27 截图 + 报告）。
+- 需求粒度判读（HR/支付各抽样 30 条）与反馈：18 条过细需求写入 `too_fine` 粒度反馈（meta+澄清+审计）；A/B 实测反馈后测试点更精炼（5 vs 7，冗余碎片消失）；报告 `docs/test-reports/granularity-judgment-20261204/`。
+- 评测阈值校准（真实数据标定）：金标对照 0.6/0.5、A3 0.35/0.15 **维持现值并留证据**（误配率 2.3%/2.0%；A3 60 条标注基线，unsupported 档 55% 为值型证据引文，属抽取粒度问题）；报告与标注集 `docs/test-reports/threshold-calibration-20261204/`。
+
+**修复**
+- UI 走查 P2-1：接口用例详情抽屉新增「接口请求」（方法/路径/参数/头/体）与「断言」（类型/路径/期望值）展示（`TestcasesView.vue` + `api/testcases.ts` 类型补齐），CDP 定向复核通过。
+
+**修改**
+- `evaluation/metrics.py`、`quality/evidence_support.py`：阈值常量不变，注释与 `limitation` 补充校准依据与值型证据口径说明（非行为变更）。
+
+**兼容性说明**：零迁移、零端点增删；后端行为无变化（pytest 583 passed 不变）；前端为纯展示增强。
+
+**基线**：pytest **583 passed**（不变）；前端 build（含 vue-tsc）通过；迁移 0016。
+
+---
+
 ## 2026-12-04 · V1.0.0 真实文档端到端验收（4 文档全链路 + 2 缺陷修复）
 
 **验收**（隔离库 + 8012 + mock 9777，生产库零写入；证据 `docs/test-reports/e2e/20261204-v100-real-docs/`）

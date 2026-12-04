@@ -156,6 +156,29 @@
             style="margin-bottom: 6px"
           />
         </template>
+
+        <!-- V1.0.0 收尾修复（UI 走查 P2-1）：接口用例详情展示请求与断言，保证断言来源可读 -->
+        <template v-if="detail.case_type === 'api'">
+          <h4>接口请求</h4>
+          <el-descriptions :column="2" border size="small" style="margin-bottom: 12px">
+            <el-descriptions-item label="方法">{{ requestOf(detail).method || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="路径">{{ requestOf(detail).path || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="路径参数">{{ jsonText(requestOf(detail).path_params) }}</el-descriptions-item>
+            <el-descriptions-item label="Query">{{ jsonText(requestOf(detail).query) }}</el-descriptions-item>
+            <el-descriptions-item label="Headers">{{ jsonText(requestOf(detail).headers) }}</el-descriptions-item>
+            <el-descriptions-item label="请求体">{{ jsonText(requestOf(detail).body) }}</el-descriptions-item>
+          </el-descriptions>
+          <h4>断言（{{ (detail.assertions || []).length }}）</h4>
+          <el-table :data="detail.assertions || []" size="small" style="margin-bottom: 12px">
+            <el-table-column prop="type" label="类型" width="140" />
+            <el-table-column prop="path" label="路径" min-width="140">
+              <template #default="{ row }">{{ row.path || "-" }}</template>
+            </el-table-column>
+            <el-table-column label="期望值" min-width="220">
+              <template #default="{ row }">{{ expectText(row.expect) }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
       </template>
       <el-form :model="editForm" label-width="100px">
         <el-form-item label="标题"><el-input v-model="editForm.name" /></el-form-item>
@@ -405,6 +428,20 @@ function clearTestPointFilter() {
 }
 
 const detail = ref<TestCaseDetail | null>(null);
+
+function requestOf(item: TestCaseDetail): Record<string, unknown> {
+  return (item.request || {}) as Record<string, unknown>;
+}
+function jsonText(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+function expectText(value: unknown): string {
+  if (value === null || value === undefined) return "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
 const versions = ref<any[]>([]);
 
 async function rollbackTo(version: number) {

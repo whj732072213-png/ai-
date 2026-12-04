@@ -1,0 +1,66 @@
+用例详情与编辑
+来源需求	-	来源测试点	GET /v1/org/units 按 rootCode 查询指定组织子树（默认参数组合）
+场景类型	-	依据类型	
+-
+
+待复核原因	assertion_field_unverified	审核状态	
+待复核
+
+模块	-	保护状态	无
+质量提示
+断言字段「$.data」未在文档声明（响应 schema/业务码字段）中，需人工确认
+接口请求
+方法	get	路径	/v1/org/units
+路径参数	{}	Query	{"rootCode":"ROOT_001"}
+Headers	{"Authorization":"Bearer ${token}"}	请求体	-
+断言（3）
+类型
+	
+路径
+	
+期望值
+status_code
+	
+-
+	
+200
+
+
+jsonpath
+	
+$.data
+	
+true
+
+
+contains
+	
+-
+	
+ROOT_001
+标题
+优先级
+P0
+前置条件
+测试步骤
+测试数据
+预期结果
+保存修改
+版本历史（1）
+版本
+	
+来源
+	
+原因
+	
+操作
+1
+	
+AI 生成
+	
+用例生成
+	
+回滚
+通过并锁定
+驳回
+修改用例内容会自动回到草稿并重新审核

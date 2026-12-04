@@ -1,0 +1,14 @@
+{
+ "A-有too_fine反馈(#4072)": {
+  "http": 200,
+  "inserted": 5,
+  "llm_called": true,
+  "llm_status": "ok"
+ },
+ "B-无反馈对照(#4074)": {
+  "http": 200,
+  "inserted": 7,
+  "llm_called": true,
+  "llm_status": "ok"
+ }
+}

@@ -29,6 +29,9 @@ export interface TestCase {
 export interface TestCaseDetail extends TestCase {
   requirement_title: string;
   testpoint_title: string;
+  // 接口用例请求/断言（详情端点下发；功能用例为 null/[]）
+  request?: Record<string, unknown> | null;
+  assertions?: { type?: string; path?: string | null; expect?: unknown }[];
 }
 
 export function listTestcases(params?: Record<string, unknown>) {

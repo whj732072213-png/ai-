@@ -126,7 +126,10 @@ def metric_request(snapshot: dict) -> dict:
 
 # ---------------------------------------------------------------- P1-04：金标对照确定性增强
 
-# 相似度阈值（确定性试运行值）：≥ 视为同一语义；金标覆盖 < 50% 视为内容漂移
+# 相似度阈值（确定性值；2026-12-04 真实数据校准维持 0.6/0.5，依据见
+# docs/test-reports/threshold-calibration-20261204/report.md）：
+# 真实用例跨测试点无关对 Dice p90=0.235、覆盖率 p90=0.346，现阈值误配率仅 2.3%/2.0%；
+# 误配（漏检漂移）代价不对称高于漏配（漏配仍有 needs_review 兜底），故取保守上沿。
 TEXT_MATCH_THRESHOLD = 0.6
 COVERAGE_THRESHOLD = 0.5
 EXPECTED_MISSING_MIN_CHARS = 5

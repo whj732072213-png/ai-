@@ -1,0 +1,59 @@
+{
+  "name": "14-api-detail-fixed",
+  "url": "http://127.0.0.1:8012/testcases?project_id=3&case_type=api",
+  "baseline": {
+    "id": 203,
+    "name": "组织树查询-仅传 rootCode 返回指定组织子树（默认参数组合）",
+    "request": {
+      "method": "get",
+      "path": "/v1/org/units",
+      "path_template": null,
+      "path_params": {},
+      "headers": {
+        "Authorization": "Bearer ${token}"
+      },
+      "query": {
+        "rootCode": "ROOT_001"
+      },
+      "body": null,
+      "mutation": null
+    },
+    "assertions": [
+      {
+        "type": "status_code",
+        "expect": 200,
+        "path": null
+      },
+      {
+        "type": "jsonpath",
+        "expect": true,
+        "path": "$.data"
+      },
+      {
+        "type": "contains",
+        "expect": "ROOT_001",
+        "path": null
+      }
+    ]
+  },
+  "detail_clicked": true,
+  "drawer_text_file": "drawer-text-fixed.txt",
+  "drawer_text_len": 509,
+  "checks": {
+    "抽屉可见_接口请求": true,
+    "抽屉可见_断言标题": true,
+    "方法与基线一致": true,
+    "路径与基线一致": true,
+    "Query与基线一致": true,
+    "全部断言类型与基线一致": true,
+    "全部期望值与基线一致": true
+  },
+  "screenshot": {
+    "file": "screenshots/14-api-detail-fixed.png",
+    "bytes": 135026
+  },
+  "console_errors": [],
+  "exceptions": [],
+  "bad_responses": [],
+  "loading_failed": []
+}
