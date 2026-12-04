@@ -488,7 +488,7 @@ def document_stats(document_id: int, db: Session = Depends(get_db)):
 def create_environment(payload: EnvironmentIn, db: Session = Depends(get_db)):
     base_url = (payload.base_url or "").strip()
     if base_url and not base_url.lower().startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="base_url 必须以 http:// 或 https:// 开头")
+        raise HTTPException(status_code=400, detail="Base URL 必须以 http:// 或 https:// 开头")
 
     environment: Environment | None = None
     if payload.id is not None:
@@ -2758,6 +2758,13 @@ def test_ai_connection(payload: AIConfigIn | None = None):
     return ai_config.test_connection(overrides)
 
 
+@router.post("/ai/test-embedding")
+def test_ai_embedding(payload: AIConfigIn | None = None):
+    """测试 Embedding 模型连通性（用于需求语义去重的配置自检）。"""
+    overrides = payload.model_dump(exclude_unset=True) if payload else {}
+    return ai_config.test_embedding(overrides)
+
+
 @router.get("/ai/prompts")
 def list_ai_prompts(task_type: str | None = None, db: Session = Depends(get_db)):
     return [_prompt_brief(row) for row in ai_config.list_prompts(db, task_type=task_type)]
@@ -2932,7 +2939,7 @@ def list_projects(keyword: str | None = None, page: int = 1, size: int = 20, db:
 @router.post("/projects")
 def create_project(payload: ProjectIn, db: Session = Depends(get_db)):
     if db.query(Project).filter(Project.name == payload.name).first() is not None:
-        raise HTTPException(status_code=400, detail="project name already exists")
+        raise HTTPException(status_code=400, detail="项目名称已存在，请换一个名称")
     project = Project(
         name=payload.name,
         description=payload.description,
@@ -2969,7 +2976,7 @@ def update_project(project_id: int, payload: ProjectIn, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="project not found")
     if payload.name and payload.name != project.name:
         if db.query(Project).filter(Project.name == payload.name, Project.id != project_id).first() is not None:
-            raise HTTPException(status_code=400, detail="project name already exists")
+            raise HTTPException(status_code=400, detail="项目名称已存在，请换一个名称")
         project.name = payload.name
     project.description = payload.description
     project.system_url = payload.system_url

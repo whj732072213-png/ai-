@@ -1,8 +1,8 @@
 <template>
   <div class="page">
     <div class="toolbar">
-      <el-input v-model="keyword" placeholder="按项目名搜索" clearable style="width: 240px" @keyup.enter="load" />
-      <el-button @click="load">查询</el-button>
+      <el-input v-model="keyword" placeholder="按项目名搜索" clearable style="width: 240px" @keyup.enter="search" />
+      <el-button @click="search">查询</el-button>
       <el-button type="primary" @click="openCreate">新建项目</el-button>
     </div>
 
@@ -22,8 +22,10 @@
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
+        <template #empty>
+          <el-empty v-if="!loading && projects.length === 0" description="暂无项目，点击「新建项目」开始" :image-size="70" />
+        </template>
     </el-table>
-    <el-empty v-if="!loading && projects.length === 0" description="暂无项目" />
     <el-pagination
       v-if="total > pageSize"
       v-model:current-page="page"
@@ -45,6 +47,9 @@
         </el-form-item>
         <el-form-item label="系统地址">
           <el-input v-model="form.system_url" placeholder="https://..." />
+          <div class="muted" style="width: 100%; line-height: 1.6">
+            仅备注展示，不参与 AI 分析与执行；执行目标在「环境管理」配置。
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -73,6 +78,11 @@ const total = ref(0);
 const dialogVisible = ref(false);
 const editingId = ref<number | null>(null);
 const form = ref({ name: "", description: "", system_url: "" });
+
+function search() {
+  page.value = 1;
+  void load();
+}
 
 async function load() {
   loading.value = true;
@@ -140,6 +150,9 @@ async function remove(row: Project) {
   try {
     await deleteProject(row.id, true);
     ElMessage.success("已删除");
+    if (projects.value.length === 1 && page.value > 1) {
+      page.value -= 1;
+    }
     await load();
   } catch {
     /* 已由全局 axios 拦截器提示 */

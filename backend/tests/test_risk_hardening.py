@@ -77,6 +77,7 @@ def test_llm_network_error_becomes_generation_error(monkeypatch):
     monkeypatch.setattr(llm_client, "_resolve_config", lambda: {"api_key": "k", "base_url": "https://x/v1", "model": "m", "temperature": 0})
     monkeypatch.setattr(llm_client, "_client", lambda config=None: FakeClient(boom))
     monkeypatch.setattr(llm_client.settings, "llm_max_retries", 0)
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
 
     with pytest.raises(llm_client.LLMGenerationError):
         llm_client.call_structured("sys", "user", _DummySchema, operation_id="op")
@@ -100,6 +101,7 @@ def test_llm_error_does_not_contain_api_key(monkeypatch):
     monkeypatch.setattr(llm_client, "_resolve_config", lambda: {"api_key": "sk-super-secret-value", "base_url": "https://x/v1", "model": "m", "temperature": 0})
     monkeypatch.setattr(llm_client, "_client", lambda config=None: FakeClient())
     monkeypatch.setattr(llm_client.settings, "llm_max_retries", 0)
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
 
     with pytest.raises(llm_client.LLMGenerationError) as info:
         llm_client.call_structured("sys", "user", _DummySchema, operation_id="op")
@@ -124,6 +126,7 @@ def test_llm_semantic_degrades_on_network_error(monkeypatch):
     monkeypatch.setattr(llm_client, "_resolve_config", lambda: {"api_key": "k", "base_url": "https://x/v1", "model": "m", "temperature": 0})
     monkeypatch.setattr(llm_client, "_client", lambda config=None: FakeClient())
     monkeypatch.setattr(llm_client.settings, "llm_max_retries", 0)
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
 
     class FakeApi:
         id = 1

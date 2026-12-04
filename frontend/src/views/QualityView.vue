@@ -167,7 +167,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { listProjects, type Project } from "@/api/projects";
@@ -193,6 +193,11 @@ const typeFilter = ref("");
 const keyword = ref("");
 const issuePage = ref(1);
 const issuePageSize = ref(20);
+
+// 改筛选后必须回第 1 页：否则第 2+ 页筛选后可能为空，用户会误以为检查结果丢失
+watch([levelFilter, typeFilter, keyword], () => {
+  issuePage.value = 1;
+});
 
 const SECTION_NAMES: Record<string, string> = { requirement: "需求", test_point: "测试点", test_case: "用例" };
 const OBJECT_TYPES: Record<string, string> = { requirement: "需求", test_point: "测试点", test_case: "用例" };
@@ -280,6 +285,9 @@ async function runCheck() {
       ElMessage.success("质量检查完成");
     }
     current.value = result;
+    levelFilter.value = "";
+    typeFilter.value = "";
+    keyword.value = "";
     issuePage.value = 1;
     await loadReports();
   } catch {
@@ -292,7 +300,12 @@ async function runCheck() {
 async function openReport(id: number) {
   try {
     current.value = await getQualityReport(id);
+    // 新报告沿用旧筛选会看起来像“点击没反应”，重置筛选并回到页面顶部
+    levelFilter.value = "";
+    typeFilter.value = "";
+    keyword.value = "";
     issuePage.value = 1;
+    window.scrollTo({ top: 0, behavior: "smooth" });
   } catch {
     /* 已由全局拦截器提示 */
   }
@@ -307,6 +320,10 @@ async function loadReports() {
       size: 50,
     });
     reports.value = page.items;
+    // 首次进入页面自动展示最新报告，避免上半屏空白
+    if (!current.value && reports.value.length > 0) {
+      await openReport(reports.value[0].id);
+    }
   } catch {
     /* 已由全局拦截器提示 */
   } finally {

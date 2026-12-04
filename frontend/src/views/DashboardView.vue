@@ -131,8 +131,10 @@
         <el-table-column label="状态" width="100">
           <template #default="{ row }">{{ projectStatusLabel(row.status) }}</template>
         </el-table-column>
+        <template #empty>
+          <el-empty v-if="!loading && projects.length === 0" description="还没有项目，先去「项目管理」创建" :image-size="70" />
+        </template>
       </el-table>
-      <el-empty v-if="!loading && projects.length === 0" description="还没有项目，先去「项目管理」创建" />
     </el-card>
   </div>
 </template>

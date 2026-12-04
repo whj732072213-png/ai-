@@ -13,7 +13,7 @@
         :http-request="handleUpload"
         accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql"
       >
-        <el-button type="primary" :loading="uploading">上传文档</el-button>
+        <el-button type="primary" :loading="uploading" :disabled="!projectId" :title="projectId ? '上传文档' : '请先在「项目管理」创建/选择项目'">上传文档</el-button>
       </el-upload>
       <el-button @click="loadDocuments">刷新</el-button>
       <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL；（图片需视觉模型）</span>
@@ -82,7 +82,17 @@
             </div>
           </el-popover>
           <el-button link type="warning" :loading="ambDocId === row.id" @click="ambiguityReview(row)">歧义评审</el-button>
-          <el-button link type="primary" @click="reparse(row)">重新解析</el-button>
+          <el-button
+            v-if="reparsable(row)"
+            link
+            type="primary"
+            :loading="reparseDocId === row.id"
+            :disabled="reparseDocId !== null && reparseDocId !== row.id"
+            title="重新解析会生成一个新版本（旧版本保留）"
+            @click="reparse(row)"
+          >
+            重新解析
+          </el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
           <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
             <el-progress :percentage="genJob.progress" :stroke-width="6" />
@@ -93,12 +103,24 @@
           </div>
         </template>
       </el-table-column>
+      <template #empty>
+        <el-empty
+          :description="projectId ? '暂无文档，先上传 PRD 或接口文档' : '还没有项目：请先到「项目管理」创建项目'"
+          :image-size="70"
+        >
+          <el-button v-if="!projectId" size="small" type="primary" @click="router.push('/projects')">去创建项目</el-button>
+        </el-empty>
+      </template>
     </el-table>
-    <el-empty v-if="!loading && documents.length === 0" description="暂无文档，先上传 PRD 或接口文档" />
 
     <el-drawer v-model="drawerVisible" :title="`版本历史 · ${currentDoc?.name || ''}`" size="50%">
-      <el-table :data="versions" size="small">
-        <el-table-column prop="version" label="版本" width="80" />
+      <el-table :data="versions" size="small" v-loading="versionsLoading">
+        <el-table-column label="版本" width="110">
+          <template #default="{ row }">
+            v{{ row.version }}
+            <el-tag v-if="currentDoc && Number(row.version) === currentDoc.version" size="small" type="success" style="margin-left: 4px">当前</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="content_hash" label="内容指纹" min-width="220" show-overflow-tooltip />
         <el-table-column label="时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
@@ -173,6 +195,8 @@ const loading = ref(false);
 const uploading = ref(false);
 const drawerVisible = ref(false);
 const versions = ref<Record<string, unknown>[]>([]);
+const versionsLoading = ref(false);
+const reparseDocId = ref<number | null>(null);
 const selected = ref<Record<string, unknown> | null>(null);
 const currentDoc = ref<DocumentItem | null>(null);
 
@@ -285,8 +309,14 @@ async function guideAfterUpload(result: Record<string, any>) {
 async function openVersions(row: DocumentItem) {
   currentDoc.value = row;
   selected.value = null;
-  versions.value = await listDocumentVersions(row.id);
+  versions.value = [];
   drawerVisible.value = true;
+  versionsLoading.value = true;
+  try {
+    versions.value = await listDocumentVersions(row.id);
+  } finally {
+    versionsLoading.value = false;
+  }
 }
 
 async function selectVersion(row: Record<string, unknown>) {
@@ -296,10 +326,31 @@ async function selectVersion(row: Record<string, unknown>) {
   selected.value = await getDocumentVersion(currentDoc.value.id, Number(row.version));
 }
 
+function reparsable(row: DocumentItem): boolean {
+  // 仅文本类文档支持重新解析；OpenAPI/接口 Markdown 解析结果依赖源文件，二进制文档只存解析文本
+  return ["text", "markdown", "db_schema"].includes(row.doc_type);
+}
+
 async function reparse(row: DocumentItem) {
-  const result: any = await reparseDocument(row.id);
-  ElMessage.success(result.message || "重新解析完成");
-  await loadDocuments();
+  try {
+    await ElMessageBox.confirm(
+      `将重新解析文档「${row.name}」并生成新版本（旧版本与旧分析结果保留）。确认继续？`,
+      "重新解析确认",
+      { type: "warning", confirmButtonText: "重新解析", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  reparseDocId.value = row.id;
+  try {
+    const result: any = await reparseDocument(row.id);
+    ElMessage.success(result.message || `重新解析完成（新版本 v${result.version ?? ""}）`);
+    await loadDocuments();
+  } catch {
+    /* 已由全局 axios 拦截器提示 */
+  } finally {
+    reparseDocId.value = null;
+  }
 }
 
 const ambDocId = ref<number | null>(null);
@@ -411,7 +462,7 @@ async function pollGenJob() {
           ElMessage[partial ? "warning" : "success"](
             `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
               stats.to_skip_protected || 0
-            }${partial ? "（部分失败，见错误明细）" : ""}`
+            }${partial ? `（部分失败 ${(stats.errors || []).length} 条）` : ""}`
           );
           const brief: any = await documentStats(docId);
           ElMessage.info(
@@ -423,7 +474,7 @@ async function pollGenJob() {
           ElMessage.warning(
             `用例生成（部分失败）：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，失败 ${
               (stats.errors || []).length
-            } 条，请查看错误明细`
+            } 条，建议对失败项重试（详细错误记录在后端日志）`
           );
         } else {
           ElMessage.success(

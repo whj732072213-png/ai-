@@ -3,7 +3,7 @@
     <div class="toolbar">
       <el-button type="primary" @click="openCreate">新建环境</el-button>
       <el-button @click="load">刷新</el-button>
-      <span class="muted">Token 仅加密保存，不回显；留空则保持不变</span>
+      <span class="muted">Token 仅存本机数据库、不回显；留空则保持不变</span>
     </div>
 
     <el-table :data="environments" v-loading="loading" size="small">
@@ -22,8 +22,10 @@
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
         </template>
       </el-table-column>
+        <template #empty>
+          <el-empty v-if="!loading && environments.length === 0" description="暂无环境，点击「新建环境」开始" :image-size="70" />
+        </template>
     </el-table>
-    <el-empty v-if="!loading && environments.length === 0" description="暂无环境，先新建一个执行环境" />
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑环境' : '新建环境'" width="560px">
       <el-form :model="form" label-width="130px">
@@ -55,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { onMounted, ref } from "vue";
 
 import { listEnvironments, saveEnvironment, type Environment } from "@/api/environments";
@@ -96,13 +98,33 @@ function openEdit(row: Environment) {
 }
 
 async function save() {
-  if (!form.value.name.trim()) {
+  const name = (form.value.name || "").trim();
+  if (!name) {
     ElMessage.warning("请填写环境名");
     return;
   }
+  const baseUrl = (form.value.base_url || "").trim();
+  if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+    ElMessage.warning("Base URL 必须以 http:// 或 https:// 开头");
+    return;
+  }
+  if (!form.value.id) {
+    const duplicate = environments.value.find((item) => item.name === name);
+    if (duplicate) {
+      try {
+        await ElMessageBox.confirm(
+          `已存在同名环境「${duplicate.name}」，继续保存会覆盖它的 Base URL / Token / 白名单 / 超时等配置。确认覆盖？`,
+          "同名环境",
+          { type: "warning", confirmButtonText: "覆盖保存", cancelButtonText: "取消" },
+        );
+      } catch {
+        return;
+      }
+    }
+  }
   const payload: Record<string, unknown> = {
-    name: form.value.name.trim(),
-    base_url: form.value.base_url.trim(),
+    name,
+    base_url: baseUrl,
     allow_hosts: form.value.allowHostsText.split(/[,，\s]+/).filter(Boolean),
     timeout: form.value.timeout,
     max_response_bytes: form.value.max_response_bytes,

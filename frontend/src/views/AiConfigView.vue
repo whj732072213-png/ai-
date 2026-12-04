@@ -2,7 +2,7 @@
   <div class="page">
     <el-card shadow="never" style="margin-bottom: 16px">
       <template #header>模型配置</template>
-      <el-form :model="config" label-width="110px" style="max-width: 640px">
+      <el-form :model="config" label-width="130px" style="max-width: 720px">
         <el-form-item label="供应商">
           <el-select v-model="config.provider" style="width: 200px">
             <el-option label="DeepSeek" value="deepseek" />
@@ -35,9 +35,24 @@
           <el-input-number v-model="config.temperature" :min="0" :max="2" :step="0.1" />
         </el-form-item>
         <el-form-item label="Embedding 模型">
-          <el-input v-model="config.embedding_model" placeholder="用于需求语义去重，留空则停用（回退字面相似度）" />
-          <div class="muted" style="width: 100%; line-height: 1.6">
-            复用上方 Base URL 与 API Key；仅用于需求重复检测（如 text-embedding-3-small / bge-m3 / nomic-embed-text）。
+          <div style="display: flex; gap: 8px; width: 100%">
+            <el-select
+              v-model="config.embedding_model"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="留空 = 关闭语义去重；也可输入服务商支持的 embedding 模型名"
+              style="flex: 1"
+            >
+              <el-option v-for="item in embeddingModelOptions" :key="item" :label="item" :value="item" />
+            </el-select>
+            <el-button :loading="testingEmbedding" :disabled="!config.base_url" @click="testEmbedding">测试 Embedding</el-button>
+          </div>
+          <div class="muted" style="width: 100%; line-height: 1.7; margin-top: 4px">
+            <div><b>用途</b>：需求分析后对相似需求做语义去重；<b>留空则关闭</b>，回退到字面相似度（漏检更多）。</div>
+            <div><b>怎么填</b>：填该服务商「OpenAI 兼容 <code>/embeddings</code> 接口」支持的模型名，复用上方 Base URL 与 API Key；保存前可先点「测试 Embedding」验证连通性与向量维度。</div>
+            <div><b>常见示例</b>：<code>text-embedding-3-small</code>（OpenAI）、<code>bge-m3</code>（硅基流动等）、<code>nomic-embed-text</code>（Ollama）。</div>
           </div>
         </el-form-item>
         <el-form-item>
@@ -52,9 +67,13 @@
       <template #header>
         <div class="toolbar" style="margin: 0">
           <span>Prompt 管理</span>
+          <el-tag size="small" type="info" effect="plain">预留能力</el-tag>
           <el-button type="primary" size="small" @click="openPromptCreate">新建 Prompt</el-button>
         </div>
       </template>
+      <div class="muted" style="margin-bottom: 8px; line-height: 1.6">
+        当前生成链路使用内置 Prompt 模板（<code>backend/app/core/prompt.py</code>），本表保存的配置<strong>暂不生效</strong>，仅作后续版本预留。
+      </div>
       <el-table :data="prompts" size="small">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="name" label="名称" width="160" />
@@ -75,41 +94,61 @@
 
     <el-card shadow="never">
       <template #header>
-        <div class="toolbar" style="margin: 0">
+        <div class="toolbar" style="margin: 0; flex-wrap: wrap; row-gap: 8px">
           <span>调用日志</span>
-          <el-select v-model="logTaskType" placeholder="任务类型" clearable style="width: 200px">
+          <span class="muted">共 {{ logsTotal }} 条</span>
+          <el-select v-model="logTaskType" placeholder="任务类型" clearable style="width: 200px" @change="applyLogFilter">
             <el-option label="需求抽取" value="requirement_extraction" />
             <el-option label="功能用例生成" value="functional_case" />
             <el-option label="需求评审" value="requirement_review" />
             <el-option label="需求测试点生成" value="requirement_testpoint" />
+            <el-option label="文档歧义评审" value="document_ambiguity_review" />
+            <el-option label="评测 LLM 评审" value="evaluation_judge" />
           </el-select>
-          <el-select v-model="logStatus" placeholder="状态" clearable style="width: 140px">
+          <el-select v-model="logStatus" placeholder="状态" clearable style="width: 140px" @change="applyLogFilter">
             <el-option label="成功" value="ok" />
             <el-option label="缓存命中" value="cache_hit" />
             <el-option label="错误" value="error" />
             <el-option label="结构错误" value="schema_invalid" />
           </el-select>
-          <el-button @click="loadLogs">刷新</el-button>
+          <el-button :loading="logsLoading" @click="loadLogs">刷新</el-button>
         </div>
       </template>
-      <el-table :data="logs" size="small">
+      <el-table :data="logs" v-loading="logsLoading" size="small" max-height="480">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column label="任务" width="170">
-          <template #default="{ row }">{{ llmTaskTypeLabel(row.task_type) }}</template>
+          <template #default="{ row }">{{ llmTaskTypeLabel(row.task_type) || "-" }}</template>
         </el-table-column>
-        <el-table-column prop="model" label="模型" width="150" />
+        <el-table-column label="模型" width="150">
+          <template #default="{ row }">{{ row.model || "-" }}</template>
+        </el-table-column>
         <el-table-column prop="prompt_version" label="Prompt" width="90" />
-        <el-table-column label="状态" width="120">
-          <template #default="{ row }">{{ llmLogStatusLabel(row.status) }}</template>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="llmLogStatusTagType(row.status)">{{ llmLogStatusLabel(row.status) }}</el-tag>
+          </template>
         </el-table-column>
         <el-table-column prop="tokens_in" label="入 Tokens" width="100" />
         <el-table-column prop="tokens_out" label="出 Tokens" width="100" />
-        <el-table-column prop="cost" label="成本(USD)" width="110" />
+        <el-table-column label="成本(USD)" width="110">
+          <template #default="{ row }">{{ Number(row.cost || 0) > 0 ? Number(row.cost).toFixed(5) : "0" }}</template>
+        </el-table-column>
         <el-table-column prop="latency_ms" label="耗时(ms)" width="100" />
         <el-table-column label="时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
       </el-table>
+      <el-pagination
+        v-model:current-page="logPage"
+        v-model:page-size="logSize"
+        :total="logsTotal"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        size="small"
+        style="margin-top: 8px; justify-content: flex-end"
+        @current-change="loadLogs"
+        @size-change="applyLogFilter"
+      />
     </el-card>
 
     <el-dialog v-model="promptVisible" :title="promptForm.id ? '编辑 Prompt' : '新建 Prompt'" width="640px">
@@ -141,7 +180,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 
 import { formatDateTime } from "@/utils/datetime";
-import { llmLogStatusLabel, llmTaskTypeLabel } from "@/utils/labels";
+import { llmLogStatusLabel, llmLogStatusTagType, llmTaskTypeLabel } from "@/utils/labels";
 import {
   createPrompt,
   getAiConfig,
@@ -149,16 +188,29 @@ import {
   listPrompts,
   saveAiConfig,
   testAiConnection,
+  testAiEmbedding,
   updatePrompt,
 } from "@/api/ai";
 
 const config = ref<any>({ provider: "deepseek", base_url: "", model: "", api_key: "", temperature: 0, embedding_model: "" });
 const hasKey = ref(false);
 const modelOptions = ref<string[]>(["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"]);
+const embeddingModelOptions = ref<string[]>([
+  "text-embedding-3-small",
+  "text-embedding-3-large",
+  "bge-m3",
+  "bge-large-zh-v1.5",
+  "nomic-embed-text",
+]);
 const saving = ref(false);
 const testing = ref(false);
+const testingEmbedding = ref(false);
 const prompts = ref<any[]>([]);
 const logs = ref<any[]>([]);
+const logsTotal = ref(0);
+const logsLoading = ref(false);
+const logPage = ref(1);
+const logSize = ref(20);
 const logTaskType = ref("");
 const logStatus = ref("");
 const promptVisible = ref(false);
@@ -207,6 +259,9 @@ async function loadConfig() {
     embedding_model: data.embedding_model || "",
   };
   hasKey.value = Boolean(data.has_key);
+  if (data.embedding_model && !embeddingModelOptions.value.includes(data.embedding_model)) {
+    embeddingModelOptions.value.push(data.embedding_model);
+  }
   savedSnapshot.value = JSON.stringify(config.value);
 }
 
@@ -289,13 +344,59 @@ async function loadPrompts() {
 }
 
 async function loadLogs() {
-  const page = await listCallLogs({
-    task_type: logTaskType.value || undefined,
-    status: logStatus.value || undefined,
-    page: 1,
-    size: 500,
-  });
-  logs.value = page.items;
+  logsLoading.value = true;
+  try {
+    const page = await listCallLogs({
+      task_type: logTaskType.value || undefined,
+      status: logStatus.value || undefined,
+      page: logPage.value,
+      size: logSize.value,
+    });
+    logs.value = page.items;
+    logsTotal.value = page.total;
+  } finally {
+    logsLoading.value = false;
+  }
+}
+
+function applyLogFilter() {
+  logPage.value = 1;
+  void loadLogs();
+}
+
+async function testEmbedding() {
+  if (!(config.value.base_url || "").trim()) {
+    ElMessage.warning("请先填写 Base URL");
+    return;
+  }
+  if (!(config.value.embedding_model || "").trim()) {
+    ElMessage.warning("请先填写 Embedding 模型（留空表示关闭语义去重）");
+    return;
+  }
+  if (!hasKey.value && !(config.value.api_key || "").trim()) {
+    ElMessage.warning("请先填写 API Key");
+    return;
+  }
+  const payload: Record<string, unknown> = {
+    base_url: config.value.base_url,
+    embedding_model: config.value.embedding_model,
+  };
+  if (config.value.api_key) {
+    payload.api_key = config.value.api_key;
+  }
+  testingEmbedding.value = true;
+  try {
+    const result = await testAiEmbedding(payload);
+    if (result.ok) {
+      ElMessage.success(
+        `Embedding 可用：${result.model || config.value.embedding_model} 返回 ${result.dimension} 维向量，耗时 ${result.latency_ms}ms；保存配置后生效`,
+      );
+    } else {
+      ElMessage.error(`Embedding 测试失败：${result.error || "未知错误"}`);
+    }
+  } finally {
+    testingEmbedding.value = false;
+  }
 }
 
 function openPromptCreate() {

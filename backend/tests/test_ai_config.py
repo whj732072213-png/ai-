@@ -266,3 +266,154 @@ def test_api_test_connection_accepts_body(monkeypatch):
     assert response.json()["ok"] is True
     assert captured["api_key"] == "sk-x"
     assert captured["base_url"] == "https://example.com/v1"
+
+
+def test_embedding_with_mock(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        data = [type("Item", (), {"embedding": [0.1] * 8})()]
+
+    class FakeClient:
+        class embeddings:
+            @staticmethod
+            def create(**kwargs):
+                captured.update(kwargs)
+                return FakeResponse()
+
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_resolve_config",
+        lambda: {
+            "api_key": "k",
+            "base_url": "http://localhost:11434/v1",
+            "model": "m",
+            "temperature": 0,
+            "embedding_model": "bge-m3",
+        },
+    )
+    monkeypatch.setattr(ai_config.llm_client, "_client", lambda config=None: FakeClient())
+    result = ai_config.test_embedding()
+    assert result["ok"] is True
+    assert result["dimension"] == 8
+    assert result["model"] == "bge-m3"
+    assert captured["model"] == "bge-m3"
+    assert captured["input"] == ["ping"]
+
+
+def test_embedding_uses_form_overrides(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        data = [type("Item", (), {"embedding": [0.0] * 4})()]
+
+    class FakeClient:
+        class embeddings:
+            @staticmethod
+            def create(**kwargs):
+                captured.update(kwargs)
+                return FakeResponse()
+
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_resolve_config",
+        lambda: {
+            "api_key": "",
+            "base_url": "",
+            "model": "m",
+            "temperature": 0,
+            "embedding_model": "saved-model",
+        },
+    )
+    monkeypatch.setattr(ai_config.llm_client, "_client", lambda config=None: FakeClient())
+    result = ai_config.test_embedding(
+        {"base_url": "https://example.com/v1", "api_key": "sk-form", "embedding_model": "form-model"}
+    )
+    assert result["ok"] is True
+    assert captured["model"] == "form-model"
+
+
+def test_embedding_reports_missing_model(monkeypatch):
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_resolve_config",
+        lambda: {"api_key": "k", "base_url": "https://example.com/v1", "model": "m", "temperature": 0},
+    )
+    result = ai_config.test_embedding()
+    assert result["ok"] is False
+    assert "Embedding 模型" in result["error"]
+
+
+def test_embedding_empty_response_reports_error(monkeypatch):
+    class FakeResponse:
+        data = []
+
+    class FakeClient:
+        class embeddings:
+            @staticmethod
+            def create(**kwargs):
+                return FakeResponse()
+
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_resolve_config",
+        lambda: {
+            "api_key": "k",
+            "base_url": "https://example.com/v1",
+            "model": "m",
+            "temperature": 0,
+            "embedding_model": "bge-m3",
+        },
+    )
+    monkeypatch.setattr(ai_config.llm_client, "_client", lambda config=None: FakeClient())
+    result = ai_config.test_embedding()
+    assert result["ok"] is False
+    assert "返回为空" in result["error"]
+
+
+def test_embedding_unknown_error_scrubs_key(monkeypatch):
+    class Boom(Exception):
+        pass
+
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_resolve_config",
+        lambda: {
+            "api_key": "sk-super-secret",
+            "base_url": "http://localhost:11434/v1",
+            "model": "m",
+            "temperature": 0,
+            "embedding_model": "bge-m3",
+        },
+    )
+    monkeypatch.setattr(
+        ai_config.llm_client,
+        "_client",
+        lambda config=None: (_ for _ in ()).throw(Boom("server echoed: sk-super-secret in body")),
+    )
+    result = ai_config.test_embedding()
+    assert result["ok"] is False
+    assert "sk-super-secret" not in result["error"]
+
+
+def test_api_test_embedding_accepts_body(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    captured = {}
+
+    def fake(overrides=None):
+        captured.update(overrides or {})
+        return {"ok": True, "latency_ms": 1, "dimension": 8}
+
+    monkeypatch.setattr("app.api.routes.ai_config.test_embedding", fake)
+    client = TestClient(app)
+    response = client.post(
+        "/api/ai/test-embedding",
+        json={"base_url": "https://example.com/v1", "embedding_model": "bge-m3", "api_key": "sk-x"},
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert captured["embedding_model"] == "bge-m3"
+    assert captured["base_url"] == "https://example.com/v1"

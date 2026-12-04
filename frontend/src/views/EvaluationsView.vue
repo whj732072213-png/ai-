@@ -66,9 +66,24 @@
           </el-table-column>
           <el-table-column prop="total_samples" label="样本数" width="80" />
           <el-table-column prop="failed_samples" label="失败" width="70" />
+          <el-table-column label="进度" width="110">
+            <template #default="{ row }">{{ row.progress ?? 0 }}%</template>
+          </el-table-column>
+          <el-table-column label="创建时间" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          </el-table-column>
           <el-table-column label="操作" width="200">
             <template #default="{ row }">
-              <el-button v-if="row.status === 'pending'" link type="primary" :loading="executingId === row.id" @click="execute(row)">执行评测</el-button>
+              <el-button
+                v-if="row.status === 'pending'"
+                link
+                type="primary"
+                :loading="executingId === row.id"
+                :disabled="executingId !== null && executingId !== row.id"
+                @click="execute(row)"
+              >
+                执行评测
+              </el-button>
               <el-button v-if="row.status === 'completed'" link type="primary" @click="openReport(row)">查看报告</el-button>
               <el-button link type="primary" @click="openRun(row)">详情</el-button>
             </template>
@@ -89,7 +104,7 @@
 
       <el-tab-pane label="金标数据集" name="datasets">
         <div class="toolbar">
-          <el-select v-model="datasetProjectId" placeholder="选择项目" style="width: 220px">
+          <el-select v-model="datasetProjectId" placeholder="选择项目" style="width: 220px" @change="loadDatasets">
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
           <el-button type="primary" @click="openCreateDataset">创建金标数据集</el-button>
@@ -395,6 +410,7 @@ import {
 import { listProjects, type Project } from "@/api/projects";
 import { listRequirements } from "@/api/requirements";
 import { listTestcases } from "@/api/testcases";
+import { formatDateTime } from "@/utils/datetime";
 import { humanReviewStatusLabel, issueCodeLabel } from "@/utils/labels";
 
 const activeTab = ref("overview");
@@ -666,12 +682,31 @@ function openCreate() {
     name: "",
   };
   createVisible.value = true;
+  datasetProjectId.value = createForm.value.project_id;
   loadBatches();
   loadRequirements();
   loadFunctionalCases();
   loadApiCases();
   loadDatasets();
 }
+
+watch(
+  () => createForm.value.project_id,
+  () => {
+    if (!createVisible.value) return;
+    // 换项目后旧选项全部作废：清空已选来源，并按新项目重载批次/需求/用例/金标数据集
+    createForm.value.batch_id = null;
+    createForm.value.source_ref = "";
+    createForm.value.case_ids = [];
+    createForm.value.dataset_id = null;
+    datasetProjectId.value = createForm.value.project_id;
+    void loadBatches();
+    void loadRequirements();
+    void loadFunctionalCases();
+    void loadApiCases();
+    void loadDatasets();
+  },
+);
 
 async function submitCreate(executeAfter = false) {
   if (!createForm.value.project_id) {
@@ -719,7 +754,12 @@ async function submitCreate(executeAfter = false) {
 }
 
 async function execute(row: EvaluationRunSummary) {
-  if (executingId.value !== null) return;
+  if (executingId.value !== null) {
+    if (executingId.value !== row.id) {
+      ElMessage.info("已有评测任务正在执行，请等待其完成后再执行其他任务");
+    }
+    return;
+  }
   executingId.value = row.id;
   try {
     await executeEvaluationRun(row.id);
@@ -880,9 +920,6 @@ watch(
     }
   },
 );
-watch(datasetProjectId, () => {
-  void loadDatasets();
-});
 watch(
   () => datasetForm.value.target_type,
   () => void loadDatasetCases(),

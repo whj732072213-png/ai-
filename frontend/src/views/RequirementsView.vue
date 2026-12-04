@@ -24,8 +24,8 @@
         <el-option label="仅已失效" :value="1" />
         <el-option label="仅有效" :value="0" />
       </el-select>
-      <el-button type="primary" :loading="analyzing" @click="analyze(false)">AI 分析文档</el-button>
-      <el-button :loading="analyzing" @click="analyze(true)">重试失败分块</el-button>
+      <el-button type="primary" :loading="analyzing" :disabled="!documentId" title="请先选择文档" @click="analyze(false)">AI 分析文档</el-button>
+      <el-button :loading="analyzing" :disabled="!documentId" title="请先选择文档" @click="analyze(true)">重试失败分块</el-button>
       <el-button @click="loadRequirements">刷新</el-button>
       <el-button @click="sampleVisible = true">随机抽验</el-button>
       <el-button size="small" type="primary" :disabled="selection.length === 0" :loading="bulkGeneratingPoints" @click="bulkGeneratePoints">批量生成测试点</el-button>
@@ -81,7 +81,13 @@
       </div>
     </el-card>
 
-    <el-table :data="requirements" v-loading="loading" size="small" @selection-change="(rows: any[]) => (selection = rows)">
+    <el-table
+      :data="requirements"
+      v-loading="loading"
+      size="small"
+      max-height="calc(100vh - 330px)"
+      @selection-change="(rows: any[]) => (selection = rows)"
+    >
       <el-table-column type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="56" />
       <el-table-column prop="module_name" label="模块" width="120" />
@@ -170,6 +176,7 @@
             link
             type="success"
             :disabled="row.review_status === 'approved'"
+            :loading="rowReviewingId === row.id"
             :title="row.review_status === 'approved' ? '已通过（已锁定，重新分析不覆盖）' : '通过后锁定，重新分析不会覆盖'"
             @click="review(row, 'approve')"
           >
@@ -179,6 +186,7 @@
             link
             type="warning"
             :disabled="row.review_status === 'rejected'"
+            :loading="rowReviewingId === row.id"
             :title="row.review_status === 'rejected' ? '已驳回' : '驳回后不会被重新生成覆盖'"
             @click="review(row, 'reject')"
           >
@@ -187,6 +195,11 @@
           <el-button link type="danger" title="整链软删除：需求及其下游测试点/用例" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <el-empty :description="requirementEmptyText" :image-size="70">
+          <el-button v-if="hasRequirementFilters" size="small" @click="clearRequirementFilters">清空筛选</el-button>
+        </el-empty>
+      </template>
     </el-table>
     <el-pagination
       v-if="requirementTotal > requirementPageSize"
@@ -199,7 +212,6 @@
       @current-change="loadRequirements"
       @size-change="onSizeChange"
     />
-    <el-empty v-if="!loading && requirements.length === 0" description="暂无需求，先选择文档并点击「AI 分析文档」" />
 
     <el-drawer v-model="detailVisible" title="需求详情" size="60%">
       <template v-if="detail">
@@ -289,7 +301,7 @@
         </el-form>
 
         <h4>业务规则</h4>
-        <el-table :data="detail.rules" size="small">
+        <el-table :data="detail.rules" size="small" max-height="240">
           <el-table-column prop="name" label="规则" min-width="200" />
           <el-table-column label="类型" width="100">
             <template #default="{ row }">{{ ruleTypeLabel(row.rule_type) }}</template>
@@ -328,7 +340,7 @@
 
         <h4>待澄清 / 质疑点</h4>
         <el-empty v-if="detail.clarifications.length === 0" description="无待澄清问题" :image-size="60" />
-        <el-table v-else :data="detail.clarifications" size="small">
+        <el-table v-else :data="detail.clarifications" size="small" max-height="280">
           <el-table-column label="类型" width="110">
             <template #default="{ row }">
               <el-tag size="small" :type="clarificationTagType(row.kind)">{{ clarificationLabel(row.kind) }}</el-tag>
@@ -416,6 +428,20 @@ const reviewStatus = ref(
 const requirements = ref<Requirement[]>([]);
 const requirementPage = ref(1);
 const requirementPageSize = ref(20);
+const hasRequirementFilters = computed(
+  () => Boolean(documentId.value || reviewStatus.value || staleFilter.value !== null),
+);
+const requirementEmptyText = computed(() =>
+  hasRequirementFilters.value
+    ? "当前筛选条件下没有需求，可清空筛选后查看全部"
+    : "暂无需求，先选择文档并点击「AI 分析文档」",
+);
+function clearRequirementFilters() {
+  documentId.value = null;
+  reviewStatus.value = "";
+  staleFilter.value = null;
+  requirementPage.value = 1;
+}
 const requirementTotal = ref(0);
 const selection = ref<Requirement[]>([]);
 const loading = ref(false);
@@ -656,7 +682,13 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
   const succeeded = result.succeeded ?? 0;
   const failed = result.failed ?? 0;
   const skipped = result.skipped ?? 0;
-  ElMessage.success(`生成完成：成功 ${succeeded} 个需求，失败 ${failed}，跳过 ${skipped}`);
+  if (succeeded === 0 && skipped > 0) {
+    ElMessage.warning(`未生成任何测试点：成功 0，跳过 ${skipped}，失败 ${failed}（待复核需求需先审核通过）`);
+  } else if (failed > 0 || skipped > 0) {
+    ElMessage.warning(`生成完成：成功 ${succeeded} 个需求，失败 ${failed}，跳过 ${skipped}`);
+  } else {
+    ElMessage.success(`生成完成：成功 ${succeeded} 个需求`);
+  }
   const problems = (result.results || []).filter((item) => item.status !== "ok");
   if (problems.length) {
     const detail = problems
@@ -692,8 +724,14 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
 async function bulkGeneratePoints() {
   if (selection.value.length === 0) return;
   if (selection.value.length > BULK_POINTS_LIMIT) {
-    ElMessage.warning(`一次最多生成 ${BULK_POINTS_LIMIT} 个需求的测试点，请减少选择`);
+    ElMessage.warning(`一次最多生成 ${BULK_POINTS_LIMIT} 个需求的测试点，请减少选择（当前已选 ${selection.value.length} 条）`);
     return;
+  }
+  const pendingSelected = selection.value.filter((item) => item.review_status === "needs_review");
+  if (pendingSelected.length > 0) {
+    ElMessage.warning(
+      `所选 ${pendingSelected.length} 个需求处于「待复核」，后端会跳过；请先审核通过后再生成测试点`,
+    );
   }
   await ensureGenerationExpectation().catch(() => null);
   if (!genExpectationShown) return;
@@ -1028,6 +1066,7 @@ async function analyze(retryFailed = false) {
   // analyzing 前置：preview/confirm 的 await 之前就置位，双击不会发出两次请求
   if (analyzing.value) return;
   analyzing.value = true;
+  let pollingStarted = false;
   try {
     if (!documentId.value) {
       ElMessage.warning("请先选择文档");
@@ -1079,12 +1118,14 @@ async function analyze(retryFailed = false) {
     jobId.value = result.job_id;
     jobStatus.value = result.status || "running";
     startPolling();
+    pollingStarted = true;
   } catch {
     jobStatus.value = "failed";
   } finally {
     // 未进入轮询的所有路径（含确认框取消、预览失败）在此复位；
-    // 进入轮询后由 startPolling 的回调负责复位 analyzing
-    if (!jobId.value) {
+    // 进入轮询后由 startPolling 的回调负责复位 analyzing。
+    // 注意：不能用 jobId 判断——jobId 在任务结束后仍保留，一旦提前退出会把 analyzing 永久锁死。
+    if (!pollingStarted) {
       analyzing.value = false;
     }
   }
@@ -1119,12 +1160,27 @@ async function saveEdit() {
 }
 
 async function review(row: Requirement, action: "approve" | "reject") {
+  const label = action === "approve" ? "通过" : "驳回";
+  const lockedNote = action === "approve" ? "通过后会被锁定，重新分析不会覆盖。" : "驳回后不会被重新生成覆盖。";
+  try {
+    await ElMessageBox.confirm(`确认${label}需求 #${row.id}「${row.title}」？${lockedNote}`, `审核需求 #${row.id}`, {
+      type: action === "approve" ? "success" : "warning",
+      confirmButtonText: `确认${label}`,
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  if (rowReviewingId.value !== null) return;
+  rowReviewingId.value = row.id;
   try {
     await bulkReviewRequirements({ ids: [row.id], action, reviewer: "ui", reason: action });
     ElMessage.success(action === "approve" ? "已通过" : "已驳回");
     await loadRequirements();
   } catch {
     /* 已由全局拦截器提示 */
+  } finally {
+    rowReviewingId.value = null;
   }
 }
 
@@ -1234,6 +1290,7 @@ const clarificationKindMap: Record<string, { label: string; type: string }> = {
   infeasible: { label: "不可行", type: "danger" },
   incomplete: { label: "不完整", type: "warning" },
   duplicate: { label: "疑似重复", type: "info" },
+  granularity: { label: "拆解粒度", type: "primary" },
   general: { label: "一般", type: "info" },
 };
 
@@ -1274,6 +1331,7 @@ async function openDetailById(requirementId: number) {
 }
 
 const reviewing = ref(false);
+const rowReviewingId = ref<number | null>(null);
 
 async function reviewRequirementNow() {
   if (!detail.value) return;
@@ -1387,8 +1445,8 @@ async function granularityFeedback(feedback: string) {
   if (!detail.value) return;
   try {
     await granularityFeedbackRequirement(detail.value.requirement.id, feedback);
-    ElMessage.success(`已记录拆解粒度反馈：${GRANULARITY_FEEDBACK_LABELS[feedback]}`);
-    detail.value.requirement.granularity_feedback = feedback;
+    ElMessage.success(`已记录拆解粒度反馈：${GRANULARITY_FEEDBACK_LABELS[feedback]}（已同步到澄清列表）`);
+    await openDetail(detail.value.requirement);
   } catch {
     /* 已由全局拦截器提示 */
   }

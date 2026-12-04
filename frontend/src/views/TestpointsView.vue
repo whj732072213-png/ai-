@@ -30,11 +30,15 @@
       >
         {{ reviewStatus === 'needs_review' ? "仅看待复核 ✓" : "仅看待复核" }}
       </el-button>
+      <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
+        <el-option label="仅有效" :value="false" />
+        <el-option label="仅已失效" :value="true" />
+      </el-select>
       <el-button
         type="primary"
         :disabled="selection.length === 0"
-        :loading="generatingCases"
-        title="为勾选的测试点批量生成功能用例"
+        :loading="generatingCases || caseJobRunning"
+        title="为勾选的测试点批量生成功能用例（已有生成任务进行中时不可重复提交）"
         @click="generateCases()"
       >
         批量生成功能用例
@@ -67,7 +71,13 @@
       </div>
     </el-card>
 
-    <el-table :data="points" v-loading="loading" size="small" @selection-change="(rows: any[]) => (selection = rows)">
+    <el-table
+      :data="points"
+      v-loading="loading"
+      size="small"
+      max-height="calc(100vh - 330px)"
+      @selection-change="(rows: any[]) => (selection = rows)"
+    >
       <el-table-column type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column prop="title" label="测试点" min-width="240" show-overflow-tooltip>
@@ -108,22 +118,28 @@
       <el-table-column label="操作" width="240" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button link type="primary" :disabled="generatingCases" @click="generateCases([row.id])">生成用例</el-button>
+          <el-button link type="primary" :disabled="generatingCases || caseJobRunning" @click="generateCases([row.id])">生成用例</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <el-empty :description="testpointEmptyText" :image-size="70">
+          <el-button v-if="hasTestpointFilters" size="small" @click="clearTestpointFilters">清空筛选</el-button>
+        </el-empty>
+      </template>
     </el-table>
     <el-pagination
       v-if="total > pageSize"
       v-model:current-page="page"
-      :page-size="pageSize"
+      v-model:page-size="pageSize"
       :total="total"
-      layout="prev, pager, next, total"
+      :page-sizes="[20, 50, 100]"
+      layout="sizes, prev, pager, next, total"
       style="margin-top: 12px; justify-content: flex-end"
       @current-change="loadPoints"
+      @size-change="onSizeChange"
     />
-    <el-empty v-if="!loading && points.length === 0" description="暂无测试点：请前往「AI 需求分析」页按需求生成测试点" />
 
     <el-dialog v-model="editVisible" title="编辑测试点" width="560px">
       <el-form :model="editForm" label-width="90px">
@@ -238,7 +254,7 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { getJob } from "@/api/jobs";
@@ -284,6 +300,23 @@ const points = ref<TestPoint[]>([]);
 const selection = ref<TestPoint[]>([]);
 const page = ref(1);
 const pageSize = ref(20);
+const staleFilter = ref<boolean | null>(null);
+const hasTestpointFilters = computed(
+  () => Boolean(requirementIds.value.length || reviewStatus.value || staleFilter.value !== null || (projectId.value && projectId.value !== 0)),
+);
+const testpointEmptyText = computed(() =>
+  hasTestpointFilters.value
+    ? "当前筛选条件下没有测试点，可清空筛选后查看全部"
+    : "暂无测试点：请前往「AI 需求分析」页按需求生成测试点",
+);
+function clearTestpointFilters() {
+  projectId.value = 0;
+  requirementIds.value = [];
+  reviewStatus.value = "";
+  staleFilter.value = null;
+  page.value = 1;
+  void loadPoints();
+}
 const total = ref(0);
 // 路由状态初始化完成标记：首屏 hydration 期间禁止把默认项目/空 requirement_ids 写回 URL，
 // 否则深链（?project_id=3&requirement_ids=2842）会被默认值覆盖丢失参数（DEF-014）。
@@ -305,6 +338,7 @@ const editForm = ref<any>({ id: 0, title: "", expected_behavior: "", category: "
 
 const caseJobId = ref<number | null>(null);
 const caseJobStatus = ref("");
+const caseJobRunning = computed(() => caseJobId.value !== null && caseJobStatus.value === "running");
 const caseJobProgress = ref(0);
 const caseJobDone = ref(0);
 const caseJobTotal = ref(0);
@@ -387,6 +421,11 @@ async function loadRequirements() {
 // 列表请求序号：并发请求乱序返回时丢弃过期响应，避免旧结果覆盖新结果
 let pointsReqSeq = 0;
 
+function onSizeChange() {
+  page.value = 1;
+  void loadPoints();
+}
+
 async function loadPoints() {
   const seq = ++pointsReqSeq;
   loading.value = true;
@@ -395,6 +434,7 @@ async function loadPoints() {
       project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
       requirement_ids: requirementIds.value.length ? requirementIds.value.join(",") : undefined,
       review_status: reviewStatus.value || undefined,
+      stale: staleFilter.value === null ? undefined : staleFilter.value,
       page: page.value,
       size: pageSize.value,
     });
@@ -644,6 +684,9 @@ async function saveEdit() {
     ElMessage.success("已保存");
     editVisible.value = false;
     await loadPoints();
+    if (detailVisible.value && detail.value?.id === editForm.value.id) {
+      detail.value = await getTestpoint(editForm.value.id);
+    }
   } catch {
     /* 已由全局拦截器提示 */
   } finally {

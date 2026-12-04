@@ -92,6 +92,9 @@
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <el-empty v-if="!loading && cases.length === 0" description="暂无用例：在「测试点管理」选择测试点生成功能用例" :image-size="70" />
+      </template>
     </el-table>
     <el-pagination
       v-if="total > pageSize"
@@ -102,7 +105,6 @@
       style="margin-top: 12px; justify-content: flex-end"
       @current-change="loadCases"
     />
-    <el-empty v-if="!loading && cases.length === 0" description="暂无用例：在「测试点管理」选择测试点生成功能用例" />
 
     <el-drawer v-model="detailVisible" title="用例详情与编辑" size="60%">
       <template v-if="detail">
@@ -205,7 +207,7 @@
       </el-form>
 
       <h4>版本历史（{{ versions.length }}）</h4>
-      <el-table :data="versions" size="small">
+      <el-table :data="versions" size="small" max-height="320">
         <el-table-column prop="version" label="版本" width="60" />
         <el-table-column label="来源" width="100">
           <template #default="{ row }">{{ changeSourceLabel(row.change_source) }}</template>

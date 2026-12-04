@@ -146,6 +146,59 @@ def test_connection(overrides: dict | None = None) -> dict:
         }
 
 
+def test_embedding(overrides: dict | None = None) -> dict:
+    """测试 Embedding 模型连通性：复用已保存的 Base URL / API Key，允许表单值覆盖。"""
+    started = time.time()
+    overrides = overrides or {}
+    config: dict = {}
+    try:
+        config = dict(llm_client._resolve_config())
+        for field in ("base_url", "api_key"):
+            value = overrides.get(field)
+            if value is not None and str(value).strip():
+                config[field] = value
+        embedding_model = str(overrides.get("embedding_model") or config.get("embedding_model") or "").strip()
+        missing = []
+        if not str(config.get("base_url") or "").strip():
+            missing.append("Base URL")
+        if not embedding_model:
+            missing.append("Embedding 模型")
+        if not str(config.get("api_key") or "").strip():
+            missing.append("API Key")
+        if missing:
+            return {
+                "ok": False,
+                "latency_ms": int((time.time() - started) * 1000),
+                "error": f"请先填写：{'、'.join(missing)}",
+            }
+        _validate_base_url(str(config.get("base_url") or ""))
+        # 连通性测试用较短超时，避免「测试 Embedding」长时间挂起
+        config["timeout"] = 15.0
+        client = llm_client._client(config)
+        response = client.embeddings.create(model=embedding_model, input=["ping"])
+        data = getattr(response, "data", None) or []
+        dimension = len(getattr(data[0], "embedding", []) or []) if data else 0
+        if not dimension:
+            return {
+                "ok": False,
+                "latency_ms": int((time.time() - started) * 1000),
+                "error": "Embedding 接口返回为空，请确认该模型支持 OpenAI 兼容的 /embeddings 接口",
+            }
+        return {
+            "ok": True,
+            "latency_ms": int((time.time() - started) * 1000),
+            "model": embedding_model,
+            "dimension": dimension,
+        }
+    except Exception as exc:  # noqa: BLE001
+        secrets = [str(config.get("api_key") or ""), str(overrides.get("api_key") or "")]
+        return {
+            "ok": False,
+            "latency_ms": int((time.time() - started) * 1000),
+            "error": _friendly_error(exc, secrets=secrets),
+        }
+
+
 def list_prompts(db: Session, task_type: str | None = None) -> list[PromptTemplate]:
     query = db.query(PromptTemplate)
     if task_type:

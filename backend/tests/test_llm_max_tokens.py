@@ -31,6 +31,8 @@ def test_max_tokens_passed_when_configured(monkeypatch):
     monkeypatch.setattr(llm_client, "_client", lambda config: _fake_openai(captured))
     monkeypatch.setattr(llm_client, "get_cached", lambda key: None)
     monkeypatch.setattr(llm_client, "set_cached", lambda key, content: None)
+    # 测试不得写入真实库的 llm_call_log：_log 默认用全局 SessionLocal
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
     llm_client.call_structured("sys", "user", _Schema, operation_id="op-mt")
     assert captured["max_tokens"] == 1000
 
@@ -41,6 +43,7 @@ def test_default_zero_does_not_pass_max_tokens(monkeypatch):
     monkeypatch.setattr(llm_client, "_client", lambda config: _fake_openai(captured))
     monkeypatch.setattr(llm_client, "get_cached", lambda key: None)
     monkeypatch.setattr(llm_client, "set_cached", lambda key, content: None)
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
     llm_client.call_structured("sys", "user", _Schema, operation_id="op-none")
     assert "max_tokens" not in captured
 

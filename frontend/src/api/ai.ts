@@ -16,6 +16,16 @@ export function testAiConnection(data?: Record<string, unknown>) {
   }>;
 }
 
+export function testAiEmbedding(data?: Record<string, unknown>) {
+  return http.post("/ai/test-embedding", data ?? {}) as unknown as Promise<{
+    ok: boolean;
+    latency_ms: number;
+    model?: string;
+    dimension?: number;
+    error?: string;
+  }>;
+}
+
 export function listPrompts(params?: Record<string, unknown>) {
   return http.get("/ai/prompts", { params }) as unknown as Promise<Record<string, any>[]>;
 }

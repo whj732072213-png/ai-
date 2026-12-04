@@ -20,6 +20,11 @@ http.interceptors.response.use(
       message = error?.message || "请求失败";
     }
     ElMessage.error(message);
+    // 标记接口错误已提示：页面 onMounted 等异步钩子的 rejection 会再进 Vue errorHandler，
+    // 避免同一个失败被重复提示成「页面渲染出现异常」。
+    if (error && typeof error === "object") {
+      (error as Record<string, unknown>).__apiMessageShown = true;
+    }
     return Promise.reject(error);
   },
 );

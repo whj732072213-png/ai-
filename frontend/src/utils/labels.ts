@@ -74,6 +74,8 @@ export function reviewTagType(value: string): string {
 }
 
 export const REVIEW_REASON_MAP: Record<string, string> = {
+  approve: "人工通过",
+  reject: "人工驳回",
   quality_issues: "存在质量问题",
   incomplete: "内容不完整",
   unconfirmed_rule: "关联规则待确认",
@@ -228,11 +230,25 @@ export function llmLogStatusLabel(value: string): string {
   return LLM_LOG_STATUS_MAP[value] || value;
 }
 
+export const LLM_LOG_STATUS_TAG_MAP: Record<string, string> = {
+  ok: "success",
+  cache_hit: "info",
+  error: "danger",
+  schema_invalid: "warning",
+  failed: "danger",
+};
+
+export function llmLogStatusTagType(value: string): string {
+  return LLM_LOG_STATUS_TAG_MAP[value] || "info";
+}
+
 export const LLM_TASK_TYPE_MAP: Record<string, string> = {
   requirement_extraction: "需求抽取",
   functional_case: "功能用例生成",
   requirement_review: "需求评审",
   requirement_testpoint: "需求测试点生成",
+  document_ambiguity_review: "文档歧义评审",
+  evaluation_judge: "评测 LLM 评审",
   testpoint_llm: "测试点 AI 补充",
   point_gen: "接口测试点生成",
   case_gen: "接口用例生成",

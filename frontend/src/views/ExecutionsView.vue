@@ -10,7 +10,7 @@
       <el-button type="primary" :loading="running" @click="run">开始执行</el-button>
       <el-button :loading="exporting" title="导出全部已通过的接口用例为 pytest 脚本" @click="exportScripts">导出 pytest 脚本（已通过接口用例）</el-button>
       <el-button @click="load">刷新</el-button>
-      <span class="muted">执行在后台进行（最长约 10 分钟），本页自动轮询进度</span>
+      <span class="muted">执行在后台进行（最长约 2 小时，用例多时自动放宽），本页自动轮询进度</span>
     </div>
 
     <el-progress
@@ -24,7 +24,7 @@
       </template>
     </el-progress>
 
-    <el-alert v-if="runResult" :title="runResult" type="success" show-icon :closable="true" style="margin-bottom: 12px" />
+    <el-alert v-if="runResult" :title="runResult" :type="runResultType" show-icon :closable="true" style="margin-bottom: 12px" />
 
     <el-table :data="executions" v-loading="loading" size="small">
       <el-table-column prop="id" label="ID" width="70" />
@@ -46,8 +46,10 @@
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
         </template>
       </el-table-column>
+        <template #empty>
+          <el-empty v-if="!loading && executions.length === 0" description="暂无执行记录：先配置环境并确保有已通过的接口用例" :image-size="70" />
+        </template>
     </el-table>
-    <el-empty v-if="!loading && executions.length === 0" description="暂无执行记录：先配置环境并确保有已通过的接口用例" />
     <el-pagination
       v-if="total > pageSize"
       v-model:current-page="page"
@@ -71,7 +73,16 @@
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="detail.results" size="small">
+        <div class="toolbar" style="row-gap: 8px">
+          <span class="muted">共 {{ filteredDetailResults.length }} 条结果</span>
+          <el-select v-model="detailStatus" placeholder="结果筛选" clearable size="small" style="width: 140px" @change="detailPage = 1">
+            <el-option label="通过" value="passed" />
+            <el-option label="失败" value="failed" />
+            <el-option label="错误" value="error" />
+            <el-option label="跳过" value="skipped" />
+          </el-select>
+        </div>
+        <el-table :data="pagedDetailResults" size="small" max-height="480">
           <el-table-column prop="case_id" label="用例" width="70" />
           <el-table-column label="结果" width="90">
             <template #default="{ row }">
@@ -87,6 +98,15 @@
             </template>
           </el-table-column>
         </el-table>
+        <el-pagination
+          v-if="filteredDetailResults.length > detailPageSize"
+          v-model:current-page="detailPage"
+          :page-size="detailPageSize"
+          :total="filteredDetailResults.length"
+          layout="prev, pager, next, total"
+          size="small"
+          style="margin-top: 8px; justify-content: flex-end"
+        />
       </template>
     </el-drawer>
 
@@ -101,7 +121,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { formatDateTime } from "@/utils/datetime";
 import { executionStatusLabel, executionStatusType } from "@/utils/labels";
@@ -127,12 +147,24 @@ const loading = ref(false);
 const running = ref(false);
 const exporting = ref(false);
 const runResult = ref("");
+const runResultType = ref<"success" | "warning" | "error">("success");
 
 const detailVisible = ref(false);
 const detail = ref<ExecutionDetail | null>(null);
 const current = ref<ExecutionSummary | null>(null);
 const snapshotVisible = ref(false);
 const snapshotRow = ref<ExecutionResult | null>(null);
+const detailStatus = ref("");
+const detailPage = ref(1);
+const detailPageSize = 50;
+const filteredDetailResults = computed(() => {
+  const results = detail.value?.results || [];
+  return detailStatus.value ? results.filter((row) => row.status === detailStatus.value) : results;
+});
+const pagedDetailResults = computed(() => {
+  const start = (detailPage.value - 1) * detailPageSize;
+  return filteredDetailResults.value.slice(start, start + detailPageSize);
+});
 const execProgress = ref({ done: 0, total: 0, percent: 0 });
 let execPollTimer: number | null = null;
 
@@ -179,6 +211,7 @@ function pollExecution(executionId: number) {
           return;
         }
         runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}`;
+        runResultType.value = execution.failed > 0 ? "warning" : "success";
         const row = executions.value.find((item) => item.id === executionId);
         if (row) {
           await openDetail(row);
@@ -257,6 +290,7 @@ async function run() {
       ElMessage.error("执行失败，请打开详情查看错误");
     } else {
       runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}`;
+      runResultType.value = (result.failed ?? 0) > 0 ? "warning" : "success";
     }
     running.value = false;
     page.value = 1;
@@ -275,6 +309,8 @@ async function run() {
 
 async function openDetail(row: ExecutionSummary) {
   current.value = row;
+  detailStatus.value = "";
+  detailPage.value = 1;
   try {
     detail.value = await getExecution(row.id);
     detailVisible.value = true;
