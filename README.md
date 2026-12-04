@@ -37,9 +37,16 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## 验证
 
 ```bash
-cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 581 passed
+cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 583 passed
 cd ../frontend && npm run build
 ```
+
+## 打包交付
+
+双击「打包交付.command」生成对外交付包；`bash 打包交付.command source` 生成源码交付包（规则详见脚本头部注释）：
+
+- **对外交付包（普通使用者安装包）**：后端源码 + 迁移 + 前端构建产物（开箱即用）+ 用户说明（docs/05、docs/18）+ CHANGELOG + 脱敏 .env.example + 启动/停止脚本；不含测试、内部文档（plans/releases/archive/test-reports 等）、本机数据与真实密钥。
+- **源码交付包（开发者版）**：前端改含完整源码、另含 backend/tests；不含 dist。
 
 ## 文档索引
 
@@ -60,9 +67,9 @@ cd ../frontend && npm run build
 
 | 文档 | 内容 |
 |---|---|
-| `docs/releases/20-V1.0.0当前任务与准出状态.md` | **V1.0.0 当前任务与准出状态**：任务状态/门禁执行情况/阻塞项（准出后归档） |
-| `docs/releases/21-V1.0.0发布记录.md` | **V1.0.0 发布记录草稿**：版本目标/能力/修复归类/接口与数据变更/已知限制/回滚 |
-| `docs/releases/22-V1.0.0准出验收报告.md` | **V1.0.0 准出验收报告草稿**：规划 §5 清单逐项实际状态与证据/未决项 |
+| `docs/releases/20-V1.0.0当前任务与准出状态.md` | **V1.0.0 当前任务与准出状态（已归档）**：任务过程记录；权威入口见 21/22 |
+| `docs/releases/21-V1.0.0发布记录.md` | **V1.0.0 发布记录（正式）**：版本目标/能力/修复归类/接口与数据变更/已知限制/回滚 |
+| `docs/releases/22-V1.0.0准出验收报告.md` | **V1.0.0 准出验收报告（定稿）**：规划 §5 清单逐项实际状态与证据/未决项 |
 
 **已完结方案与规划（`docs/plans/`，正文冻结只加备注）**：
 
