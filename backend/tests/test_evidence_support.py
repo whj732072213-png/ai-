@@ -50,3 +50,15 @@ def test_evaluate_rules_item_cap():
     result = evaluate_rules(rules, {1: ["无关引文"]}, items_cap=5)
     assert len(result["items"]) == 5
     assert result["truncated"] is True
+
+
+def test_evaluate_rules_metric_scope_naming():
+    # P2-01：指标命名必须明确是「证据文本匹配度观测」，不得表述为语义正确性评分
+    rules = [SimpleNamespace(id=1, requirement_id=10, name="请假需提前一天提交", description="请假必须提前一天提交")]
+    result = evaluate_rules(rules, {10: ["请假需提前一天提交申请"]})
+    assert result.get("title"), "观测分节必须带显示名"
+    assert "匹配" in result["title"] or "相似" in result["title"], "命名必须是文本匹配度口径"
+    assert "语义正确" not in result["title"]
+    assert "文本匹配度" in result["note"]
+    assert "不代表规则语义正确性评分" in result["note"], "note 必须声明不等于语义正确性评分"
+    assert result.get("limitation"), "必须说明指标局限"

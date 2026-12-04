@@ -49,6 +49,9 @@ def _detect_domain(*parts: str) -> str:
 
 
 def _domain_issues(case: FunctionalCase, domain: str) -> list[str]:
+    """P2-02：领域守卫仍保留关键词规则，但无来源业务对象只标记为待复核建议，
+    不直接认定为领域污染（HR 系统可能存在福利商品、员工订单等合法业务对象，
+    单个通用关键词不足以定性；误报由人工复核兜底）。"""
     if domain not in DOMAIN_FORBIDDEN:
         return []
     text = " ".join(
@@ -61,7 +64,7 @@ def _domain_issues(case: FunctionalCase, domain: str) -> list[str]:
         ]
     )
     hits = [term for term in DOMAIN_FORBIDDEN[domain] if term in text]
-    return [f"领域对象与来源需求不一致：出现「{term}」" for term in hits]
+    return [f"疑似领域污染，请人工复核：出现来源需求未提及的对象「{term}」" for term in hits]
 
 
 class FunctionalCase(BaseModel):

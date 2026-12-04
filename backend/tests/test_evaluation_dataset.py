@@ -56,6 +56,7 @@ def _seed_project(session_factory, name="金标项目"):
 
 
 def _make_functional(session_factory, pid, rid, name="正常请假提交", expected="预期结果明确：状态变为已提交", **kw):
+    kw.setdefault("status", "approved")  # P1-02 起金标准入要求 approved
     with session_factory() as db:
         point = TestPoint(
             project_id=pid, requirement_id=rid, title=f"功能点-{name}", source="requirement",
@@ -79,6 +80,7 @@ def _make_functional(session_factory, pid, rid, name="正常请假提交", expec
 
 
 def _make_api(session_factory, pid, rid, tp, api_spec, path="/v1/leave", assertions=None, **kw):
+    kw.setdefault("status", "approved")
     with session_factory() as db:
         point = TestPoint(
             project_id=pid, requirement_id=rid, api_spec_id=api_spec.id, title=f"接口点-{path}",
@@ -178,6 +180,162 @@ def test_create_dataset_rejects_missing_cases(env):
         json={"project_id": 999999, "name": "x", "target_type": "functional_testcase", "case_ids": [1]},
     )
     assert created.status_code == 400
+
+
+# ---------------------------------------------------------------- P1-02：金标准入只允许已审核通过用例
+
+
+def test_create_dataset_rejects_non_approved_cases(env):
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    draft = _make_functional(session_factory, pid, rid, name="draft用例", status="draft")
+    needs_review = _make_functional(session_factory, pid, rid, name="待复核用例", status="needs_review")
+    rejected = _make_functional(session_factory, pid, rid, name="已驳回用例", status="rejected")
+    for cid in (draft, needs_review, rejected):
+        created = client.post(
+            "/api/evaluations/datasets",
+            json={"project_id": pid, "name": "x", "target_type": "functional_testcase", "case_ids": [cid]},
+        )
+        assert created.status_code == 400, created.text
+        assert "已审核通过" in created.json()["detail"] or "不可作为金标" in created.json()["detail"]
+
+
+def test_create_dataset_rejects_deleted_and_stale_cases(env):
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    deleted = _make_functional(session_factory, pid, rid, name="已删除用例")
+    stale = _make_functional(session_factory, pid, rid, name="已失效用例")
+    with session_factory() as db:
+        from datetime import datetime
+
+        db.get(TestCase, deleted).deleted_at = datetime.utcnow()
+        db.get(TestCase, stale).stale = True
+        db.commit()
+    for cid in (deleted, stale):
+        created = client.post(
+            "/api/evaluations/datasets",
+            json={"project_id": pid, "name": "x", "target_type": "functional_testcase", "case_ids": [cid]},
+        )
+        assert created.status_code == 400, created.text
+
+
+def test_create_dataset_snapshot_records_origin_metadata(env):
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    cid = _make_functional(session_factory, pid, rid)
+    dataset = _create_dataset(client, pid, [cid])
+    detail = client.get(f"/api/evaluations/datasets/{dataset['id']}").json()
+    snapshot = detail["samples"][0]["reference_case_snapshot"]
+    assert snapshot["case_id"] == cid
+    assert snapshot["project_id"] == pid
+    assert snapshot["version"] == 1
+    assert snapshot["case_type"] == "functional"
+    assert snapshot["review_status"] == "approved", "金标快照必须记录来源用例审核状态"
+
+
+def test_create_dataset_rejects_mixed_approved_and_draft(env):
+    # 混入一条未审核用例 → 整批拒绝，不静默丢弃后创建
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    approved = _make_functional(session_factory, pid, rid, name="通过用例")
+    draft = _make_functional(session_factory, pid, rid, name="draft用例", status="draft")
+    created = client.post(
+        "/api/evaluations/datasets",
+        json={"project_id": pid, "name": "x", "target_type": "functional_testcase", "case_ids": [approved, draft]},
+    )
+    assert created.status_code == 400, created.text
+
+
+# ---------------------------------------------------------------- P1-03：数据集跨项目/跨类型引用校验
+
+
+def test_dataset_run_cross_project_rejected(env):
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    cid = _make_functional(session_factory, pid, rid)
+    dataset = _create_dataset(client, pid, [cid])
+    other_pid, _, _ = _seed_project(session_factory, name="另一项目")
+    created = client.post(
+        "/api/evaluations/runs",
+        json={
+            "project_id": other_pid,
+            "source_type": "dataset",
+            "source_ref": f"dataset:{dataset['id']}",
+            "metrics": {"reference_match": True},
+        },
+    )
+    assert created.status_code == 400, created.text
+    assert "跨项目" in created.json()["detail"] or "不属于" in created.json()["detail"]
+
+
+def test_dataset_run_type_mismatch_rejected(env):
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    cid = _make_functional(session_factory, pid, rid)
+    dataset = _create_dataset(client, pid, [cid])  # functional_testcase 数据集
+    created = client.post(
+        "/api/evaluations/runs",
+        json={
+            "project_id": pid,
+            "target_type": "api_testcase",
+            "source_type": "dataset",
+            "source_ref": f"dataset:{dataset['id']}",
+            "metrics": {"reference_match": True},
+        },
+    )
+    assert created.status_code == 400, created.text
+    assert "类型" in created.json()["detail"]
+
+
+def test_dataset_run_missing_dataset_rejected(env):
+    client, session_factory = env
+    pid, _, _ = _seed_project(session_factory)
+    created = client.post(
+        "/api/evaluations/runs",
+        json={
+            "project_id": pid,
+            "source_type": "dataset",
+            "source_ref": "dataset:999999",
+            "metrics": {"reference_match": True},
+        },
+    )
+    assert created.status_code == 400
+    assert "数据集不存在" in created.json()["detail"]
+
+
+def test_dataset_run_rejects_mixed_project_samples(env):
+    # 数据集中混入其他项目的测试点样本（历史数据/绕过创建接口）→ 运行时明确拒绝
+    client, session_factory = env
+    pid, rid, tp = _seed_project(session_factory)
+    cid = _make_functional(session_factory, pid, rid)
+    dataset = _create_dataset(client, pid, [cid])
+    other_pid, other_rid, other_tp = _seed_project(session_factory, name="另一项目")
+    with session_factory() as db:
+        from app.models import EvaluationDatasetSample
+
+        db.add(
+            EvaluationDatasetSample(
+                dataset_id=dataset["id"],
+                sample_key="case:foreign",
+                requirement_id=other_rid,
+                test_point_id=other_tp,
+                reference_case_snapshot={"case_id": 0, "name": "外部样本"},
+                source_type="manual",
+                is_verified=True,
+            )
+        )
+        db.commit()
+    created = client.post(
+        "/api/evaluations/runs",
+        json={
+            "project_id": pid,
+            "source_type": "dataset",
+            "source_ref": f"dataset:{dataset['id']}",
+            "metrics": {"reference_match": True},
+        },
+    )
+    assert created.status_code == 400, created.text
+    assert "测试点" in created.json()["detail"]
 
 
 # ---------------------------------------------------------------- 金标对照评测
@@ -392,7 +550,7 @@ def test_llm_judge_suggestion_does_not_approve_or_mutate(monkeypatch, env):
     assert sample["human_review_status"] is None, "LLM 评审不得自动批准"
     with session_factory() as db:
         case = db.get(TestCase, cid)
-        assert case.status == "draft", "评测不得改动资产状态"
+        assert case.status == "approved", "评测不得改动资产审核状态"
 
 
 def test_llm_judge_unavailable_degrades_gracefully(monkeypatch, env):

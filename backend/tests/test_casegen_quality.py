@@ -524,7 +524,8 @@ def test_domain_guard_flags_ecommerce_object_in_hr_case():
         requirement_text="项目：E2E验收-人资\n标题：数据权限双重控制\n描述：员工数据只能查看本人范围。",
     )
     assert row["status"] == "needs_review"
-    assert any("领域对象与来源需求不一致" in issue for issue in row["quality_issues"])
+    # P2-02：无来源业务对象标记为待复核，不得直接认定为领域污染
+    assert any("疑似领域污染" in issue or "人工复核" in issue for issue in row["quality_issues"])
 
 
 def test_domain_guard_keeps_hr_case_with_hr_objects():
@@ -558,4 +559,4 @@ def test_domain_guard_keeps_hr_case_with_hr_objects():
         requirement_text="项目：E2E验收-人资\n标题：员工档案查询\n描述：普通员工只能查看本人档案。",
     )
     assert row["status"] == "draft"
-    assert not any("领域对象与来源需求不一致" in issue for issue in row["quality_issues"])
+    assert not any("疑似领域污染" in issue for issue in row["quality_issues"])

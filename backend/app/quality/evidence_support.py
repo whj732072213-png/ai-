@@ -1,10 +1,12 @@
-"""证据语义支持度（docs/11 方案 A3 · 新增观测指标）。
+"""证据文本匹配度观测（docs/11 方案 A3 · 新增观测指标）。
 
 现状：`_quote_ok` 只证明“引用字符串存在于原文”，不证明“该证据充分支持这条业务规则”。
 本模块在质量校验层增加**确定性共现**观测：规则文本（name+description）与所属需求
 的证据引文做字符二元组 Dice 重叠，分档 supported / partial / unsupported / no_evidence。
 
-原则（严格按方案约束）：
+口径说明（P2-01）：
+- 本指标是「证据文本匹配度/相似度观测」，**不是**规则语义正确性评分——文本重叠度
+  不能证明引用内容在逻辑上充分支持业务规则（条件、范围、例外、否定关系均未校验）；
 - 只产出**报告指标**（写入 QualityCheck.sections），**不生成 issues、不阻断生成、
   不改变任何资产状态**；误判只影响观测数值；
 - 阈值是初始试运行阈值（待真实基准校准），不是验收标准；
@@ -24,21 +26,21 @@ _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 
 
-def _tokens(text: str) -> set[str]:
+def tokens(text: str) -> set[str]:
     """字符二元组（中文）+ 字母数字词（英文）：无外部依赖的确定性切分。"""
     text = re.sub(r"\s+", "", text or "")
-    tokens: set[str] = set()
+    result: set[str] = set()
     for word in _WORD_RE.findall(text):
-        tokens.add(word.lower())
+        result.add(word.lower())
     for run in _CJK_RE.findall(text):
-        tokens.update(run[index : index + 2] for index in range(len(run) - 1))
-    return tokens
+        result.update(run[index : index + 2] for index in range(len(run) - 1))
+    return result
 
 
 def dice_score(rule_text: str, quote: str) -> float:
     """规则文本与证据引文的二元组 Dice 重叠（0~1）。"""
-    rule_tokens = _tokens(rule_text)
-    quote_tokens = _tokens(quote)
+    rule_tokens = tokens(rule_text)
+    quote_tokens = tokens(quote)
     if not rule_tokens or not quote_tokens:
         return 0.0
     return 2 * len(rule_tokens & quote_tokens) / (len(rule_tokens) + len(quote_tokens))
@@ -103,13 +105,22 @@ def evaluate_rules(
     items.sort(key=lambda item: item["score"] if item["score"] is not None else -1.0, reverse=True)
     truncated = len(items) > items_cap
     return {
+        "title": "证据文本匹配度观测（A3）",
         "rules_total": len(items),
         "with_evidence": counts["supported"] + counts["partial"] + counts["unsupported"],
         "supported": counts["supported"],
         "partial": counts["partial"],
         "unsupported": counts["unsupported"],
         "no_evidence": counts["no_evidence"],
-        "note": "确定性共现观测指标（A3）：不生成 issues、不阻断生成、不改变资产状态；阈值为试运行值",
+        "note": (
+            "确定性共现观测指标（A3）：本指标为「证据文本匹配度/相似度观测」，"
+            "不代表规则语义正确性评分；不生成 issues、不阻断生成、不改变资产状态；阈值为试运行值"
+        ),
+        "limitation": (
+            "文本重叠度只能说明规则文本与证据引文在字面上有多接近，"
+            "不能证明引文在逻辑上充分支持规则（条件、适用范围、例外与否定关系未校验），"
+            "supported 不代表规则语义正确，unsupported 也不代表规则错误，建议结合人工复核"
+        ),
         "items": items[:items_cap],
         "truncated": truncated,
     }

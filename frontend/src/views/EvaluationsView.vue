@@ -236,14 +236,14 @@
         <el-form-item v-if="createForm.source_type === 'dataset'" label="金标数据集">
           <el-select v-model="createForm.dataset_id" placeholder="选择人工金标数据集" style="width: 100%">
             <el-option
-              v-for="item in datasets"
+              v-for="item in datasetRunOptions"
               :key="item.id"
               :label="`${item.name}（${item.target_type === 'api_testcase' ? '接口' : '功能'}）`"
               :value="item.id"
             />
           </el-select>
-          <div v-if="datasets.length === 0" class="muted" style="width: 100%; line-height: 1.6">
-            暂无金标数据集。可先在「测试用例管理」页把人工审核通过的用例导出为金标：手动选择用例创建数据集（另见使用说明 §8.2）。
+          <div v-if="datasetRunOptions.length === 0" class="muted" style="width: 100%; line-height: 1.6">
+            暂无匹配当前项目与评测类型的金标数据集。可先在「测试用例管理」页把人工审核通过的用例导出为金标：手动选择用例创建数据集（另见使用说明 §8.2）。
           </div>
         </el-form-item>
         <el-form-item label="评测指标">
@@ -791,6 +791,21 @@ const datasetForm = ref<any>({
   name: "",
 });
 
+// P1-03：评测创建时只提供与当前评测类型一致的数据集（后端仍会强校验项目/类型）
+const datasetRunOptions = computed(() =>
+  datasets.value.filter((item) => item.target_type === createForm.value.target_type),
+);
+
+watch(
+  () => createForm.value.target_type,
+  () => {
+    if (createForm.value.source_type === "dataset") {
+      const match = datasetRunOptions.value.some((item) => item.id === createForm.value.dataset_id);
+      if (createForm.value.dataset_id && !match) createForm.value.dataset_id = null;
+    }
+  },
+);
+
 async function loadDatasetCases() {
   if (!datasetForm.value.project_id) {
     datasetCaseOptions.value = [];
@@ -799,6 +814,9 @@ async function loadDatasetCases() {
   const page = await listTestcases({
     project_id: datasetForm.value.project_id,
     case_type: datasetForm.value.target_type === "api_testcase" ? "api" : "functional",
+    // P1-02：金标候选只展示已审核通过、未失效的用例（后端仍会强校验）
+    status: "approved",
+    stale: false,
     page: 1,
     size: 500,
   });

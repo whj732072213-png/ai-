@@ -72,7 +72,7 @@ def _collect(db: Session, project_id: int | None) -> dict:
     requirement_ids = {item.id for item in requirements}
     data["req_title_by_id"] = {item.id: item.title for item in requirements}
 
-    # 证据（需求级来源追溯）：target_id + quote，quote 供证据支持度观测（A3）使用
+    # 证据（需求级来源追溯）：target_id + quote，quote 供证据文本匹配度观测（A3）使用
     evidence_rows = (
         db.query(Evidence.target_id, Evidence.quote)
         .filter(Evidence.target_type == "requirement", Evidence.target_id.in_(requirement_ids or [0]))
@@ -175,7 +175,7 @@ def run_quality_check(
         issues.extend(section_issues)
         sections["requirement"] = stats
         scores["requirement"] = stats["score"]
-        # A3 证据语义支持度：观测指标，不生成 issues、不改变资产状态
+        # A3 证据文本匹配度观测（非语义正确性评分）：观测指标，不生成 issues、不改变资产状态
         sections["evidence_support"] = evidence_support.evaluate_rules(
             data["valid_rules"], data["evidence_quotes_by_requirement"]
         )

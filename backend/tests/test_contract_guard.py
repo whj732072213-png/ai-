@@ -137,6 +137,78 @@ def test_status_not_in_is_valid_assertion():
     assert validate_case(_api(), _req(), [{"type": "status_not_in", "expect": 500}]) == []
 
 
+# ---------------------------------------------------------------- P1-01：业务码负向判定边界
+
+
+def test_business_success_code_does_not_exempt_required_fields():
+    # 正向用例断言 $.code == "0"（成功业务码）但缺少必填字段 → 必须报告契约不合规
+    api = _api(security={"business_error_codes": [{"code": "PAY_1001"}], "business_code_field": "code"})
+    issues = validate_case(
+        api,
+        _req(body={}),
+        [
+            {"type": "status_code", "expect": 200},
+            {"type": "jsonpath", "path": "$.code", "expect": "0"},
+        ],
+    )
+    assert any("name" in issue for issue in issues)
+
+
+def test_undocumented_business_code_gets_no_exemption():
+    # 断言未在接口文档定义的错误码 → 不得自动获得负向豁免
+    api = _api(security={"business_error_codes": [{"code": "PAY_1001"}]})
+    issues = validate_case(
+        api,
+        _req(body={}),
+        [
+            {"type": "status_code", "expect": 200},
+            {"type": "jsonpath", "path": "$.code", "expect": "PAY_9999"},
+        ],
+    )
+    assert any("name" in issue for issue in issues)
+
+
+def test_documented_business_error_code_exempts_required_fields():
+    # 负向用例断言文档定义的业务错误码 → 有意省略必填字段，不误报
+    api = _api(security={"business_error_codes": [{"code": "PAY_1001"}]})
+    issues = validate_case(
+        api,
+        _req(body={}),
+        [
+            {"type": "status_code", "expect": 200},
+            {"type": "jsonpath", "path": "$.code", "expect": "PAY_1001"},
+        ],
+    )
+    assert issues == []
+
+
+def test_documented_common_error_code_exempts_required_fields():
+    api = _api(security={"common_error_code": "SYS_1001"})
+    issues = validate_case(
+        api,
+        _req(body={}),
+        [
+            {"type": "status_code", "expect": 200},
+            {"type": "jsonpath", "path": "$.code", "expect": "SYS_1001"},
+        ],
+    )
+    assert issues == []
+
+
+def test_jsonpath_on_other_field_never_marks_negative():
+    # 非业务码字段的 jsonpath 断言（如 $.ok）不得触发负向豁免
+    api = _api(security={"business_error_codes": [{"code": "PAY_1001"}]})
+    issues = validate_case(
+        api,
+        _req(body={}),
+        [
+            {"type": "status_code", "expect": 200},
+            {"type": "jsonpath", "path": "$.ok", "expect": True},
+        ],
+    )
+    assert any("name" in issue for issue in issues)
+
+
 # ---------------------------------------------------------------- 生成钩子集成
 
 

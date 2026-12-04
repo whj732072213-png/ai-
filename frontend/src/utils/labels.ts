@@ -265,10 +265,48 @@ export const ISSUE_CODE_MAP: Record<string, string> = {
   vague_expected_result: "预期结果笼统",
   duplicate_candidate: "重复候选",
   not_traceable: "无法追溯需求",
+  // P1-04：金标对照（reference_match）差异码
+  title_changed: "标题与金标不一致",
+  title_rewritten: "标题措辞改写",
+  preconditions_missing: "前置条件缺失",
+  preconditions_added: "新增前置条件",
+  steps_changed: "步骤业务对象漂移",
+  steps_rewritten: "步骤措辞改写",
+  steps_added: "新增步骤",
+  steps_reordered: "步骤顺序变化",
+  expected_extended: "预期结果范围扩大",
+  expected_truncated: "预期结果被截断",
+  expected_rewritten: "预期结果措辞改写",
+  expected_changed: "预期结果与金标不一致",
+  expected_missing_condition: "预期结果遗漏关键条件",
+  rule_refs_missing: "规则关联缺失",
+  method_changed: "请求方法与金标不一致",
+  path_changed: "请求路径与金标不一致",
+  path_rendered: "路径参数已渲染为具体值",
+  path_params_missing: "路径参数缺失",
+  path_param_value_changed: "路径参数值变化",
+  query_params_missing: "查询参数缺失",
+  query_param_value_changed: "查询参数值变化",
+  query_params_added: "新增查询参数",
+  headers_missing: "关键请求头缺失",
+  header_value_changed: "请求头值变化",
+  body_fields_missing: "请求体关键字段缺失",
+  body_field_value_changed: "请求体字段值变化",
+  body_fields_added: "请求体新增字段",
+  assertions_missing: "金标断言缺失",
+  assertion_conflict: "新增断言与金标冲突",
+  assertions_added: "新增断言",
 };
 
 export function issueCodeLabel(value: string): string {
-  return ISSUE_CODE_MAP[value] || value;
+  if (ISSUE_CODE_MAP[value]) return ISSUE_CODE_MAP[value];
+  // 形如 steps_changed:all:3 / assertions_missing:1 的带数量码 → 基础码映射 + 明细
+  const base = value.split(":")[0];
+  if (ISSUE_CODE_MAP[base]) {
+    const detail = value.slice(base.length + 1);
+    return detail ? `${ISSUE_CODE_MAP[base]}（${detail}）` : ISSUE_CODE_MAP[base];
+  }
+  return value;
 }
 
 export const PROJECT_STATUS_MAP: Record<string, string> = {

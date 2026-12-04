@@ -51,11 +51,18 @@ def _restore_stale_running(db: Session) -> None:
 
 
 def _case_snapshot(case: TestCase, api_spec_id: int | None = None) -> dict:
-    """docs/17 阶段三：快照保留证据、规则关联、断言；API 用例保留请求与契约引用。"""
+    """docs/17 阶段三：快照保留证据、规则关联、断言；API 用例保留请求与契约引用。
+
+    P1-02：额外记录来源用例 ID、版本号、项目、用例类型与审核状态，
+    保证金标样本可追溯（复用 JSON 快照，无数据迁移）。
+    """
     return {
         "case_id": case.id,
         "name": case.name,
         "case_type": case.case_type,
+        "project_id": case.project_id,
+        "version": case.version,
+        "review_status": case.status,
         "steps": list(case.steps or []),
         "preconditions": list(case.preconditions or []),
         "expected_result": case.expected_result or "",
@@ -103,6 +110,7 @@ def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase
         query = query.filter(TestCase.id.in_(payload.case_ids))
     elif payload.source_type == "dataset":
         # docs/17 阶段三：金标数据集来源——按样本的测试点取当前有效用例做目标
+        # P1-03：后端强制校验数据集项目/类型与评测任务一致，混入其他项目资产时明确报错
         try:
             dataset_id = int(str(payload.source_ref or "").split(":")[-1])
         except (ValueError, IndexError):
@@ -110,6 +118,10 @@ def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase
         dataset = db.get(EvaluationDataset, dataset_id)
         if dataset is None:
             return [], "数据集不存在"
+        if dataset.project_id is not None and dataset.project_id != payload.project_id:
+            return [], "数据集不属于当前项目，禁止跨项目引用"
+        if dataset.target_type != payload.target_type:
+            return [], f"数据集类型（{dataset.target_type}）与评测类型（{payload.target_type}）不一致，禁止引用"
         samples = (
             db.query(EvaluationDatasetSample)
             .filter(
@@ -122,11 +134,25 @@ def _resolve_cases(db: Session, payload: EvaluationRunIn) -> tuple[list[TestCase
         point_ids = [sample.test_point_id for sample in samples if sample.test_point_id]
         if not point_ids:
             return [], "数据集没有可用样本"
+        if point_ids:
+            points_by_id = {
+                point.id: point
+                for point in db.query(TestPoint)
+                .filter(TestPoint.id.in_(point_ids), TestPoint.deleted_at.is_(None))
+                .all()
+            }
+            foreign = [
+                pid for pid in point_ids
+                if pid not in points_by_id or points_by_id[pid].project_id != payload.project_id
+            ]
+            if foreign:
+                return [], "数据集样本引用的测试点不属于当前项目或已删除，禁止评测"
         current_by_point: dict[int, TestCase] = {}
         for case in (
             db.query(TestCase)
             .filter(
                 TestCase.test_point_id.in_(point_ids),
+                TestCase.project_id == payload.project_id,
                 TestCase.case_type == case_type,
                 TestCase.deleted_at.is_(None),
                 TestCase.stale.is_(False),
@@ -473,26 +499,43 @@ def _dataset_brief(dataset: EvaluationDataset) -> dict:
 
 
 def create_dataset(db: Session, payload: EvaluationDatasetIn) -> tuple[EvaluationDataset | None, str | None]:
-    """把人工审核通过/确认过的用例快照存为金标数据集（人工金标 = is_verified）。"""
+    """把人工审核通过/确认过的用例快照存为金标数据集（人工金标 = is_verified）。
+
+    P1-02：只有本项目「审核通过（approved）」且未删除、未失效的用例可进入金标；
+    任一用例不合格即整批拒绝，不静默丢弃后创建看似成功的金标集。
+    """
     if db.get(Project, payload.project_id) is None:
         return None, "项目不存在"
     case_type = _case_type_filter(payload.target_type)
-    cases = (
-        db.query(TestCase)
+    approved_ids = {
+        row[0]
+        for row in db.query(TestCase.id)
         .filter(
             TestCase.project_id == payload.project_id,
             TestCase.case_type == case_type,
-            TestCase.id.in_(payload.case_ids),
+            TestCase.id.in_(set(payload.case_ids)),
+            TestCase.status == "approved",
             TestCase.deleted_at.is_(None),
             TestCase.stale.is_(False),
         )
+        .all()
+    }
+    invalid = [case_id for case_id in dict.fromkeys(payload.case_ids) if case_id not in approved_ids]
+    if invalid:
+        return None, (
+            "以下用例不可作为金标（仅限本项目已审核通过、未删除、未失效的用例）："
+            + ", ".join(str(case_id) for case_id in invalid[:10])
+        )
+    if not approved_ids:
+        label = "接口" if payload.target_type == "api_testcase" else "功能"
+        return None, f"没有匹配的可作为金标的{label}用例"
+    cases = (
+        db.query(TestCase)
+        .filter(TestCase.id.in_(approved_ids))
         .order_by(TestCase.id)
         .limit(max(1, min(payload.sample_limit, 500)))
         .all()
     )
-    if not cases:
-        label = "接口" if payload.target_type == "api_testcase" else "功能"
-        return None, f"没有匹配的可作为金标的{label}用例"
     spec_id_by_point: dict[int, int] = {}
     if payload.target_type == "api_testcase":
         point_ids = {case.test_point_id for case in cases if case.test_point_id is not None}

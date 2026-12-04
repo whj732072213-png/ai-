@@ -51,9 +51,34 @@ def _expect_codes(assertion: dict) -> list:
     return list(expect) if isinstance(expect, list) else ([expect] if expect is not None else [])
 
 
+def _documented_business_error_codes(api) -> set[str]:
+    """文档声明的业务错误码集合：business_error_codes 列表 + common/auth 公共错误码。"""
+    security = getattr(api, "security", None) or {}
+    codes: set[str] = set()
+    for item in security.get("business_error_codes") or []:
+        if isinstance(item, dict):
+            code = str(item.get("code") or "").strip()
+        else:
+            code = str(item or "").strip()
+        if code:
+            codes.add(code)
+    for key in ("common_error_code", "auth_error_code"):
+        value = security.get(key)
+        if value:
+            codes.add(str(value).strip())
+    return codes
+
+
 def _is_negative(api, assertions: list) -> bool:
-    """负向用例判定：断言错误状态码 / status_not_in / 业务码字段 → 有意构造非法请求。"""
+    """负向用例判定（P1-01 修正）：
+
+    - status_not_in / 4xx/5xx status_code → 负向（有意构造非法请求）；
+    - jsonpath 命中业务码字段 → **仅当断言期望值 ∈ 文档声明的业务错误码集合**才算负向；
+    - 断言成功业务码（如 ``$.code == "0"``）、未在文档定义的错误码或其他字段 → 一律按正向
+      处理，必填字段照常校验（对无法判断的情况保守处理，不默认豁免）。
+    """
     code_field = business_code_field(api)
+    declared_error_codes = _documented_business_error_codes(api)
     for assertion in assertions or []:
         if not isinstance(assertion, dict):
             continue
@@ -63,7 +88,13 @@ def _is_negative(api, assertions: list) -> bool:
         if kind == "status_code":
             if any(str(code).startswith(ERROR_STATUS_PREFIXES) for code in _expect_codes(assertion)):
                 return True
-        if kind == "jsonpath" and code_field and normalize_jsonpath(assertion.get("path")) == code_field:
+        if (
+            kind == "jsonpath"
+            and code_field
+            and declared_error_codes
+            and normalize_jsonpath(assertion.get("path")) == code_field
+            and any(str(value).strip() in declared_error_codes for value in _expect_codes(assertion))
+        ):
             return True
     return False
 
