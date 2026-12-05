@@ -8,6 +8,8 @@ export interface DocumentItem {
   size_bytes: number;
   diagnosis: Record<string, unknown>;
   created_at: string;
+  /** A3：需求计数（后端口径=排除软删、包含 stale，与一致性分析输入一致）；为 0 时一致性分析入口置灰 */
+  requirement_count?: number;
 }
 
 export function listProjectDocuments(projectId: number) {

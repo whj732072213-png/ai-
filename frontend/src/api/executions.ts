@@ -12,6 +12,8 @@ export interface ExecutionSummary {
   started_at: string | null;
   finished_at: string | null;
   allure_dir: string;
+  error_code?: string;
+  error_summary?: string;
 }
 
 export interface ExecutionResult {
@@ -34,8 +36,19 @@ export interface ExecutionDetail {
     passed: number;
     failed: number;
     allure_dir: string;
+    error_code?: string;
+    return_code?: number | null;
+    error_summary?: string;
   };
   results: ExecutionResult[];
+}
+
+export function cancelExecution(id: number) {
+  return http.post(`/executions/${id}/cancel`) as unknown as Promise<{
+    cancelled: boolean;
+    execution_id: number;
+    status: string;
+  }>;
 }
 
 export function listExecutions(params?: Record<string, unknown>) {

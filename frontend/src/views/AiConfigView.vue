@@ -449,7 +449,8 @@ async function savePrompt() {
     } else {
       await createPrompt(payload);
     }
-    ElMessage.success("已保存");
+    // A6：明示当前生成链路不使用该 Prompt 配置（预留能力），避免「已保存」误导
+    ElMessage.success("已保存，当前生成链路暂不使用（预留能力）");
     promptVisible.value = false;
     await loadPrompts();
   } finally {

@@ -67,6 +67,7 @@ export function generateBulkTestpoints(requirementIds: number[], dryRun = false,
 }
 
 export function patchTestpoint(id: number, data: Record<string, unknown>) {
+  // B3 编辑补复核原因：PointPatch 已支持 review_reason，data 透传即可（TestPoint.review_reason 已含类型）
   return http.patch(`/testpoints/${id}`, data) as unknown as Promise<Record<string, unknown>>;
 }
 
@@ -78,8 +79,14 @@ export function deleteTestpoint(id: number, confirm = false) {
   }>;
 }
 
+// B2 批量审核跳过失效：后端返回实际 affected 与 skipped（stale 条目前后端均跳过）
 export function bulkReviewTestpoints(data: Record<string, unknown>) {
-  return http.post("/testpoints/bulk-review", data) as unknown as Promise<Record<string, unknown>>;
+  return http.post("/testpoints/bulk-review", data) as unknown as Promise<{
+    affected?: number;
+    skipped?: number;
+    needs_review?: number;
+    stale?: number;
+  }>;
 }
 
 export function bulkDeleteTestpoints(ids: number[], confirm = false) {

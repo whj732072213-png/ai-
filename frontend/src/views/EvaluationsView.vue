@@ -89,8 +89,8 @@
               >
                 执行评测
               </el-button>
-              <el-button v-if="row.status === 'completed'" link type="primary" @click="openReport(row)">查看报告</el-button>
-              <el-button link type="primary" @click="openRun(row)">详情</el-button>
+              <!-- A5：「查看报告」「详情」合并为单一入口（均调 openRun） -->
+              <el-button v-if="row.status === 'completed'" link type="primary" @click="openRun(row)">查看报告</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -788,10 +788,6 @@ async function openRun(row: EvaluationRunSummary) {
   issueDistribution.value = (currentRun.value as any).issue_distribution || {};
   activeTab.value = "report";
   await loadSamples();
-}
-
-async function openReport(row: EvaluationRunSummary) {
-  await openRun(row);
 }
 
 async function loadSamples() {

@@ -1,10 +1,19 @@
+import re
+from pathlib import Path
+
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.casegen import exporter as exporter_module
 from app.casegen.exporter import _safe_output
 from app.models import Requirement, TestCase, TestPoint
+
+
+def server_export_path(filename: str) -> Path:
+    """docs/plans/24 B4：服务端生成安全文件名——固定落在导出根目录内，不接受客户端路径。"""
+    return _safe_output(str(exporter_module.STORAGE_ROOT / filename))
 
 COLUMNS = [
     ("用例编号", 14),
@@ -40,20 +49,28 @@ def export_cases_excel(
     output: str,
     statuses: tuple[str, ...] = ("approved",),
     case_type: str = "functional",
+    requirement_id: int | None = None,
+    test_point_id: int | None = None,
 ) -> dict:
-    base_filter = (
+    # docs/plans/24 B4：导出筛选口径——项目/类型/需求/测试点共同作用于主查询与失效跳过统计，
+    # 保证「导出数 + 跳过失效数」与用户可见范围自洽；stale 与软删始终排除。
+    filters = [
         TestCase.deleted_at.is_(None),
         TestCase.case_type == case_type,
         TestCase.status.in_(statuses),
-    )
-    # 已失效的用例不进入交付 Excel，但仍统计出来告知用户
-    skipped_stale = db.query(TestCase).filter(*base_filter, TestCase.stale.is_(True)).count()
+    ]
+    if project_id:
+        filters.append(TestCase.project_id == project_id)
+    if requirement_id:
+        filters.append(TestCase.requirement_id == requirement_id)
+    if test_point_id:
+        filters.append(TestCase.test_point_id == test_point_id)
+    # 已失效的用例不进入交付 Excel，但仍统计出来告知用户（与主查询完全同口径）
+    skipped_stale = db.query(TestCase).filter(*filters, TestCase.stale.is_(True)).count()
     query = db.query(TestCase).filter(
-        *base_filter,
+        *filters,
         or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
     )
-    if project_id:
-        query = query.filter(TestCase.project_id == project_id)
     cases = query.order_by(TestCase.id).all()
 
     # 预加载关联映射：避免每导出行 2 次查询（N+1），同时过滤软删

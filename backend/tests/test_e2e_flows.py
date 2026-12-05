@@ -290,18 +290,22 @@ def test_full_golden_flow(client, tmp_path):
     original_root = exporter_module.STORAGE_ROOT
     exporter_module.STORAGE_ROOT = export_path.resolve()
     try:
+        # docs/plans/24 B4：导出接口改为附件流（服务端安全文件名），不再接受客户端路径、不再返回 JSON
         exported = client.post(
             "/api/testcases/export-excel",
             json={
                 "project_id": pid,
-                "output": str(export_path / "cases.xlsx"),
                 "statuses": ["approved"],
                 "case_type": "functional",
             },
         )
         assert exported.status_code == 200
-        assert exported.json()["count"] == len(case_ids)
-        assert (export_path / "cases.xlsx").exists()
+        assert exported.headers["content-type"].startswith("application/vnd.openxmlformats")
+        assert exported.headers["x-export-count"] == str(len(case_ids))
+        assert exported.content[:2] == b"PK"
+        files = list(export_path.glob("testcases_*.xlsx"))
+        assert files, "附件文件应落在导出根目录内"
+        assert files[0].stat().st_size > 0
     finally:
         exporter_module.STORAGE_ROOT = original_root
 

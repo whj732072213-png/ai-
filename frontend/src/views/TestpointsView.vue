@@ -78,7 +78,8 @@
       max-height="calc(100vh - 330px)"
       @selection-change="(rows: any[]) => (selection = rows)"
     >
-      <el-table-column type="selection" width="40" />
+      <!-- B2 批量审核跳过失效：失效（stale）行不可勾选，批量通过/驳回不再误操作 -->
+      <el-table-column type="selection" width="40" :selectable="(row: TestPoint) => !row.stale" />
       <el-table-column prop="id" label="ID" width="64" />
       <el-table-column prop="title" label="测试点" min-width="190" show-overflow-tooltip>
         <template #default="{ row }">
@@ -184,6 +185,17 @@
             <el-option label="已通过" value="approved" />
             <el-option label="已驳回" value="rejected" />
           </el-select>
+        </el-form-item>
+        <!-- B3 编辑补复核原因：仅「待复核」可编辑；其他状态已有原因只读展示、无原因隐藏 -->
+        <el-form-item v-if="reviewReasonVisible" label="复核原因">
+          <el-input
+            v-if="reviewReasonEditable"
+            v-model="editForm.review_reason"
+            type="textarea"
+            :rows="2"
+            placeholder="例如：依据不足/规则未确认等，保存后展示在详情"
+          />
+          <span v-else class="muted">{{ reviewReasonLabel(editForm.review_reason) }}</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -343,7 +355,18 @@ const loading = ref(false);
 const generatingCases = ref(false);
 
 const editVisible = ref(false);
-const editForm = ref<any>({ id: 0, title: "", expected_behavior: "", category: "", priority: "P1", review_status: "draft" });
+const editForm = ref<any>({
+  id: 0,
+  title: "",
+  expected_behavior: "",
+  category: "",
+  priority: "P1",
+  review_status: "draft",
+  review_reason: "",
+});
+// B3 复核原因展示/编辑规则：仅「待复核」可编辑；其他状态有原因时只读展示，无原因时隐藏
+const reviewReasonEditable = computed(() => editForm.value.review_status === "needs_review");
+const reviewReasonVisible = computed(() => reviewReasonEditable.value || Boolean(editForm.value.review_reason));
 
 const caseJobId = ref<number | null>(null);
 const caseJobStatus = ref("");
@@ -678,7 +701,8 @@ async function saveEdit() {
   if (savingEdit.value) return;
   savingEdit.value = true;
   try {
-    await patchTestpoint(editForm.value.id, {
+    // B3 仅「待复核」状态随保存提交复核原因；其他状态不传该字段，避免清空已有原因
+    const payload: Record<string, unknown> = {
       title: editForm.value.title,
       module_name: editForm.value.module_name,
       description: editForm.value.description,
@@ -689,7 +713,11 @@ async function saveEdit() {
       review_status: editForm.value.review_status,
       reviewer: "ui",
       reason: "manual edit",
-    });
+    };
+    if (reviewReasonEditable.value) {
+      payload.review_reason = editForm.value.review_reason || "";
+    }
+    await patchTestpoint(editForm.value.id, payload);
     ElMessage.success("已保存");
     editVisible.value = false;
     await loadPoints();
@@ -732,8 +760,12 @@ async function bulk(action: "approve" | "reject") {
     } catch {
       return;
     }
-    await bulkReviewTestpoints({ ids, action, reviewer: "ui", reason: action });
-    ElMessage.success(`已${action === "approve" ? "通过" : "驳回"} ${ids.length} 条`);
+    // B2 成功提示改用后端返回的实际 affected 与 skipped：「通过/驳回 N 条，跳过失效 M 条」
+    const result: any = await bulkReviewTestpoints({ ids, action, reviewer: "ui", reason: action });
+    const affected = Number(result?.affected ?? 0);
+    const skipped = Number(result?.skipped ?? 0);
+    const label = action === "approve" ? "通过" : "驳回";
+    ElMessage.success(`${label} ${affected} 条，跳过失效 ${skipped} 条`);
     selection.value = [];
     await loadPoints();
   } catch {

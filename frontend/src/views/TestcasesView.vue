@@ -74,9 +74,13 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="110">
+      <el-table-column label="审核" width="150">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.status)">{{ reviewLabel(row.status) }}</el-tag>
+          <!-- A7 列表「已锁定」标记：锁定后重新生成不会覆盖 -->
+          <el-tooltip v-if="row.locked" content="重新生成不会覆盖" placement="top">
+            <el-tag size="small" type="success" effect="plain" style="margin-left: 4px">已锁定</el-tag>
+          </el-tooltip>
           <el-tooltip v-if="row.review_reason" :content="reviewReasonLabel(row.review_reason)" placement="top">
             <el-tag size="small" type="warning" style="margin-left: 4px">原因</el-tag>
           </el-tooltip>
@@ -93,7 +97,10 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty v-if="!loading && cases.length === 0" description="暂无用例：在「测试点管理」选择测试点生成功能用例" :image-size="70" />
+        <!-- A8 列表空态加「清空筛选」（参考 TestpointsView 空态实现） -->
+        <el-empty :description="emptyText" :image-size="70">
+          <el-button v-if="hasFilters" size="small" @click="clearFilters">清空筛选</el-button>
+        </el-empty>
       </template>
     </el-table>
     <el-pagination
@@ -256,7 +263,7 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { listProjects, type Project } from "@/api/projects";
@@ -267,7 +274,7 @@ import {
   listCaseVersions,
   rollbackCase,
   deleteTestcase,
-  exportTestcasesExcel,
+  exportTestcasesExcelStream,
   getTestcase,
   listTestcases,
   patchTestcase,
@@ -429,6 +436,34 @@ function clearTestPointFilter() {
   loadCases();
 }
 
+// A8 空态「清空筛选」：任一筛选条件生效时显示入口；清空后回到全部
+const hasFilters = computed(
+  () =>
+    Boolean(
+      caseType.value ||
+        status.value ||
+        requirementId.value ||
+        testPointId.value ||
+        staleFilter.value !== null ||
+        (projectId.value !== null && projectId.value !== 0),
+    ),
+);
+const emptyText = computed(() =>
+  hasFilters.value
+    ? "当前筛选条件下没有用例，可清空筛选后查看全部"
+    : "暂无用例：在「测试点管理」选择测试点生成功能用例",
+);
+function clearFilters() {
+  projectId.value = 0;
+  caseType.value = "";
+  status.value = "";
+  requirementId.value = null;
+  testPointId.value = null;
+  staleFilter.value = null;
+  page.value = 1;
+  loadCases();
+}
+
 const detail = ref<TestCaseDetail | null>(null);
 
 function requestOf(item: TestCaseDetail): Record<string, unknown> {
@@ -487,6 +522,18 @@ const savingEdit = ref(false);
 
 async function saveEdit() {
   if (savingEdit.value) return;
+  // A7 已通过用例编辑保存前提示：保存后回到草稿、锁定保留、需重新审核；取消则不保存
+  if (detail.value?.status === "approved") {
+    try {
+      await ElMessageBox.confirm(
+        "该用例已通过审核：保存后将回到草稿，锁定保留，需重新审核。确认保存？",
+        "保存修改确认",
+        { type: "warning", confirmButtonText: "继续保存", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   let testData: any = {};
   try {
     testData = JSON.parse(editForm.value.testDataText || "{}");
@@ -519,6 +566,22 @@ async function saveEdit() {
 async function reviewDetail(action: "approve" | "reject") {
   if (!detail.value) return;
   const id = detail.value.id;
+  // A7 单条审核确认：通过/驳回的后果文案区分说明（行内无审核入口，仅详情抽屉两按钮适用）
+  try {
+    await ElMessageBox.confirm(
+      action === "approve"
+        ? "通过将锁定该用例，重新生成不会覆盖。确认通过？"
+        : "驳回不锁定，但该用例仍受保护（重新生成不会覆盖）。确认驳回？",
+      `审核用例 #${id}`,
+      {
+        type: action === "approve" ? "success" : "warning",
+        confirmButtonText: action === "approve" ? "确认通过" : "确认驳回",
+        cancelButtonText: "取消",
+      },
+    );
+  } catch {
+    return;
+  }
   try {
     await bulkReviewTestcases({ ids: [id], action, reviewer: "ui", reason: action });
     detail.value.status = action === "approve" ? "approved" : "rejected";
@@ -618,17 +681,57 @@ async function remove(row: TestCase) {
   }
 }
 
+// B4 导出范围确认 + 附件流下载：确认后把当前列表筛选作为参数传给导出，
+// 始终排除已失效与已删除用例；文件名从 Content-Disposition 解析，计数取自响应头
 async function exportExcel() {
   if (projectId.value === null) return;
+  const scopeParts: string[] = [];
+  const projectName =
+    projectId.value === 0
+      ? "全部项目"
+      : projects.value.find((item) => item.id === projectId.value)?.name || `#${projectId.value}`;
+  scopeParts.push(`项目：${projectName}`);
+  scopeParts.push(`用例类型：${caseType.value ? caseTypeLabel(caseType.value) : "全部"}`);
+  if (requirementId.value) {
+    const req = requirements.value.find((item) => item.id === requirementId.value);
+    scopeParts.push(`来源需求：${req ? req.title : `#${requirementId.value}`}`);
+  }
+  if (testPointId.value) {
+    scopeParts.push(`测试点：#${testPointId.value}`);
+  }
+  try {
+    await ElMessageBox.confirm(
+      `审核状态：已通过。当前筛选条件：${scopeParts.join("；")}。始终排除已失效与已删除用例，失效数量将在结果中提示。确认导出？`,
+      "导出范围确认",
+      { type: "info", confirmButtonText: "导出", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
   exporting.value = true;
   try {
-    const result = await exportTestcasesExcel({
+    const result = await exportTestcasesExcelStream({
       project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
-      output: "storage/exports/testcases.xlsx",
-      statuses: ["approved"],
-      case_type: caseType.value || "functional",
+      requirement_id: requirementId.value || undefined,
+      test_point_id: testPointId.value || undefined,
+      case_type: caseType.value || undefined,
     });
-    ElMessage.success(`已导出 ${result.count} 条到 ${result.output}`);
+    const filename = result.filename || `testcases-${Date.now()}.xlsx`;
+    const url = URL.createObjectURL(result.blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    if (result.count !== null) {
+      const skippedText = result.skipped !== null ? `，跳过失效 ${result.skipped} 条` : "";
+      ElMessage.success(`导出 ${result.count} 条${skippedText}`);
+    } else {
+      // 后端未提供 X-Export-Count 时只提示导出完成
+      ElMessage.success("导出完成");
+    }
   } catch {
     /* 已由全局拦截器提示 */
   } finally {
@@ -640,7 +743,11 @@ watch([projectId, caseType, status, requirementId, testPointId], () => {
   page.value = 1;
   loadCases();
 });
-watch(staleFilter, loadCases);
+// A8 失效筛选切换时重置页码到 1，避免停留在空页
+watch(staleFilter, () => {
+  page.value = 1;
+  loadCases();
+});
 watch(projectId, async () => {
   // 项目切换后由 loadRequirements 校验：需求不属于新项目才清空（不清掉深链带来的 requirement_id）
   await loadRequirements();

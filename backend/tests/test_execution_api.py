@@ -30,30 +30,45 @@ def client(monkeypatch):
 
     app.dependency_overrides[get_db] = override
 
-    def fake_subprocess_run(command, cwd, env, capture_output, text, timeout):
-        execution_id = int(env["ATP_RUN_EXECUTION_ID"])
-        with session_factory() as db:
-            execution = db.get(Execution, execution_id)
-            case_ids = execution.case_ids or []
-            cases = db.query(TestCase).filter(TestCase.id.in_(case_ids)).all()
-            for case in cases:
-                db.add(
-                    ExecutionResult(
-                        execution_id=execution_id,
-                        case_id=case.id,
-                        status="passed",
-                        duration_ms=12,
-                        error_message="",
-                        request_snapshot={"method": "POST", "url": f"http://127.0.0.1/login-{case.id}"},
-                        response_snapshot={"status_code": 200, "body": {"code": 0}},
-                        level=case.level,
-                        source=case.source_ref,
+    # docs/plans/24 C1：执行路径改为 Popen+进程组（取消/僵尸判定），fake 按 Popen 语义提供
+    class FakeProcess:
+        def __init__(self, execution_id):
+            with session_factory() as db:
+                execution = db.get(Execution, execution_id)
+                case_ids = execution.case_ids or []
+                cases = db.query(TestCase).filter(TestCase.id.in_(case_ids)).all()
+                for case in cases:
+                    db.add(
+                        ExecutionResult(
+                            execution_id=execution_id,
+                            case_id=case.id,
+                            status="passed",
+                            duration_ms=12,
+                            error_message="",
+                            request_snapshot={"method": "POST", "url": f"http://127.0.0.1/login-{case.id}"},
+                            response_snapshot={"status_code": 200, "body": {"code": 0}},
+                            level=case.level,
+                            source=case.source_ref,
+                        )
                     )
-                )
-            db.commit()
-        return SimpleNamespace(returncode=0, stdout="pytest ok", stderr="")
+                db.commit()
+            self.returncode = 0
+            self.pid = 4242
 
-    monkeypatch.setattr(runner_service.subprocess, "run", fake_subprocess_run)
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "pytest ok", ""
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    def fake_popen(command, cwd, env, stdout, stderr, text, start_new_session):
+        execution_id = int(env["ATP_RUN_EXECUTION_ID"])
+        return FakeProcess(execution_id)
+
+    monkeypatch.setattr(runner_service.subprocess, "Popen", fake_popen)
     try:
         yield TestClient(app), session_factory
     finally:
@@ -205,14 +220,14 @@ def test_execution_detail_returns_snapshots(client):
 
 
 def test_execution_sync_subprocess_crash_marks_failed(client, monkeypatch):
-    """同步路径下子进程异常（非超时）也必须收敛 failed，不能 500 悬挂。"""
+    """同步路径下子进程启动异常（非超时）也必须收敛 failed，不能 500 悬挂。"""
     test_client, session_factory = client
     _insert_approved_case(session_factory)
 
-    def crash_run(command, cwd, env, capture_output, text, timeout):
+    def crash_popen(command, cwd, env, stdout, stderr, text, start_new_session):
         raise OSError("pytest binary missing")
 
-    monkeypatch.setattr(runner_service.subprocess, "run", crash_run)
+    monkeypatch.setattr(runner_service.subprocess, "Popen", crash_popen)
     response = test_client.post("/api/executions", json={"environment_id": None, "statuses": ["approved"]})
     assert response.status_code == 200
     body = response.json()
@@ -221,6 +236,7 @@ def test_execution_sync_subprocess_crash_marks_failed(client, monkeypatch):
     with session_factory() as db:
         execution = db.get(Execution, body["execution_id"])
         assert execution.status == "failed"
+        assert execution.error_code == "start_failed"
         assert execution.finished_at is not None
 
 
@@ -271,7 +287,8 @@ def test_execution_async_returns_running(client, monkeypatch):
         execution = db.get(Execution, body["execution_id"])
         assert execution.status == "running"
     assert captured["target"] is runner_service.run_execution_background
-    assert captured["args"] == (body["execution_id"],)
+    # docs/plans/24 C1：线程参数带单用例超时（无环境时 None，动态超时回退全局 request_timeout）
+    assert captured["args"] == (body["execution_id"], None, None)
 
 
 def test_run_execution_background_completes(client, monkeypatch):
@@ -284,28 +301,39 @@ def test_run_execution_background_completes(client, monkeypatch):
         execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
-    def fake_subprocess_run(command, cwd, env, capture_output, text, timeout):
-        with session_factory() as db:
-            case_ids = db.get(Execution, execution_id).case_ids or []
-            cases = db.query(TestCase).filter(TestCase.id.in_(case_ids)).all()
-            for index, case in enumerate(cases):
-                db.add(
-                    ExecutionResult(
-                        execution_id=execution_id,
-                        case_id=case.id,
-                        status="passed" if index == 0 else "failed",
-                        duration_ms=7,
-                        error_message="",
-                        request_snapshot={"method": "GET", "url": f"http://x/{case.id}"},
-                        response_snapshot={"status_code": 200, "body": {}},
-                        level=case.level,
-                        source=case.source_ref,
+    class FakeProcess:
+        def __init__(self):
+            with session_factory() as db:
+                case_ids = db.get(Execution, execution_id).case_ids or []
+                cases = db.query(TestCase).filter(TestCase.id.in_(case_ids)).all()
+                for index, case in enumerate(cases):
+                    db.add(
+                        ExecutionResult(
+                            execution_id=execution_id,
+                            case_id=case.id,
+                            status="passed" if index == 0 else "failed",
+                            duration_ms=7,
+                            error_message="",
+                            request_snapshot={"method": "GET", "url": f"http://x/{case.id}"},
+                            response_snapshot={"status_code": 200, "body": {}},
+                            level=case.level,
+                            source=case.source_ref,
+                        )
                     )
-                )
-            db.commit()
-        return SimpleNamespace(returncode=0, stdout="pytest ok", stderr="")
+                db.commit()
+            self.returncode = 0
+            self.pid = 4242
 
-    monkeypatch.setattr(runner_service.subprocess, "run", fake_subprocess_run)
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "pytest ok", ""
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(runner_service.subprocess, "Popen", lambda *a, **k: FakeProcess())
     runner_service.run_execution_background(execution_id, session_factory=session_factory)
 
     with session_factory() as db:
@@ -325,15 +353,28 @@ def test_run_execution_background_timeout_marks_failed(client, monkeypatch):
         execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
-    def timeout_run(command, cwd, env, capture_output, text, timeout):
-        raise runner_service.subprocess.TimeoutExpired(command, timeout)
+    class TimeoutProcess:
+        def __init__(self):
+            self.returncode = None
+            self.pid = 4243
 
-    monkeypatch.setattr(runner_service.subprocess, "run", timeout_run)
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            raise runner_service.subprocess.TimeoutExpired(["pytest"], timeout)
+
+        def wait(self, timeout=None):
+            return -9
+
+    monkeypatch.setattr(runner_service.subprocess, "Popen", lambda *a, **k: TimeoutProcess())
+    monkeypatch.setattr(runner_service.os, "killpg", lambda *a, **k: None)
     runner_service.run_execution_background(execution_id, session_factory=session_factory)
 
     with session_factory() as db:
         execution = db.get(Execution, execution_id)
         assert execution.status == "failed"
+        assert execution.error_code == "timeout"
         assert execution.finished_at is not None
 
 
@@ -367,16 +408,29 @@ def test_run_execution_background_nonzero_returncode_marks_failed(client, monkey
         execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
-    monkeypatch.setattr(
-        runner_service.subprocess,
-        "run",
-        lambda command, cwd, env, capture_output, text, timeout: SimpleNamespace(returncode=4, stdout="", stderr="collect error"),
-    )
+    class NonzeroProcess:
+        def __init__(self):
+            self.returncode = 4
+            self.pid = 4244
+
+        def poll(self):
+            return self.returncode
+
+        def communicate(self, timeout=None):
+            return "", "collect error"
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(runner_service.subprocess, "Popen", lambda *a, **k: NonzeroProcess())
     runner_service.run_execution_background(execution_id, session_factory=session_factory)
 
     with session_factory() as db:
         execution = db.get(Execution, execution_id)
         assert execution.status == "failed"
+        assert execution.error_code == "subprocess_failed"
+        assert execution.return_code == 4
+        assert "collect error" in execution.error_summary
         assert execution.finished_at is not None
 
 

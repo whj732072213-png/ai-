@@ -1082,7 +1082,7 @@ def _resplit_candidate_brief(item, chunk) -> dict:
     }
 
 
-def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = True, note: str = "") -> dict:
+def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = True, note: str = "", reopen: bool = False) -> dict:
     """单条需求按需细拆（替代原「拆得太粗→文档级重新分析」反馈）：
 
     1. 用该需求的证据引文在确定性重放的块中定位原文块；
@@ -1090,7 +1090,10 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
     3. dry_run 仅预览；提交时：软删上一轮未受保护的子需求（幂等）、插入新子需求
        （复用 _persist_requirement 的证据校验/规则落库/元数据路径）、原需求置 stale、
        下游规则/测试点/用例置 stale（不物理删、不搬资产）、写 ReviewRecord 审计。
-    4. 锁定/人工编辑/已审核确认的需求受人工资产保护，拒绝自动拆分。
+    4. 锁定/人工编辑/已审核确认的需求受人工资产保护，默认拒绝；
+       docs/plans/24 §2：reopen=true 为显式「重新开放并拆分」——允许对受保护需求
+       在人工预览+二次确认后拆分（前端两步），审计 action=resplit_reopen，
+       原审核记录保留、保护状态不清除；历史子需求含受保护资产仍阻止替换。
     """
     requirement = db.get(Requirement, requirement_id)
     if requirement is None or requirement.deleted_at is not None:
@@ -1098,10 +1101,15 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
     if requirement.stale and not (requirement.meta or {}).get("split_into"):
         # 被合并/替换失效的需求不可再拆；但本功能自己拆分产出的失效源需求允许重复拆分（幂等替换子需求）
         return {"ok": False, "error": "该需求已失效（被合并/替换），不可再拆分"}
-    if requirement.locked or requirement.manual_edited or requirement.review_status in PROTECTED_STATUSES:
+    was_protected = bool(
+        requirement.locked
+        or requirement.manual_edited
+        or requirement.review_status in PROTECTED_STATUSES
+    )
+    if was_protected and not reopen:
         return {
             "ok": False,
-            "error": "该需求已锁定或人工确认，受保护不可自动拆分；请先驳回或人工编辑后再试",
+            "error": "该需求已锁定或人工确认，受保护不可自动拆分；如需拆分请使用「重新开放并拆分」并人工确认",
         }
     document = db.get(Document, requirement.document_id)
     if document is None or document.deleted_at is not None:
@@ -1274,8 +1282,10 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
         db,
         target_type="requirement",
         target_id=requirement.id,
-        action="resplit",
-        before={"stale": False},
+        # docs/plans/24 §2：受保护需求经「重新开放并拆分」人工确认后走 resplit_reopen 审计；
+        # 原审核记录保留（本记录为新增审计行，不改写历史）
+        action="resplit_reopen" if (reopen and was_protected) else "resplit",
+        before={"stale": False, "was_protected": was_protected},
         after={"stale": True, "split_into": child_ids, "note": note, "replaced_children": len(prev_children)},
         reviewer="user",
         reason=note or f"resplit_into_{len(child_ids)}",
@@ -1290,7 +1300,7 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
     }
 
 
-def run_resplit_job(job_id: int, requirement_id: int, note: str = "") -> None:
+def run_resplit_job(job_id: int, requirement_id: int, note: str = "", reopen: bool = False) -> None:
     """后台线程执行单需求细拆（1 次 LLM 调用）：进度/心跳/取消写 AiJob，前端轮询。"""
     from app.core import jobs as job_governance
     from app.core.db import SessionLocal
@@ -1309,7 +1319,7 @@ def run_resplit_job(job_id: int, requirement_id: int, note: str = "") -> None:
         job.heartbeat_at = datetime.utcnow()
         job.result = {"stage": "resplitting", "stage_label": "拆分中", "elapsed_ms": 0}
         db.commit()
-        result = resplit_requirement(db, requirement_id, dry_run=False, note=note)
+        result = resplit_requirement(db, requirement_id, dry_run=False, note=note, reopen=reopen)
         job.result = {
             **result,
             "stage": "done",

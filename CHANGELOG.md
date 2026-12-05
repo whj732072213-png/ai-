@@ -4,6 +4,25 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 · docs/plans/24 全量实施：按钮文案与交互优化 + 执行治理（pytest 648 passed）
+
+**新增**
+- 需求详情 `split_into` 拆分谱系字段 + 前端「查看子需求」抽屉；`POST /requirements/{id}/resplit` 增加 `reopen=true` 显式「重新开放并拆分」（受保护需求人工确认后拆分，审计 `resplit_reopen`，原审核记录保留）。
+- `POST /executions/{id}/cancel`：批次取消，killpg 真实终止 pytest 进程组；执行失败原因持久化（`error_code/return_code/error_summary`，脱敏摘要 ≤2000 字符、先脱敏再截断）。
+- 迁移 **0020**：`execution` 加 `error_code/return_code/error_summary`。
+- 文档列表 `requirement_count`（排除软删、含失效，与一致性分析输入同口径）。
+
+**修改**
+- 文档中心「歧义评审」按钮全链路改名「一致性分析」（历史任务标「歧义评审（旧版）」）；生成任务由页面级单例改多任务映射（同文档测试点/用例互斥、跨文档并行、页面重进挂接）。
+- 测试点批量审核（通过/驳回）跳过失效条目，返回实际 `affected/skipped`；前端禁选失效行。
+- `POST /testcases/export-excel` 改为**附件流下载**：服务端生成安全文件名，不再接受客户端路径；新增 `requirement_id/test_point_id` 筛选；失效跳过数与主查询同口径；`X-Export-Count`/`X-Export-Skipped` 响应头。
+- 执行僵尸判定：由固定 15 分钟改为「后台线程与 pytest 子进程均不存活才兜底 failed(stalled)」；动态超时 `min(7200, max(600, N×(单用例超时+5)+120))` 秒，单用例超时取环境 timeout 回退全局 request_timeout。
+- 用例单条审核补确认（通过/驳回后果分别说明）、列表「已锁定」标记；Prompt 保存提示明示「当前生成链路暂不使用」；工作台中断文案与手动刷新；评测「查看报告/详情」合并；需求列表「通过并锁定」统一。
+
+**兼容性说明**：`POST /testcases/export-excel` 响应由 JSON 改为附件流（破坏性，前端同步迁移）；`bulk-review` 新增 `skipped` 字段（加性）；`resplit` 新增 `reopen` 参数（加性）；执行测试 fake 由 `subprocess.run` 改为 `Popen` 语义（仅测试内部）。pytest **648 passed**（630+18）；前端 build 通过。
+
+---
+
 ## 2026-12-06 · 需求「拆得更细」单条重拆（移除拆解粒度反馈）
 
 **新增**

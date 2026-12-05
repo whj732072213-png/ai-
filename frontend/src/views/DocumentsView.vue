@@ -32,7 +32,7 @@
       <el-table-column label="上传时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-      <el-table-column label="操作" width="310" fixed="right">
+      <el-table-column label="操作" width="330" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
           <el-popover
@@ -44,7 +44,16 @@
             @show="resetPointParams"
           >
             <template #reference>
-              <el-button link type="primary" :loading="genJob?.docId === row.id && genJob?.kind === 'points'">生成测试点</el-button>
+              <!-- A2：同文档另一类生成任务运行时禁用并提示互斥 -->
+              <el-button
+                link
+                type="primary"
+                :loading="genJobsByDoc.get(row.id)?.kind === 'points'"
+                :disabled="genJobBlockedFor(row.id, 'points')"
+                :title="genJobBlockedFor(row.id, 'points') ? '已有生成任务进行中' : '生成测试点'"
+              >
+                生成测试点
+              </el-button>
             </template>
             <div class="gen-params">
               <div class="gen-params-title">接口测试点生成参数</div>
@@ -70,7 +79,16 @@
             @show="resetCaseParams"
           >
             <template #reference>
-              <el-button link type="primary" :loading="genJob?.docId === row.id && genJob?.kind === 'cases'">生成用例</el-button>
+              <!-- A2：同文档另一类生成任务运行时禁用并提示互斥 -->
+              <el-button
+                link
+                type="primary"
+                :loading="genJobsByDoc.get(row.id)?.kind === 'cases'"
+                :disabled="genJobBlockedFor(row.id, 'cases')"
+                :title="genJobBlockedFor(row.id, 'cases') ? '已有生成任务进行中' : '生成用例'"
+              >
+                生成用例
+              </el-button>
             </template>
             <div class="gen-params">
               <div class="gen-params-title">接口用例生成参数</div>
@@ -87,14 +105,16 @@
               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
             </div>
           </el-popover>
+          <!-- A1：按钮文案统一「一致性分析」；A3：requirement_count=0 置灰并提示先做需求分析 -->
           <el-button
             link
             type="warning"
             :loading="ambJob?.docId === row.id"
-            :disabled="!!ambJob && ambJob.docId !== row.id"
+            :disabled="(!!ambJob && ambJob.docId !== row.id) || row.requirement_count === 0"
+            :title="row.requirement_count === 0 ? '请先进行需求分析' : ''"
             @click="ambiguityReview(row)"
           >
-            歧义评审
+            一致性分析
           </el-button>
           <el-button
             v-if="reparsable(row)"
@@ -111,17 +131,19 @@
           <div v-if="ambJob && ambJob.docId === row.id" style="margin-top: 4px">
             <el-progress :percentage="ambJob.progress" :stroke-width="6" />
             <div class="muted">
-              歧义评审{{ ambJob.stageLabel ? " · " + ambJob.stageLabel : "" }}{{ ambJob.detail ? " · " + ambJob.detail : "" }} ·
+              <!-- A1：进度条文案统一「一致性分析」 -->
+              一致性分析{{ ambJob.stageLabel ? " · " + ambJob.stageLabel : "" }}{{ ambJob.detail ? " · " + ambJob.detail : "" }} ·
               已用时 {{ formatMs(ambJob.elapsedMs) }} · 预计剩余 {{ formatMs(ambJob.etaMs) }}
               <el-button link type="warning" size="small" @click="cancelAmbJob">取消</el-button>
             </div>
           </div>
-          <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
-            <el-progress :percentage="genJob.progress" :stroke-width="6" />
+          <!-- A2：按文档展示其生成任务进度（同文档测试点/用例互斥，最多一个任务） -->
+          <div v-if="genJobsByDoc.get(row.id)" style="margin-top: 4px">
+            <el-progress :percentage="genJobsByDoc.get(row.id)?.progress ?? 0" :stroke-width="6" />
             <div class="muted">
-              {{ genJob.kind === "points" ? "测试点生成" : "用例生成" }}：{{ genJob.done }}/{{ genJob.total }} ·
-              已用时 {{ formatMs(genJob.elapsedMs) }} · 预计剩余 {{ formatMs(genJob.etaMs) }}
-              <el-button link type="warning" size="small" @click="cancelGenJob">取消</el-button>
+              {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }}：{{ genJobsByDoc.get(row.id)?.done ?? 0 }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} ·
+              已用时 {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }} · 预计剩余 {{ formatMs(genJobsByDoc.get(row.id)?.etaMs ?? null) }}
+              <el-button link type="warning" size="small" @click="cancelGenJob(genJobsByDoc.get(row.id))">取消</el-button>
             </div>
           </div>
         </template>
@@ -168,7 +190,7 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -185,7 +207,7 @@ import {
   type DocumentItem,
 } from "@/api/documents";
 import { listProjects, type Project } from "@/api/projects";
-import { cancelJob, getJob, retryJob } from "@/api/jobs";
+import { cancelJob, getJob, listJobs, retryJob, type Job } from "@/api/jobs";
 import { formatDateTime } from "@/utils/datetime";
 import { docTypeLabel } from "@/utils/labels";
 
@@ -355,6 +377,7 @@ function reparsable(row: DocumentItem): boolean {
 }
 
 async function reparse(row: DocumentItem) {
+  // A11：维持「重新解析」文案，确认弹窗已说明生成新版本并保留旧版本（见下方文案）
   try {
     await ElMessageBox.confirm(
       `将重新解析文档「${row.name}」并生成新版本（旧版本与旧分析结果保留）。确认继续？`,
@@ -430,7 +453,7 @@ async function cancelAmbJob() {
   }
   stopAmbPolling();
   ambJob.value = null;
-  ElMessage.info("已请求取消歧义评审任务，将在当前块结束后生效");
+  ElMessage.info("已请求取消一致性分析任务，将在当前块结束后生效"); // A1：文案统一「一致性分析」
 }
 
 /** docs/17 阶段四：歧义评审改为后台任务 + 轮询（长文档 7 块 × 约 50s，同步必超时） */
@@ -463,7 +486,7 @@ async function showAmbiguitySummary(result: Record<string, any>) {
     result.inserted || 0
   } 条（LLM 已评审 ${reviewedCount}/${totalRequirements} 条需求）`;
   if (result.degraded) {
-    await ElMessageBox.alert(`${summary}\n\n${result.degraded_message || ""}`, "歧义评审完成（降级）", {
+    await ElMessageBox.alert(`${summary}\n\n${result.degraded_message || ""}`, "一致性分析完成（降级）", { // A1
       confirmButtonText: "知道了",
     });
   } else {
@@ -500,7 +523,7 @@ async function pollAmbJob() {
         ambJob.value = null;
         try {
           await ElMessageBox.confirm(
-            "歧义评审任务已中断（后台进程可能已重启或平台被关闭）。是否重试？",
+            "一致性分析任务已中断（后台进程可能已重启或平台被关闭）。是否重试？", // A1
             "任务已中断",
             { type: "warning", confirmButtonText: "重试", cancelButtonText: "关闭" },
           );
@@ -517,7 +540,7 @@ async function pollAmbJob() {
         ambJob.value = null;
         if (job.status === "failed") {
           try {
-            await ElMessageBox.confirm(`歧义评审失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
+            await ElMessageBox.confirm(`一致性分析失败：${job.error || "未知错误"}。是否重试？`, "任务失败", { // A1
               type: "warning",
               confirmButtonText: "重试",
               cancelButtonText: "关闭",
@@ -543,7 +566,7 @@ async function pollAmbJob() {
 
 async function ambiguityReview(row: DocumentItem) {
   if (ambJob.value) {
-    ElMessage.warning("已有歧义评审任务进行中，请等待完成");
+    ElMessage.warning("已有一致性分析任务进行中，请等待完成"); // A1
     return;
   }
   try {
@@ -570,10 +593,11 @@ async function ambiguityReview(row: DocumentItem) {
   }
 }
 
+// A2：生成任务多任务映射（taskId → 状态）：同文档测试点/用例互斥、跨文档并行、页面重进重新挂接
 interface GenJobState {
+  taskId: number; // AiJob 任务 ID（映射键）
   docId: number;
   kind: "points" | "cases";
-  jobId: number;
   progress: number;
   done: number;
   total: number;
@@ -582,8 +606,10 @@ interface GenJobState {
   status: string;
 }
 
-const genJob = ref<GenJobState | null>(null);
+const genJobs = ref<Map<number, GenJobState>>(new Map());
 let genPollTimer: number | null = null;
+let genPollBusy = false; // 轮询轮次互斥：避免请求/弹窗期间重叠
+const genPollFailures = new Map<number, number>(); // taskId → 连续失败次数
 // 生成参数弹层：点击「开始生成」后自动关闭，方便直接看到行内进度条
 let activePointPopover: { hide: () => void } | null = null;
 let activeCasePopover: { hide: () => void } | null = null;
@@ -593,6 +619,21 @@ const setPointPopover = (el: unknown) => {
 const setCasePopover = (el: unknown) => {
   activeCasePopover = (el as { hide: () => void } | null) || null;
 };
+
+/** A2：docId → 该文档当前唯一的生成任务（同文档互斥保证最多一个） */
+const genJobsByDoc = computed(() => {
+  const byDoc = new Map<number, GenJobState>();
+  for (const job of genJobs.value.values()) {
+    if (!byDoc.has(job.docId)) byDoc.set(job.docId, job);
+  }
+  return byDoc;
+});
+
+/** A2：文档已有另一类生成任务运行时，该入口禁用（提示「已有生成任务进行中」） */
+function genJobBlockedFor(docId: number, kind: "points" | "cases"): boolean {
+  const job = genJobsByDoc.value.get(docId);
+  return !!job && job.kind !== kind;
+}
 
 function formatMs(ms: number | null): string {
   if (ms === null || ms === undefined || ms <= 0) return "估算中";
@@ -616,135 +657,192 @@ function stopGenPolling() {
   }
 }
 
-/** v1.2 T1-4：重试终态任务（同参数新任务，retry_count+1 幂等） */
+/** v1.2 T1-4：重试终态任务（同参数新任务，retry_count+1 幂等）；A2：新任务按新 ID 入映射 */
 async function restartGenJob(oldJobId: number, kind: "points" | "cases", docId: number) {
   try {
     const retried = await retryJob(oldJobId);
-    genJob.value = {
+    genJobs.value.set(retried.job_id, {
+      taskId: retried.job_id,
       docId,
       kind,
-      jobId: retried.job_id,
       progress: 0,
       done: 0,
       total: 0,
       elapsedMs: null,
       etaMs: null,
       status: "running",
-    };
-    await pollGenJob();
+    });
+    startGenPolling();
   } catch {
     /* 已由全局拦截器提示 */
   }
 }
 
-/** v1.2 T1-4：请求取消生成任务（协作式） */
-async function cancelGenJob() {
-  if (!genJob.value) return;
-  const jobId = genJob.value.jobId;
+/** v1.2 T1-4：请求取消生成任务（协作式）；A2：按任务 ID 从映射移除 */
+async function cancelGenJob(task: GenJobState | null | undefined) {
+  if (!task) return;
+  const taskId = task.taskId;
   try {
-    await cancelJob(jobId);
+    await cancelJob(taskId);
   } catch {
     return;
   }
-  stopGenPolling();
-  genJob.value = null;
+  await removeGenTask(taskId);
   ElMessage.info("已请求取消生成任务，将在当前步骤结束后生效");
 }
 
-async function pollGenJob() {
-  if (!genJob.value) return;
-  const jobId = genJob.value.jobId;
-  stopGenPolling();
-  let failures = 0;
-  genPollTimer = window.setInterval(async () => {
-    if (!genJob.value || genJob.value.jobId !== jobId) return;
+/** A2：任务结束（非 running）后从映射移除，映射为空则停轮询 */
+async function removeGenTask(taskId: number) {
+  genPollFailures.delete(taskId);
+  genJobs.value.delete(taskId);
+  if (genJobs.value.size === 0) stopGenPolling();
+}
+
+/** A2：全局轮询入口：按任务 ID 各自 getJob 更新进度；无任务自动停发 */
+function startGenPolling() {
+  if (genPollTimer !== null || genJobs.value.size === 0) return;
+  genPollTimer = window.setInterval(() => void pollGenJobs(), 2000);
+}
+
+async function pollGenJobs() {
+  if (genPollBusy) return; // 上一轮仍在进行，跳过本轮避免请求/弹窗重叠
+  const taskIds = Array.from(genJobs.value.keys());
+  if (taskIds.length === 0) {
+    stopGenPolling();
+    return;
+  }
+  genPollBusy = true;
+  try {
+    for (const taskId of taskIds) {
+      await pollOneGenTask(taskId);
+    }
+  } finally {
+    genPollBusy = false;
+  }
+}
+
+function buildGenJobState(
+  taskId: number,
+  docId: number,
+  kind: "points" | "cases",
+  status: string,
+  result: Record<string, any>,
+): GenJobState {
+  return {
+    taskId,
+    docId,
+    kind,
+    progress: 0,
+    done: Number(result.done ?? 0),
+    total: Number(result.total ?? 0),
+    elapsedMs: typeof result.elapsed_ms === "number" ? result.elapsed_ms : null,
+    etaMs: typeof result.eta_ms === "number" ? result.eta_ms : null,
+    status,
+  };
+}
+
+async function pollOneGenTask(taskId: number) {
+  if (!genJobs.value.has(taskId)) return;
+  let job: Job;
+  try {
+    job = await getJob(taskId);
+  } catch {
+    const failures = (genPollFailures.get(taskId) ?? 0) + 1;
+    if (failures >= 3) {
+      genPollFailures.delete(taskId);
+      genJobs.value.delete(taskId);
+      if (genJobs.value.size === 0) stopGenPolling();
+      ElMessage.error("任务状态获取失败，请刷新页面后重新查看");
+    } else {
+      genPollFailures.set(taskId, failures);
+    }
+    return;
+  }
+  genPollFailures.delete(taskId);
+  const state = genJobs.value.get(taskId);
+  if (!state) return; // 轮询期间任务已被取消/移除
+  const result: Record<string, any> = job.result || {};
+  state.progress = job.progress ?? 0;
+  state.done = Number(result.done ?? 0);
+  state.total = Number(result.total ?? 0);
+  state.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
+  state.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
+  state.status = job.status;
+
+  if (job.status === "running" && job.is_stalled) {
+    await removeGenTask(taskId);
+    const { kind, docId } = state;
     try {
-      const job = await getJob(jobId);
-      failures = 0;
-      const result = job.result || {};
-      genJob.value.progress = job.progress ?? 0;
-      genJob.value.done = result.done ?? 0;
-      genJob.value.total = result.total ?? 0;
-      genJob.value.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
-      genJob.value.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
-      genJob.value.status = job.status;
-      if (job.status === "running" && job.is_stalled) {
-        stopGenPolling();
-        const oldJobId = genJob.value.jobId;
-        const kind = genJob.value.kind;
-        const docId = genJob.value.docId;
-        genJob.value = null;
-        try {
-          await ElMessageBox.confirm(
-            "生成任务已中断（后台进程可能已重启或平台被关闭）。是否重试？",
-            "任务已中断",
-            { type: "warning", confirmButtonText: "重试", cancelButtonText: "关闭" },
-          );
-        } catch {
-          return;
-        }
-        await restartGenJob(oldJobId, kind, docId);
+      await ElMessageBox.confirm(
+        "生成任务已中断（后台进程可能已重启或平台被关闭）。是否重试？",
+        "任务已中断",
+        { type: "warning", confirmButtonText: "重试", cancelButtonText: "关闭" },
+      );
+    } catch {
+      return;
+    }
+    await restartGenJob(taskId, kind, docId);
+    return;
+  }
+  if (["succeeded", "partial_succeeded", "failed"].includes(job.status)) {
+    await removeGenTask(taskId);
+    const { kind, docId } = state;
+    if (job.status === "failed") {
+      try {
+        await ElMessageBox.confirm(`生成失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
+          type: "warning",
+          confirmButtonText: "重试",
+          cancelButtonText: "关闭",
+        });
+      } catch {
+        await loadDocuments(); // A2：终态后刷新列表
         return;
       }
-      if (job.status === "succeeded" || job.status === "partial_succeeded" || job.status === "failed") {
-        stopGenPolling();
-        const kind = genJob.value.kind;
-        const docId = genJob.value.docId;
-        genJob.value = null;
-        if (job.status === "failed") {
-          try {
-            await ElMessageBox.confirm(`生成失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
-              type: "warning",
-              confirmButtonText: "重试",
-              cancelButtonText: "关闭",
-            });
-          } catch {
-            return;
-          }
-          await restartGenJob(jobId, kind, docId);
-          return;
-        }
-        const stats: any = result;
-        const partial = job.status === "partial_succeeded";
-        if (kind === "points") {
-          ElMessage[partial ? "warning" : "success"](
-            `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
-              stats.to_skip_protected || 0
-            }${partial ? `（部分失败 ${(stats.errors || []).length} 条）` : ""}`
-          );
-          const brief: any = await documentStats(docId);
-          ElMessage.info(
-            `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${
-              brief.points_by_source?.schemathesis || 0
-            } / LLM ${brief.points_by_source?.llm || 0}）`
-          );
-        } else if (partial) {
-          ElMessage.warning(
-            `用例生成（部分失败）：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，失败 ${
-              (stats.errors || []).length
-            } 条，建议对失败项重试（详细错误记录在后端日志）`
-          );
-        } else {
-          ElMessage.success(
-            `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
-          );
-        }
-        if (stats.llm_status === "unavailable") {
-          ElMessage.warning("LLM 不可用，本次仅产出规则/fuzz 测试点（已降级）");
-        }
-      }
-    } catch {
-      failures += 1;
-      if (failures >= 3) {
-        stopGenPolling();
-        genJob.value = null;
-        ElMessage.error("任务状态获取失败，请刷新页面后重新查看");
-      }
+      await restartGenJob(taskId, kind, docId);
+    } else {
+      await showGenJobSummary(kind, docId, job.status === "partial_succeeded", result);
     }
-  }, 2000);
+    await loadDocuments(); // A2：任务结束（非 running）后从映射移除并刷新
+  }
+}
+
+/** 生成任务成功/部分成功的汇总提示（沿用原 pollGenJob 的统计口径） */
+async function showGenJobSummary(kind: "points" | "cases", docId: number, partial: boolean, result: Record<string, any>) {
+  const stats: any = result;
+  if (kind === "points") {
+    ElMessage[partial ? "warning" : "success"](
+      `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
+        stats.to_skip_protected || 0
+      }${partial ? `（部分失败 ${(stats.errors || []).length} 条）` : ""}`
+    );
+    const brief: any = await documentStats(docId);
+    ElMessage.info(
+      `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${
+        brief.points_by_source?.schemathesis || 0
+      } / LLM ${brief.points_by_source?.llm || 0}）`
+    );
+  } else if (partial) {
+    ElMessage.warning(
+      `用例生成（部分失败）：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，失败 ${
+        (stats.errors || []).length
+      } 条，建议对失败项重试（详细错误记录在后端日志）`
+    );
+  } else {
+    ElMessage.success(
+      `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
+    );
+  }
+  if (stats.llm_status === "unavailable") {
+    ElMessage.warning("LLM 不可用，本次仅产出规则/fuzz 测试点（已降级）");
+  }
 }
 
 async function generatePoints(row: DocumentItem) {
+  if (genJobsByDoc.value.get(row.id)) {
+    // A2：同一文档已有生成任务运行中（入口已禁用，此处兜底弹层已打开等场景）
+    ElMessage.warning("已有生成任务进行中");
+    return;
+  }
   activePointPopover?.hide();
   const result: any = await generateApiPoints(row.id, true, true, {
     prefix: genPointPrefix.value || undefined,
@@ -753,18 +851,8 @@ async function generatePoints(row: DocumentItem) {
     wait: false,
   });
   if (result.job_id) {
-    genJob.value = {
-      docId: row.id,
-      kind: "points",
-      jobId: result.job_id,
-      progress: 0,
-      done: 0,
-      total: 0,
-      elapsedMs: null,
-      etaMs: null,
-      status: "running",
-    };
-    await pollGenJob();
+    genJobs.value.set(result.job_id, buildGenJobState(result.job_id, row.id, "points", "running", {})); // A2
+    startGenPolling();
     return;
   }
   // 同步返回兜底（wait 路径）
@@ -779,6 +867,11 @@ async function generatePoints(row: DocumentItem) {
 }
 
 async function generateCases(row: DocumentItem) {
+  if (genJobsByDoc.value.get(row.id)) {
+    // A2：同一文档已有生成任务运行中（入口已禁用，此处兜底弹层已打开等场景）
+    ElMessage.warning("已有生成任务进行中");
+    return;
+  }
   activeCasePopover?.hide();
   const result: any = await generateApiCases(row.id, true, {
     prefix: genCasePrefix.value || undefined,
@@ -787,18 +880,8 @@ async function generateCases(row: DocumentItem) {
     wait: false,
   });
   if (result.job_id) {
-    genJob.value = {
-      docId: row.id,
-      kind: "cases",
-      jobId: result.job_id,
-      progress: 0,
-      done: 0,
-      total: 0,
-      elapsedMs: null,
-      etaMs: null,
-      status: "running",
-    };
-    await pollGenJob();
+    genJobs.value.set(result.job_id, buildGenJobState(result.job_id, row.id, "cases", "running", {})); // A2
+    startGenPolling();
     return;
   }
   // 同步返回兜底（wait 路径）
@@ -829,6 +912,32 @@ async function remove(row: DocumentItem) {
   await loadDocuments();
 }
 
+/** A2：页面重新进入时挂接运行中的生成任务（point_gen/case_gen 且 params.document_id 存在），恢复独立轮询 */
+async function reattachRunningGenJobs() {
+  try {
+    const jobs = await listJobs(100);
+    for (const job of jobs) {
+      if (job.type !== "point_gen" && job.type !== "case_gen") continue;
+      if (job.status !== "running") continue;
+      const docId = Number(job.params?.document_id);
+      if (!docId) continue;
+      if (genJobs.value.has(job.id)) continue;
+      const state = buildGenJobState(
+        job.id,
+        docId,
+        job.type === "point_gen" ? "points" : "cases",
+        job.status,
+        job.result || {},
+      );
+      state.progress = job.progress ?? 0;
+      genJobs.value.set(job.id, state);
+    }
+    startGenPolling();
+  } catch {
+    /* 挂接失败不阻塞页面加载 */
+  }
+}
+
 watch(projectId, loadDocuments);
 onMounted(async () => {
   // projectId 由 loadProjects 赋值会触发 watch(projectId) → loadDocuments；
@@ -838,6 +947,8 @@ onMounted(async () => {
   if (projectId.value === before) {
     await loadDocuments();
   }
+  // A2：重新进入页面时挂接运行中的生成任务（恢复进度轮询）
+  await reattachRunningGenJobs();
 });
 onUnmounted(() => {
   stopGenPolling();

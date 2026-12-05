@@ -15,11 +15,21 @@ export interface Requirement {
   manual_edited: boolean;
   stale?: boolean;
   superseded_by?: number | null;
+  // B1 拆分子需求追溯：详情接口下发全部未软删子需求（含失效标记），字段做成可选以兼容后端未落地
+  split_into?: SplitRequirementChild[];
   document_name?: string;
   testpoint_count?: number;
   case_count?: number;
   pending_clarification_count?: number;
   prompt_version?: string;
+}
+
+/** B1 详情返回的拆分子需求条目 */
+export interface SplitRequirementChild {
+  id: number;
+  title: string;
+  review_status: string;
+  stale?: boolean;
 }
 
 export interface Clarification {
@@ -154,10 +164,11 @@ export interface ResplitPreview {
   candidates?: ResplitCandidate[];
 }
 
-export function resplitRequirement(id: number, dryRun: boolean, note = "") {
+// §2 重新开放并拆分：reopen=true 时允许对已审核/已驳回/人工编辑/锁定的受保护需求在人工确认后重新拆分
+export function resplitRequirement(id: number, dryRun: boolean, note = "", reopen = false) {
   return http.post(
     `/requirements/${id}/resplit`,
-    { dry_run: dryRun, note },
+    { dry_run: dryRun, note, reopen },
     { params: { wait: dryRun } },
   ) as unknown as Promise<ResplitPreview | { job_id: number; status: string; type: string }>;
 }

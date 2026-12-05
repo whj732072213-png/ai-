@@ -208,6 +208,7 @@ export const EXECUTION_STATUS_MAP: Record<string, LabelSpec> = {
   failed: { label: "失败", type: "danger" },
   running: { label: "执行中", type: "warning" },
   pending: { label: "等待中", type: "info" },
+  cancelled: { label: "已取消", type: "info" },
 };
 
 export function executionStatusLabel(value: string): string {

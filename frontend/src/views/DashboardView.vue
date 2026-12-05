@@ -169,7 +169,11 @@
           <template #header>
             <div class="panel-head">
               <span class="panel-title">运行中任务</span>
-              <span class="panel-hint">5 秒自动刷新</span>
+              <span class="panel-hint" style="display: inline-flex; align-items: center; gap: 10px">
+                <span>5 秒自动刷新</span>
+                <!-- A4：手动刷新任务列表（可看到其他页面新发起的任务） -->
+                <el-button link type="primary" size="small" :loading="jobsRefreshing" @click="refreshJobsNow">刷新</el-button>
+              </span>
             </div>
           </template>
           <template v-if="runningJobs.length > 0">
@@ -187,8 +191,12 @@
             </div>
           </template>
           <div v-else class="empty-text">暂无运行中的 AI 任务</div>
-          <div v-if="stalledJobCount > 0" class="stalled-text">
-            有 {{ stalledJobCount }} 个任务因平台重启已中断，不会继续执行，可到对应页面重新发起。
+          <!-- A4：中断提示文案 + 按任务类型的恢复说明 -->
+          <div v-if="stalledJobs.length > 0" class="stalled-text">
+            <div>检测到任务可能已中断（可能原因：平台重启或任务进程异常退出）</div>
+            <div v-for="job in stalledJobs" :key="job.id" class="stalled-row">
+              #{{ job.id }} {{ jobTypeLabel(job.type) }} · {{ stalledRecoveryText(job.type) }}
+            </div>
           </div>
         </el-card>
 
@@ -298,7 +306,9 @@ const approvedApiCases = ref(0);
 const pendingClarifications = ref(0);
 const aiConfigured = ref(true);
 const runningJobs = ref<Job[]>([]);
-const stalledJobCount = ref(0);
+// A4：中断任务明细（逐条给出按类型的恢复说明）
+const stalledJobs = ref<Job[]>([]);
+const jobsRefreshing = ref(false);
 const recentExecutions = ref<ExecutionSummary[]>([]);
 const allRecentExecutions = ref<ExecutionSummary[]>([]);
 const executionTotal = ref(0);
@@ -553,10 +563,16 @@ function jobTypeLabel(type: string): string {
     point_gen: "接口测试点生成",
     case_gen: "接口用例生成",
     requirement_testpoint: "需求测试点生成",
-    ambiguity_review: "文档歧义评审",
+    // A1：历史 ambiguity_review 任务标注旧版；新 consistency_review 任务显示「一致性分析」
+    ambiguity_review: "歧义评审（旧版）",
     consistency_review: "一致性分析",
   };
   return map[type] || type;
+}
+
+/** A4：按任务类型给出中断恢复说明 */
+function stalledRecoveryText(type: string): string {
+  return type === "requirement_analysis" ? "可到需求页尝试断点恢复" : "可在状态与重试次数允许时重试";
 }
 
 async function cancelRunningJob(job: Job) {
@@ -611,7 +627,7 @@ async function load() {
     aiConfigured.value = aiConfig ? Boolean(aiConfig.has_key) : true;
     const running = jobs.filter((job) => job.status === "running");
     runningJobs.value = running.filter((job) => !job.is_stalled);
-    stalledJobCount.value = running.filter((job) => job.is_stalled).length;
+    stalledJobs.value = running.filter((job) => job.is_stalled);
     recentActions.value = actions;
     allRecentExecutions.value = executions.items;
     recentExecutions.value = executions.items.slice(0, 5);
@@ -637,15 +653,31 @@ onMounted(load);
 // 运行中任务卡片自动刷新（5s）：仅在存在运行中任务时轮询，任务结束后自动停发；
 // 重新进入页面（load 重新设置 runningJobs）后可恢复
 let jobsTimer: number | null = null;
-async function refreshJobs() {
-  if (runningJobs.value.length === 0) return;
+
+// A4：手动刷新（重新拉取任务列表，可看到其他页面新发起的任务）
+async function fetchJobsState() {
   try {
     const jobs = await listJobs(10);
     const running = jobs.filter((job) => job.status === "running");
     runningJobs.value = running.filter((job) => !job.is_stalled);
-    stalledJobCount.value = running.filter((job) => job.is_stalled).length;
+    stalledJobs.value = running.filter((job) => job.is_stalled);
   } catch {
     /* 单次失败忽略，下一轮再试 */
+  }
+}
+
+async function refreshJobs() {
+  if (runningJobs.value.length === 0) return;
+  await fetchJobsState();
+}
+
+async function refreshJobsNow() {
+  if (jobsRefreshing.value) return;
+  jobsRefreshing.value = true;
+  try {
+    await fetchJobsState();
+  } finally {
+    jobsRefreshing.value = false;
   }
 }
 
@@ -1068,6 +1100,9 @@ onUnmounted(stopJobsAutoRefresh);
   font-size: 12px;
   line-height: 1.7;
   color: #b45309;
+}
+.stalled-row {
+  margin-top: 4px;
 }
 
 /* 最近执行 */

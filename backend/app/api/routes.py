@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
@@ -544,16 +545,19 @@ def list_environments(db: Session = Depends(get_db)):
 
 
 def _fixup_stale_executions(db: Session) -> None:
-    """僵尸执行兜底：后台线程丢失（平台重启/被关闭）后 running 永不收敛，读取时标记失败。
+    """docs/plans/24 C1 僵尸执行兜底：不再用固定 15 分钟误判慢批次。
 
-    v1.2 T1-5：列表与详情共用（原先只覆盖列表路径，详情会长期显示假 running）。
+    判定 = 后台线程与 pytest 子进程均不存活（进程重启/异常退出导致无人收敛）；
+    进程仍在运行但暂未产生新结果的不动（由动态超时在子进程侧收敛）。
     """
-    stale_cutoff = datetime.utcnow() - timedelta(minutes=15)
-    db.query(Execution).filter(
-        Execution.status == "running",
-        Execution.started_at.isnot(None),
-        Execution.started_at < stale_cutoff,
-    ).update({Execution.status: "failed"}, synchronize_session=False)
+    running = db.query(Execution).filter(Execution.status == "running").all()
+    for execution in running:
+        if runner_service.execution_alive(execution.id):
+            continue
+        execution.status = "failed"
+        execution.error_code = "stalled"
+        execution.error_summary = "任务可能已中断（平台重启或任务进程异常退出）"
+        execution.finished_at = execution.finished_at or datetime.utcnow()
     db.commit()
 
 
@@ -585,6 +589,8 @@ def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)
                 "started_at": item.started_at,
                 "finished_at": item.finished_at,
                 "allure_dir": item.allure_dir,
+                "error_code": item.error_code,
+                "error_summary": item.error_summary,
             }
             for item in items
         ],
@@ -638,6 +644,9 @@ def get_execution(
             "passed": execution.passed,
             "failed": execution.failed,
             "allure_dir": execution.allure_dir,
+            "error_code": execution.error_code,
+            "return_code": execution.return_code,
+            "error_summary": execution.error_summary,
         },
         "total_results": total_results,
         "results": [
@@ -654,6 +663,15 @@ def get_execution(
             for r in results
         ],
     }
+
+
+@router.post("/executions/{execution_id}/cancel")
+def cancel_execution(execution_id: int, db: Session = Depends(get_db)):
+    """docs/plans/24 C1：批次取消——终止 pytest 进程组；已结束的执行不可取消。"""
+    result = runner_service.cancel_execution(db, execution_id)
+    if not result.get("cancelled"):
+        raise HTTPException(status_code=409, detail=result.get("error", "取消失败"))
+    return result
 
 
 @router.post("/exports")
@@ -964,9 +982,14 @@ class MergeIn(BaseModel):
 
 
 class ResplitIn(BaseModel):
-    """单条需求按需细拆：dry_run=true 仅预览候选；false 提交落库（异步 job）。"""
+    """单条需求按需细拆：dry_run=true 仅预览候选；false 提交落库（异步 job）。
+
+    docs/plans/24 §2：reopen=true 为显式「重新开放并拆分」——允许对已审核/已驳回/
+    人工编辑/锁定需求在人工预览+二次确认后拆分，审计 action=resplit_reopen。
+    """
     dry_run: bool = True
     note: str = ""
+    reopen: bool = False
 
 
 def _point_brief(point: TestPoint) -> dict:
@@ -1161,11 +1184,15 @@ def bulk_review_points(payload: BulkReview, db: Session = Depends(get_db)):
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="invalid action")
     points = db.query(TestPoint).filter(TestPoint.id.in_(payload.ids), TestPoint.deleted_at.is_(None)).all()
-    affected_items = points
-    pending_before = sum(1 for item in affected_items if _review_pending(item))
-    stale_before = sum(1 for item in affected_items if item.stale)
+    # docs/plans/24 B2：通过与驳回均跳过已失效条目；affected/skipped 为实际处理数，
+    # needs_review/stale 保持全选口径（预演信息量不缩水，告知用户选择里有什么会被跳过）
+    active_items = [item for item in points if not item.stale]
+    skipped = len(points) - len(active_items)
+    affected_items = active_items
+    pending_before = sum(1 for item in points if _review_pending(item))
+    stale_before = sum(1 for item in points if item.stale)
     affected = []
-    for point in points:
+    for point in active_items:
         if payload.dry_run:
             affected.append(point.id)
             continue
@@ -1188,6 +1215,7 @@ def bulk_review_points(payload: BulkReview, db: Session = Depends(get_db)):
         db.commit()
     return {
         "affected": len(affected),
+        "skipped": skipped,
         "ids": affected,
         "dry_run": payload.dry_run,
         "needs_review": pending_before,
@@ -1476,7 +1504,7 @@ def _spawn_runner(job: AiJob) -> None:
         job_governance.start_background_thread(
             job,
             requirement_service.run_resplit_job,
-            (job.id, params.get("requirement_id"), params.get("note") or ""),
+            (job.id, params.get("requirement_id"), params.get("note") or "", bool(params.get("reopen"))),
         )
     elif job_type == "requirement_testpoint_bulk":
         job_governance.start_background_thread(
@@ -1839,6 +1867,25 @@ def _requirement_with_links(db: Session, requirement: Requirement) -> dict:
     return brief
 
 
+def _requirement_split_children(db: Session, requirement: Requirement) -> list[dict]:
+    """docs/plans/24 B1：拆分谱系——返回所有未软删的关联子需求（含失效子需求，带 stale 标记）。"""
+    rows = (
+        db.query(Requirement)
+        .filter(
+            Requirement.document_id == requirement.document_id,
+            Requirement.deleted_at.is_(None),
+            Requirement.meta.isnot(None),
+        )
+        .all()
+    )
+    children = [row for row in rows if (row.meta or {}).get("split_from") == requirement.id]
+    children.sort(key=lambda row: row.id)
+    return [
+        {"id": row.id, "title": row.title, "review_status": row.review_status, "stale": bool(row.stale)}
+        for row in children
+    ]
+
+
 def _rule_brief(rule: BusinessRule) -> dict:
     return {
         "id": rule.id,
@@ -2154,12 +2201,14 @@ def resplit_requirement_endpoint(requirement_id: int, payload: ResplitIn, wait: 
       wait=true 保留同步契约（脚本/测试用）。锁定/人工确认的需求拒绝拆分（人工资产保护）。
     """
     if payload.dry_run or wait:
-        return requirement_service.resplit_requirement(db, requirement_id, dry_run=payload.dry_run, note=payload.note)
+        return requirement_service.resplit_requirement(
+            db, requirement_id, dry_run=payload.dry_run, note=payload.note, reopen=payload.reopen
+        )
     _ensure_job_capacity(db)
     job, created = job_governance.create_job(
         db,
         job_type="requirement_resplit",
-        params={"requirement_id": requirement_id, "note": payload.note or ""},
+        params={"requirement_id": requirement_id, "note": payload.note or "", "reopen": payload.reopen},
         resource_type="requirement",
         resource_id=requirement_id,
         input_fingerprint=f"req:{requirement_id}",
@@ -2273,8 +2322,12 @@ def get_requirement(requirement_id: int, db: Session = Depends(get_db)):
     data = requirement_service.get_requirement(db, requirement_id)
     if data is None:
         raise HTTPException(status_code=404, detail="requirement not found")
+    requirement = data["requirement"]
     return {
-        "requirement": _requirement_with_links(db, data["requirement"]),
+        "requirement": {
+            **_requirement_with_links(db, requirement),
+            "split_into": _requirement_split_children(db, requirement),
+        },
         # docs/plans/17 体验优化 C：规则 brief 携带规则级证据（业务规则表证据列）
         "rules": [
             {**_rule_brief(item), "evidence": [_evidence_brief(row) for row in data["rule_evidence"].get(item.id, [])]}
@@ -2367,9 +2420,11 @@ class GenCasesForPoints(BaseModel):
 
 class ExportExcelIn(BaseModel):
     project_id: int | None = None
-    output: str = "storage/exports/testcases.xlsx"
     statuses: list[str] = ["approved"]
     case_type: str = "functional"
+    # docs/plans/24 B4：跟随列表筛选（需求/测试点）共同作用于导出与失效跳过统计
+    requirement_id: int | None = None
+    test_point_id: int | None = None
 
 
 def _testpoint_brief(point: TestPoint) -> dict:
@@ -2922,12 +2977,34 @@ def delete_testcase(case_id: int, confirm: bool = False, db: Session = Depends(g
 
 @router.post("/testcases/export-excel")
 def export_testcases_excel(payload: ExportExcelIn, db: Session = Depends(get_db)):
-    return excel_export.export_cases_excel(
-        db,
-        project_id=payload.project_id,
-        output=payload.output,
-        statuses=tuple(payload.statuses),
-        case_type=payload.case_type,
+    """docs/plans/24 B4：导出范围确认 + 附件流下载。
+
+    - 服务端生成安全文件名（固定导出目录 + 时间戳命名），不接受客户端任意路径；
+    - 审核状态固定「已通过」（statuses 默认 approved，与范围确认文案一致）；
+    - stale 用例始终不导出，跳过数经 X-Export-Skipped 响应头告知前端。
+    """
+    filename = f"testcases_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    output = str(excel_export.server_export_path(filename))
+    try:
+        result = excel_export.export_cases_excel(
+            db,
+            project_id=payload.project_id,
+            output=output,
+            statuses=tuple(payload.statuses),
+            case_type=payload.case_type,
+            requirement_id=payload.requirement_id,
+            test_point_id=payload.test_point_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return FileResponse(
+        path=result["output"],
+        filename=filename,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "X-Export-Count": str(result["count"]),
+            "X-Export-Skipped": str(result["skipped_stale"]),
+        },
     )
 
 
@@ -3284,6 +3361,13 @@ def list_project_documents(project_id: int, db: Session = Depends(get_db)):
         .order_by(Document.id.desc())
         .all()
     )
+    # docs/plans/24 A3：需求计数口径与一致性分析输入一致——排除软删、包含 stale
+    requirement_counts = dict(
+        db.query(Requirement.document_id, func.count(Requirement.id))
+        .filter(Requirement.document_id.in_([d.id for d in documents] or [0]), Requirement.deleted_at.is_(None))
+        .group_by(Requirement.document_id)
+        .all()
+    )
     return [
         {
             "id": document.id,
@@ -3293,6 +3377,7 @@ def list_project_documents(project_id: int, db: Session = Depends(get_db)):
             "size_bytes": document.size_bytes,
             "diagnosis": document.diagnosis_report,
             "created_at": document.created_at,
+            "requirement_count": requirement_counts.get(document.id, 0),
         }
         for document in documents
     ]

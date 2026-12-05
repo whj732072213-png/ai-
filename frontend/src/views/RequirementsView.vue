@@ -172,6 +172,7 @@
           >
             {{ (row.testpoint_count ?? 0) > 0 ? "重新生成" : "生成测试点" }}
           </el-button>
+          <!-- A9 行内「通过」文案与抽屉统一为「通过并锁定」（已通过状态仍显示「已通过」） -->
           <el-button
             link
             type="success"
@@ -180,7 +181,7 @@
             :title="row.review_status === 'approved' ? '已通过（已锁定，重新分析不覆盖）' : '通过后锁定，重新分析不会覆盖'"
             @click="review(row, 'approve')"
           >
-            {{ row.review_status === "approved" ? "已通过" : "通过" }}
+            {{ row.review_status === "approved" ? "已通过" : "通过并锁定" }}
           </el-button>
           <el-button
             link
@@ -216,7 +217,8 @@
     <el-drawer v-model="detailVisible" title="需求详情" size="60%">
       <template v-if="detail">
         <div class="toolbar" style="margin-bottom: 8px">
-          <el-tag v-if="detail.requirement.stale" size="small" type="info">已失效（被合并/替换）</el-tag>
+          <!-- B1 失效 tag 文案覆盖拆分场景 -->
+          <el-tag v-if="detail.requirement.stale" size="small" type="info">已失效（被拆分/合并/替换）</el-tag>
           <el-button
             v-if="detail.requirement.superseded_by"
             link
@@ -224,6 +226,15 @@
             @click="openDetailById(detail.requirement.superseded_by)"
           >
             跳转到现行需求 #{{ detail.requirement.superseded_by }}
+          </el-button>
+          <!-- B1 拆分子需求入口：详情返回 split_into 时展示，点击打开子需求列表弹窗 -->
+          <el-button
+            v-if="(detail.requirement.split_into || []).length > 0"
+            link
+            type="primary"
+            @click="childrenVisible = true"
+          >
+            查看子需求 {{ (detail.requirement.split_into || []).length }} 条
           </el-button>
           <el-button size="small" type="primary" :loading="reviewing" @click="reviewRequirementNow">AI 评审需求</el-button>
           <el-button
@@ -243,22 +254,25 @@
           >
             驳回
           </el-button>
+          <!-- §2 重新开放并拆分：受保护（已审核/已驳回/人工编辑/锁定）且未失效的需求可显式重新开放拆分 -->
           <el-tooltip
-            :disabled="!resplitProtected"
-            content="已锁定或人工确认的需求受保护，不可自动拆分（请先驳回或手工编辑）"
+            v-if="!detail.requirement.stale"
+            :content="
+              resplitProtected
+                ? '该需求已审核/人工编辑，重新开放拆分将使其失效并拆为子需求，需人工确认'
+                : '基于原文块重新拆解该需求'
+            "
             placement="top"
           >
             <span>
               <el-button
-                v-if="!detail.requirement.stale"
                 size="small"
                 type="warning"
-                plain
+                :plain="!resplitProtected"
                 :loading="resplitting"
-                :disabled="resplitProtected"
                 @click="openResplit"
               >
-                拆得更细
+                {{ resplitProtected ? "重新开放并拆分" : "拆得更细" }}
               </el-button>
             </span>
           </el-tooltip>
@@ -381,7 +395,12 @@
       </template>
     </el-drawer>
 
-    <el-dialog v-model="resplitDialogVisible" title="拆得更细（预览确认）" width="780px" append-to-body>
+    <el-dialog
+      v-model="resplitDialogVisible"
+      :title="resplitReopen ? '重新开放并拆分（预览）' : '拆得更细（预览确认）'"
+      width="780px"
+      append-to-body
+    >
       <template v-if="resplitPreview">
         <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
           <template #title>
@@ -391,6 +410,10 @@
             确认后：原需求标记「已失效」，其 {{ resplitPreview.downstream?.rules ?? 0 }} 条规则、
             {{ resplitPreview.downstream?.testpoints ?? 0 }} 条测试点、{{ resplitPreview.downstream?.cases ?? 0 }} 条用例
             将标记失效，需在子需求上重新生成。
+          </div>
+          <!-- §2 重新开放拆分预览：补充受保护需求重新开放的后果说明 -->
+          <div v-if="resplitReopen" class="muted" style="margin-top: 6px">
+            原需求已审核/人工编辑；确认后原需求与下游资产保留并标记失效，新子需求待复核，原审核记录保留。
           </div>
         </el-alert>
         <el-table :data="resplitPreview.candidates || []" size="small" max-height="420">
@@ -412,8 +435,39 @@
       </template>
       <template #footer>
         <el-button @click="resplitDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="resplitConfirming" @click="confirmResplit">确认拆分（原需求将失效）</el-button>
+        <el-button type="primary" :loading="resplitConfirming" @click="confirmResplit">
+          {{ resplitReopen ? "确认重新开放拆分（原需求将失效）" : "确认拆分（原需求将失效）" }}
+        </el-button>
       </template>
+    </el-dialog>
+
+    <!-- B1 拆分子需求列表弹窗（用 el-dialog 避免与原详情抽屉冲突；点击行打开子需求详情） -->
+    <el-dialog v-model="childrenVisible" title="拆分子需求" width="640px" append-to-body>
+      <el-table
+        :data="detail?.requirement.split_into || []"
+        size="small"
+        :row-style="{ cursor: 'pointer' }"
+        @row-click="(row: any) => openChildDetail(row.id)"
+      >
+        <el-table-column prop="id" label="ID" width="64" />
+        <el-table-column prop="title" label="子需求" min-width="220" show-overflow-tooltip />
+        <el-table-column label="审核状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.stale" size="small" type="info">已失效</el-tag>
+            <span v-else class="muted">有效</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="90">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openChildDetail(row.id)">查看详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
     </el-dialog>
 
     <SampleReviewDialog v-model="sampleVisible" target-type="requirement" :project-id="projectId" @open="onSampleOpen" />
@@ -1374,6 +1428,14 @@ async function openDetailById(requirementId: number) {
   await openDetail(data.requirement);
 }
 
+// B1 拆分子需求弹窗：点击子需求行/按钮后关闭弹窗，并在原详情抽屉中打开该子需求详情
+const childrenVisible = ref(false);
+
+async function openChildDetail(id: number) {
+  childrenVisible.value = false;
+  await openDetailById(id);
+}
+
 const reviewing = ref(false);
 const rowReviewingId = ref<number | null>(null);
 let reviewPollSeq = 0;
@@ -1502,6 +1564,8 @@ const resplitting = ref(false);
 const resplitConfirming = ref(false);
 const resplitDialogVisible = ref(false);
 const resplitPreview = ref<ResplitPreview | null>(null);
+// §2 重新开放并拆分模式标记：受保护需求走 reopen=true 流程，预览/确认/成功文案随之切换
+const resplitReopen = ref(false);
 
 const resplitProtected = computed(() => {
   const req = detail.value?.requirement;
@@ -1512,9 +1576,11 @@ const resplitProtected = computed(() => {
 async function openResplit() {
   if (!detail.value) return;
   const id = detail.value.requirement.id;
+  // §2 受保护需求以 reopen=true 先拿预览；普通需求维持原流程
+  resplitReopen.value = resplitProtected.value;
   resplitting.value = true;
   try {
-    const result = (await resplitRequirement(id, true)) as ResplitPreview;
+    const result = (await resplitRequirement(id, true, "", resplitReopen.value)) as ResplitPreview;
     if (!result.ok) {
       ElMessage.warning(result.error || "该需求无法再拆分");
       return;
@@ -1562,9 +1628,22 @@ function pollResplitJob(jobId: number): Promise<Record<string, any>> {
 async function confirmResplit() {
   if (!detail.value) return;
   const id = detail.value.requirement.id;
+  // §2 重新开放拆分：预览确认后仍需二次确认（明确原需求将失效），通过后再以 reopen=true 提交
+  if (resplitReopen.value) {
+    try {
+      await ElMessageBox.confirm("确认重新开放拆分？原需求将失效", "重新开放并拆分", {
+        type: "warning",
+        confirmButtonText: "确认重新开放拆分",
+        cancelButtonText: "取消",
+      });
+    } catch {
+      return;
+    }
+  }
   resplitConfirming.value = true;
   try {
-    const result = await resplitRequirement(id, false);
+    const note = resplitReopen.value ? "reopen_resplit" : "";
+    const result = await resplitRequirement(id, false, note, resplitReopen.value);
     let payload: Record<string, any> = result as Record<string, any>;
     if ((result as any)?.job_id) {
       payload = await pollResplitJob((result as any).job_id);
@@ -1573,11 +1652,16 @@ async function confirmResplit() {
       ElMessage.warning(payload.error || "拆分未完成");
       return;
     }
+    const createdCount = payload.created?.length ?? 0;
+    // §2 成功提示区分重新开放拆分与普通拆分
     ElMessage.success(
-      `已拆分为 ${payload.created?.length ?? 0} 条子需求；原需求及下游规则/测试点/用例已标记失效，请到子需求复核并重新生成`,
+      resplitReopen.value
+        ? `已重新开放并拆分为 ${createdCount} 条子需求，原需求及下游已标记失效`
+        : `已拆分为 ${createdCount} 条子需求；原需求及下游规则/测试点/用例已标记失效，请到子需求复核并重新生成`,
     );
     resplitDialogVisible.value = false;
     resplitPreview.value = null;
+    resplitReopen.value = false;
     await openDetail(detail.value.requirement);
     await loadRequirements();
   } catch (error: any) {

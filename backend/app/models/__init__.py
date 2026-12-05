@@ -164,6 +164,10 @@ class Execution(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     case_ids: Mapped[list] = mapped_column(JSON, default=list)
     allure_dir: Mapped[str] = mapped_column(String(512), default="")
+    # docs/plans/24 C1：基础设施级失败原因持久化（结构化码 + 脱敏摘要，不存完整 stdout/stderr）
+    error_code: Mapped[str] = mapped_column(String(64), default="")
+    return_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_summary: Mapped[str] = mapped_column(Text, default="")
 
     results: Mapped[list["ExecutionResult"]] = relationship(back_populates="execution", cascade="all, delete-orphan")
 

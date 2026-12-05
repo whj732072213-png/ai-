@@ -1,6 +1,7 @@
 <template>
   <div class="page">
     <div class="toolbar">
+      <span class="muted">执行范围：</span>
       <el-select v-model="environmentId" placeholder="选择执行环境（可选）" clearable style="width: 240px">
         <el-option v-for="item in environments" :key="item.id" :label="`${item.name} · ${item.base_url}`" :value="item.id" />
       </el-select>
@@ -41,9 +42,10 @@
       <el-table-column label="开始时间" width="180">
           <template #default="{ row }">{{ formatDateTime(row.started_at) }}</template>
         </el-table-column>
-      <el-table-column label="操作" width="100" fixed="right">
+      <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button v-if="row.status === 'running'" link type="danger" @click="cancelExecutionRow(row)">取消</el-button>
         </template>
       </el-table-column>
         <template #empty>
@@ -70,6 +72,15 @@
           <el-descriptions-item label="Allure 报告" :span="3">
             <code>{{ detail.execution.allure_dir || "无" }}</code>
             <div class="muted">本地执行 <code>allure serve 该目录</code> 可查看报告</div>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.execution.error_summary" label="失败原因" :span="3">
+            <el-alert
+              :title="`${detail.execution.error_code || '错误'}${detail.execution.return_code != null ? `（退出码 ${detail.execution.return_code}）` : ''}`"
+              :description="detail.execution.error_summary"
+              type="error"
+              :closable="false"
+              show-icon
+            />
           </el-descriptions-item>
         </el-descriptions>
 
@@ -121,13 +132,14 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { formatDateTime } from "@/utils/datetime";
 import { executionStatusLabel, executionStatusType } from "@/utils/labels";
 import { listEnvironments, type Environment } from "@/api/environments";
 import {
+  cancelExecution,
   createExecution,
   exportPytestScript,
   getExecution,
@@ -222,8 +234,12 @@ function pollExecution(executionId: number) {
         stopExecPolling();
         running.value = false;
         await load();
+        if (execution.status === "cancelled") {
+          ElMessage.info("执行已取消");
+          return;
+        }
         if (execution.status === "failed") {
-          ElMessage.error("执行失败，请打开详情查看错误");
+          ElMessage.error(execution.error_summary ? `执行失败：${execution.error_summary}` : "执行失败，请打开详情查看错误");
           return;
         }
         runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}`;
@@ -281,6 +297,25 @@ async function load() {
     /* 已由全局 axios 拦截器提示 */
   } finally {
     loading.value = false;
+  }
+}
+
+async function cancelExecutionRow(row: ExecutionSummary) {
+  try {
+    await ElMessageBox.confirm(
+      `确认取消执行 #${row.id}？将终止正在运行的 pytest 进程（已出结果保留）。`,
+      "取消执行",
+      { type: "warning", confirmButtonText: "取消执行", cancelButtonText: "返回" },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await cancelExecution(row.id);
+    ElMessage.success(`执行 #${row.id} 已取消`);
+    await load();
+  } catch {
+    /* 已由全局拦截器提示 */
   }
 }
 
