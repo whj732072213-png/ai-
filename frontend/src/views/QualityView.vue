@@ -59,7 +59,9 @@
       </el-col>
       <el-col :span="12">
         <el-card shadow="never">
-          <template #header>疑似遗漏（按需求）</template>
+          <template #header>
+            疑似遗漏（按需求）<span class="muted"> · 共 {{ missedIssues.length }} 条</span>
+          </template>
           <el-empty v-if="missedIssues.length === 0" description="无遗漏信号" :image-size="60" />
           <el-table v-else :data="missedIssues" size="small" max-height="220">
             <el-table-column label="需求" min-width="160" show-overflow-tooltip>

@@ -161,7 +161,19 @@
       />
       <el-form :model="promptForm" label-width="100px">
         <el-form-item label="名称"><el-input v-model="promptForm.name" /></el-form-item>
-        <el-form-item label="任务类型"><el-input v-model="promptForm.task_type" placeholder="requirement_extraction" /></el-form-item>
+        <el-form-item label="任务类型">
+          <el-select
+            v-model="promptForm.task_type"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="选择或输入任务类型"
+            style="width: 100%"
+          >
+            <el-option v-for="(label, value) in LLM_TASK_TYPE_MAP" :key="value" :label="`${label}（${value}）`" :value="value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="版本"><el-input v-model="promptForm.version" /></el-form-item>
         <el-form-item label="启用"><el-switch v-model="promptForm.is_active" /></el-form-item>
         <el-form-item label="内容"><el-input v-model="promptForm.content" type="textarea" :rows="8" /></el-form-item>
@@ -180,7 +192,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 
 import { formatDateTime } from "@/utils/datetime";
-import { llmLogStatusLabel, llmLogStatusTagType, llmTaskTypeLabel } from "@/utils/labels";
+import { LLM_TASK_TYPE_MAP, llmLogStatusLabel, llmLogStatusTagType, llmTaskTypeLabel } from "@/utils/labels";
 import {
   createPrompt,
   getAiConfig,

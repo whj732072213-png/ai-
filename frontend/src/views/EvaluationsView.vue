@@ -12,7 +12,12 @@
 
         <el-card shadow="never" style="margin-top: 16px">
           <template #header>最近评测任务</template>
-          <el-empty v-if="runs.length === 0" description="当前还没有评测记录。你可以选择一个项目中的测试用例生成批次，创建第一次 AI 质量评测。" />
+          <el-empty
+            v-if="runs.length === 0"
+            description="当前还没有评测记录。你可以选择一个项目中的测试用例生成批次，创建第一次 AI 质量评测。"
+          >
+            <el-button type="primary" @click="gotoCreateRun">创建第一次评测</el-button>
+          </el-empty>
           <el-table v-else :data="runs" v-loading="loading" size="small" @row-click="(row: any) => openRun(row)">
             <el-table-column prop="id" label="ID" width="60" />
             <el-table-column prop="name" label="任务名称" min-width="180" show-overflow-tooltip />
@@ -122,6 +127,12 @@
               <el-button link type="primary" @click="openDataset(row)">查看</el-button>
             </template>
           </el-table-column>
+          <template #empty>
+            <el-empty
+              description="暂无金标数据集：点右上角「创建金标数据集」，将已通过用例存为参考快照"
+              :image-size="70"
+            />
+          </template>
         </el-table>
         <div class="muted" style="margin-top: 8px; line-height: 1.6">
           金标数据集 = 人工审核通过用例的参考快照（保留证据、规则关联、断言）。创建后可在「创建评测任务」中以「金标数据集」为来源，
@@ -861,6 +872,11 @@ async function loadDatasetCases() {
     size: 500,
   });
   datasetCaseOptions.value = page.items;
+}
+
+function gotoCreateRun() {
+  activeTab.value = "tasks";
+  openCreate();
 }
 
 function openCreateDataset() {

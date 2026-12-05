@@ -5,7 +5,7 @@
         <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
       <el-select v-model="docTypeHint" style="width: 200px">
-        <el-option label="自动识别" value="" />
+        <el-option label="自动识别" value="auto" />
         <el-option label="接口文档(Markdown/Word)" value="api" />
       </el-select>
       <el-upload
@@ -20,19 +20,19 @@
     </div>
 
     <el-table :data="documents" v-loading="loading" size="small">
-      <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="name" label="文档名称" min-width="200" show-overflow-tooltip />
-      <el-table-column label="类型" width="110">
+      <el-table-column prop="id" label="ID" width="60" />
+      <el-table-column prop="name" label="文档名称" min-width="180" show-overflow-tooltip />
+      <el-table-column label="类型" width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ docTypeLabel(row.doc_type) }}</template>
       </el-table-column>
-      <el-table-column prop="version" label="版本" width="80" />
-      <el-table-column label="大小" width="100">
+      <el-table-column prop="version" label="版本" width="70" />
+      <el-table-column label="大小" width="90">
         <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
       </el-table-column>
-      <el-table-column label="上传时间" width="180">
+      <el-table-column label="上传时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-      <el-table-column label="操作" width="430" fixed="right">
+      <el-table-column label="操作" width="310" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openVersions(row)">版本</el-button>
           <el-popover
@@ -49,10 +49,13 @@
             <div class="gen-params">
               <div class="gen-params-title">接口测试点生成参数</div>
               <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
-              <el-input v-model="genPointPrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
-              <el-select v-model="genPointMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+              <div class="gen-params-label">接口前缀</div>
+              <el-input v-model="genPointPrefix" placeholder="如 /sys；留空 = 不限制" clearable size="small" />
+              <div class="gen-params-label">HTTP 方法</div>
+              <el-select v-model="genPointMethod" placeholder="全部方法" clearable size="small" style="width: 100%">
                 <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
               </el-select>
+              <div class="gen-params-label">生成条数上限</div>
               <el-input-number v-model="genPointLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
               <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generatePoints(row)">开始生成</el-button>
@@ -72,10 +75,13 @@
             <div class="gen-params">
               <div class="gen-params-title">接口用例生成参数</div>
               <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
-              <el-input v-model="genCasePrefix" placeholder="接口前缀，如 /sys" clearable size="small" />
-              <el-select v-model="genCaseMethod" placeholder="方法（可选）" clearable size="small" style="width: 100%">
+              <div class="gen-params-label">接口前缀</div>
+              <el-input v-model="genCasePrefix" placeholder="如 /sys；留空 = 不限制" clearable size="small" />
+              <div class="gen-params-label">HTTP 方法</div>
+              <el-select v-model="genCaseMethod" placeholder="全部方法" clearable size="small" style="width: 100%">
                 <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
               </el-select>
+              <div class="gen-params-label">生成条数上限</div>
               <el-input-number v-model="genCaseLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
               <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
@@ -170,7 +176,7 @@ const route = useRoute();
 const router = useRouter();
 const projects = ref<Project[]>([]);
 const projectId = ref<number | null>(null);
-const docTypeHint = ref("");
+const docTypeHint = ref("auto");
 const DEFAULT_GEN_LIMIT = 50;
 const genPointPrefix = ref("");
 const genPointMethod = ref("");

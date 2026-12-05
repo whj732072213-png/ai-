@@ -78,20 +78,20 @@
       max-height="calc(100vh - 330px)"
       @selection-change="(rows: any[]) => (selection = rows)"
     >
-      <el-table-column type="selection" width="44" />
-      <el-table-column prop="id" label="ID" width="70" />
-      <el-table-column prop="title" label="测试点" min-width="240" show-overflow-tooltip>
+      <el-table-column type="selection" width="40" />
+      <el-table-column prop="id" label="ID" width="64" />
+      <el-table-column prop="title" label="测试点" min-width="190" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.title }}</span>
           <el-tag v-if="row.stale" size="small" type="info" style="margin-left: 6px">已失效</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="module_name" label="模块" width="120" />
-      <el-table-column label="类型" width="100">
+      <el-table-column prop="module_name" label="模块" width="90" show-overflow-tooltip />
+      <el-table-column label="类型" width="130" show-overflow-tooltip>
         <template #default="{ row }">{{ categoryLabel(row.category) }}</template>
       </el-table-column>
       <el-table-column prop="priority" label="优先级" width="80" />
-      <el-table-column label="可信度" width="100">
+      <el-table-column label="可信度" width="90">
         <template #default="{ row }">
           <el-tooltip placement="top">
             <template #content>
@@ -104,18 +104,27 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="140">
+      <el-table-column label="审核" width="110">
         <template #default="{ row }">
-          <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
-          <el-tooltip v-if="row.review_reason" :content="reviewReasonLabel(row.review_reason)" placement="top">
-            <el-tag size="small" type="warning" style="margin-left: 4px">待复核原因</el-tag>
+          <el-tooltip
+            :disabled="!row.review_reason"
+            placement="top"
+            :content="row.review_reason ? `待复核原因：${reviewReasonLabel(row.review_reason)}` : ''"
+          >
+            <el-tag
+              size="small"
+              :type="reviewTagType(row.review_status)"
+              :style="row.review_reason ? 'cursor: help' : ''"
+            >
+              {{ reviewLabel(row.review_status) }}{{ row.review_reason ? " ⓘ" : "" }}
+            </el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="110">
+      <el-table-column label="来源" width="80">
         <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="240" fixed="right">
+      <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button link type="primary" :disabled="generatingCases || caseJobRunning" @click="generateCases([row.id])">生成用例</el-button>
@@ -789,6 +798,10 @@ watch(projectId, async () => {
 watch(requirementIds, () => {
   page.value = 1;
   loadPoints();
+});
+watch(staleFilter, () => {
+  page.value = 1;
+  void loadPoints();
 });
 watch(reviewStatus, () => {
   page.value = 1;

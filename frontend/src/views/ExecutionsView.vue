@@ -278,6 +278,14 @@ async function run() {
       levels: levels.value.length ? levels.value : null,
       wait: false,
     });
+    if ((result.total ?? 0) === 0) {
+      // 无 approved 接口用例时后端仍会建一条空执行记录，前端不能提示“已开始”误导用户
+      running.value = false;
+      ElMessage.warning("没有可执行的用例：请先确认接口用例已审核通过，并在「环境管理」配置执行环境");
+      page.value = 1;
+      await load();
+      return;
+    }
     if (result.status === "running" && result.execution_id) {
       ElMessage.success(`执行已开始（后台）：共 ${result.total} 条用例`);
       page.value = 1;

@@ -16,7 +16,9 @@
         </template>
       </el-table-column>
       <el-table-column prop="timeout" label="超时(s)" width="90" />
-      <el-table-column prop="max_response_bytes" label="响应上限(B)" width="120" />
+      <el-table-column label="响应上限" width="130">
+        <template #default="{ row }">{{ formatBytes(row.max_response_bytes) }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="100" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
@@ -36,16 +38,31 @@
           <el-input v-model="form.base_url" placeholder="https://api.example.com" />
         </el-form-item>
         <el-form-item label="Token">
-          <el-input v-model="form.token" type="password" show-password :placeholder="form.id ? '留空保持不变' : '可选'" />
+          <el-input
+            v-model="form.token"
+            type="password"
+            show-password
+            :placeholder="form.id ? '留空保持不变（当前版本不可清空）' : '可选；明文存于本机数据库，不回显'"
+          />
+          <div class="muted" style="width: 100%; line-height: 1.6">
+            Token 会作为执行请求的 Bearer Token 注入；执行快照与导出均按值脱敏。
+          </div>
         </el-form-item>
         <el-form-item label="允许 Host">
           <el-input v-model="form.allowHostsText" placeholder="逗号分隔，如 api.example.com,127.0.0.1" />
+          <div class="muted" style="width: 100%; line-height: 1.6">
+            除 Base URL 主机外，额外允许执行器访问的域名/IP（逗号分隔）；本地服务填 127.0.0.1。列出的主机显式放行，留空则仅允许 Base URL 主机。
+          </div>
         </el-form-item>
         <el-form-item label="超时(秒)">
           <el-input-number v-model="form.timeout" :min="1" :max="600" />
+          <div class="muted" style="width: 100%; line-height: 1.6">单个请求超时时间，超时判为执行失败。</div>
         </el-form-item>
         <el-form-item label="响应上限(字节)">
           <el-input-number v-model="form.max_response_bytes" :min="10000" :max="100000000" :step="100000" />
+          <div class="muted" style="width: 100%; line-height: 1.6">
+            当前约 {{ formatBytes(form.max_response_bytes) }}；超过即中断读取，避免大响应拖慢执行。
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -67,6 +84,13 @@ const saving = ref(false);
 const environments = ref<Environment[]>([]);
 const dialogVisible = ref(false);
 const form = ref<any>({ id: 0, name: "", base_url: "", token: "", allowHostsText: "", timeout: 30, max_response_bytes: 2000000 });
+
+function formatBytes(value: number): string {
+  const n = Number(value || 0);
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
 
 async function load() {
   loading.value = true;
