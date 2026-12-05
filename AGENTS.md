@@ -7,7 +7,7 @@
 
 ```bash
 # 后端测试（全量，硬门槛）
-cd backend && ./.venv/bin/python -m pytest tests -q    # 当前基线 608 passed
+cd backend && ./.venv/bin/python -m pytest tests -q    # 当前基线 623 passed
 
 # 前端构建（硬门槛）
 cd frontend && npm run build
@@ -22,7 +22,7 @@ cd backend && ./.venv/bin/python -m alembic upgrade head
 
 ## 硬约束（违反任何一条 = 迭代失败）
 
-1. **测试必须全绿**：改动后跑全量 pytest，当前基线 608 必须全过；新逻辑必须配测试（单测或 `tests/test_e2e_flows.py` 业务流）。
+1. **测试必须全绿**：改动后跑全量 pytest，当前基线 623 必须全过；新逻辑必须配测试（单测或 `tests/test_e2e_flows.py` 业务流）。
 2. **前端构建必须通过**：`npm run build` 无错误。
 3. **迁移规范**：数据库结构变更走 alembic（SQLite 用 `batch_alter_table` 或显式重建表），必须可 downgrade、数据不丢；改 `app/models` 必须同步写迁移；上线前用真实库副本验证。
 4. **平台不变量不可破坏**：
@@ -45,7 +45,7 @@ cd backend && ./.venv/bin/python -m alembic upgrade head
 | 功能 | 入口 |
 |---|---|
 | 数据模型 | `backend/app/models/__init__.py`（30 表） |
-| 迁移 | `backend/migrations/versions/0001..0017` |
+| 迁移 | `backend/migrations/versions/0001..0018` |
 | 全部 API | `backend/app/api/routes.py` |
 | 文档摄取/版本/去重 | `backend/app/ingest/service.py` |
 | OpenAPI 解析 | `backend/app/parsers/openapi.py` |
@@ -58,6 +58,7 @@ cd backend && ./.venv/bin/python -m alembic upgrade head
 | AI 评测中心 | `backend/app/evaluation/{service,metrics,schemas}.py`（只读评测：功能/接口规则指标、人工金标对照、LLM 评审复核建议、报告、人工复核） |
 | LLM 封装/缓存/日志 | `backend/app/core/llm_client.py`、`app/ai/config_service.py` |
 | 后台任务治理（状态映射/幂等/取消/心跳/并发闸） | `backend/app/core/jobs.py`、`routes.py` `/jobs*` |
+| 需求一致性分析（Fact/候选召回/LLM 精审/归并） | `backend/app/consistency/`、`POST /documents/{id}/consistency-review` |
 | 指纹/加密/安全 | `backend/app/core/{fingerprint,crypto,url_guard}.py` |
 | Prompt 模板 | `backend/app/core/prompt.py` |
 | 前端 API 层 | `frontend/src/api/*.ts` |

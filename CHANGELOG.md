@@ -4,6 +4,22 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-05 深夜 · v1.2 阶段 2：需求一致性分析 MVP
+
+**新增**
+- 迁移 **0018**：新表 `fact`（需求可比较业务事实）与 `issue_candidate`（候选关系，A<B 唯一约束）；`requirement_embedding` 加 `dimension/embedding_version`。
+- `backend/app/consistency/`：`embed.py`（向量增量/分批刷新、同模型同版本比较、未配置降级）、`facts.py`（确定性 Fact 抽取：数值阈值/舍入/时间口径，覆盖业务规则文本，证据关联）、`candidates.py`（规则/术语/Embedding 三路候选召回与排序）、`judge.py`（LLM 批量精审：Schema+引用校验、not_issue/uncertain、候选数+Token 预算、超限标待处理）、`merge.py`（归并落 Clarification，幂等）、`service.py`（编排与异步任务）。
+- `POST /api/documents/{id}/consistency-review`：默认异步 job（`stage/stage_label/coverage` 轮询），`wait=true` 同步，`use_llm=false` 只跑规则链；**全部需求参与候选发现（废除原 400 条隐式上限）**；覆盖口径区分「无候选/待精审/精审完成/失败」。
+- 前端：文档中心「歧义评审」按钮切换为一致性分析引擎（阶段进度条 + 覆盖摘要弹窗）；工作台任务类型「一致性分析」。
+
+**修改**
+- 语义去重（`_detect_duplicates`）切换到 `consistency.embed` 增量刷新，比较限定同模型+同版本空间。
+- 生成/评审链路不受影响；旧 `/ambiguity-review` 端点保留兼容，两者共用 Clarification 幂等去重，不重复产生。
+
+**兼容性说明**：新增端点与表为加性；迁移可 downgrade；前端按钮行为变化（歧义评审 → 一致性分析）。Embedding 语义召回需配置 embedding 模型后自动生效（未配置走规则/术语召回，不阻断）。pytest **623 passed**（+15 阶段 2 测试）；前端 build 通过；生产库已升级 0018 并重启。
+
+---
+
 ## 2026-12-05 深夜 · v1.2 阶段 1：后台任务基础治理
 
 **新增**
