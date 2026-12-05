@@ -747,8 +747,13 @@ def _add_duplicate_clarification(db: Session, requirement_id: int, other_id: int
 
 
 def _detect_duplicates(db: Session, requirement_ids: set[int]) -> None:
-    """D2：用 embedding 语义相似度检测疑似重复需求；未配置 embedding 时用字面相似度兜底。失败静默降级，不阻断分析。"""
+    """D2：用 embedding 语义相似度检测疑似重复需求；未配置 embedding 时用字面相似度兜底。
+
+    v1.2 T2-0：向量刷新收敛到 consistency.embed（增量/分批/维度版本元数据），比较限定同模型+同版本空间。
+    """
     import difflib
+
+    from app.consistency import embed as embed_support
 
     if not requirement_ids:
         return
@@ -759,44 +764,9 @@ def _detect_duplicates(db: Session, requirement_ids: set[int]) -> None:
     )
     if not requirements:
         return
-    texts = {requirement.id: f"{requirement.title}\n{requirement.description or ''}" for requirement in requirements}
-    model = ""
-    vectors_by_id: dict[int, list | None] = {}
-    try:
-        config = llm_client._resolve_config()
-        model = config.get("embedding_model") or ""
-        if model:
-            ordered_ids = list(texts)
-            batch = [texts[rid] for rid in ordered_ids]
-            vectors = llm_client.embed_texts(batch, model=model)
-            vectors_by_id = {rid: vectors[index] for index, rid in enumerate(ordered_ids)}
-    except Exception:
-        model = ""
-        vectors_by_id = {}
-
-    for requirement in requirements:
-        text = texts[requirement.id]
-        text_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        vector = vectors_by_id.get(requirement.id)
-        existing_emb = (
-            db.query(RequirementEmbedding)
-            .filter(RequirementEmbedding.requirement_id == requirement.id)
-            .first()
-        )
-        if existing_emb is None:
-            db.add(
-                RequirementEmbedding(
-                    requirement_id=requirement.id,
-                    model=model or "none",
-                    text_hash=text_hash,
-                    vector=vector,
-                )
-            )
-        else:
-            existing_emb.model = model or "none"
-            existing_emb.text_hash = text_hash
-            existing_emb.vector = vector
-    db.flush()
+    emb_status = embed_support.refresh_embeddings(db, requirements)
+    model = emb_status.get("model") or ""
+    vectors_by_id = embed_support.vectors_for(db, [r.id for r in requirements], model=model) if model else {}
 
     for requirement in requirements:
         vector = vectors_by_id.get(requirement.id)
@@ -806,6 +776,7 @@ def _detect_duplicates(db: Session, requirement_ids: set[int]) -> None:
                 .join(Requirement, Requirement.id == RequirementEmbedding.requirement_id)
                 .filter(
                     RequirementEmbedding.model == model,
+                    RequirementEmbedding.embedding_version == settings.embedding_version,
                     RequirementEmbedding.requirement_id != requirement.id,
                     RequirementEmbedding.vector.isnot(None),
                     Requirement.project_id == requirement.project_id,

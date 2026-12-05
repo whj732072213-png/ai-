@@ -455,7 +455,71 @@ class RequirementEmbedding(Base):
     model: Mapped[str] = mapped_column(String(128))
     text_hash: Mapped[str] = mapped_column(String(64), index=True)
     vector: Mapped[list | None] = mapped_column(JSON, default=list)
+    # v1.2 0018：向量元数据（§5.3B）；存量行 NULL = 无元数据，比较前按同模型+同版本过滤
+    dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    embedding_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class Fact(Base):
+    """v1.2 §5.2：需求可比较业务事实（确定性规则优先抽取；LLM 补充为可选）。
+
+    Fact 不等于已确认业务规则：携带来源证据与抽取方式/版本/置信度，仅作候选发现输入。
+    """
+
+    __test__ = False
+    __tablename__ = "fact"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("document.id"), index=True)
+    requirement_id: Mapped[int] = mapped_column(ForeignKey("requirement.id"), index=True)
+    rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    business_entity: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    business_module: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    field_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    operator: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    value: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    scope: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    condition: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    time_window: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rule_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    source_evidence_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extraction_method: Mapped[str] = mapped_column(String(32), default="rule")
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
+    extraction_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
+class IssueCandidate(Base):
+    """v1.2 §5.3/§6.2：候选关系（A<B 规范排序，唯一约束防双向重复），精审结论落 judge_result。"""
+
+    __test__ = False
+    __tablename__ = "issue_candidate"
+    __table_args__ = (
+        UniqueConstraint(
+            "document_id",
+            "requirement_a_id",
+            "requirement_b_id",
+            "candidate_type",
+            name="uq_issue_candidate_pair_type",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("document.id"), index=True)
+    requirement_a_id: Mapped[int] = mapped_column(ForeignKey("requirement.id"), nullable=False)
+    requirement_b_id: Mapped[int] = mapped_column(ForeignKey("requirement.id"), nullable=False)
+    candidate_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    candidate_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    judge_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now, nullable=True)
 
 
 class EvaluationDataset(Base):

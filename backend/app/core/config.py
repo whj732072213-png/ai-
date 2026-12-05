@@ -33,6 +33,16 @@ class Settings(BaseSettings):
     background_job_max_concurrency: int = 6   # 同时 running 的后台 AiJob 上限
     llm_global_concurrency: int = 8           # 跨任务全局 LLM 调用信号量
     job_max_retries: int = 2                  # 任务级最大重试次数（幂等创建 retry_count 上限依据）
+    # v1.2 阶段 2：需求一致性分析（docs/plans/21 §9 T2-0~T2-3，默认值待基准校准）
+    embedding_batch_size: int = 64            # embed_texts 分批上限（避免单请求过大）
+    embedding_version: str = "v1"             # 向量空间版本元数据（同模型+同版本才比较）
+    candidate_similarity_threshold: float = 0.85  # 语义候选召回阈值（低于去重 0.9，候选更宽松）
+    candidate_top_k: int = 3                  # 每条需求保留的语义候选上限
+    candidate_semantic_max_pairs: int = 20000 # 单模块语义成对比较上限（超出该模块跳过并记录，防 O(n²) 失控）
+    consistency_judge_batch: int = 10         # LLM 精审每批候选数
+    consistency_max_candidates: int = 300     # 单任务精审候选数预算（超出标待处理，不静默丢弃）
+    consistency_token_budget: int = 200_000   # 单任务精审 Token 预算（超出停审并标待处理）
+    fact_extraction_version: str = "v1"
     # docs/plans/16 Q3：全局大纲确定性注入（默认关；开启后抽取 user 提示追加章节树+术语表，仅作上下文）
     analysis_outline_enabled: bool = False
     analysis_outline_max_chars: int = 800
