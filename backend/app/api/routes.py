@@ -1507,7 +1507,7 @@ def _job_brief(job: AiJob) -> dict:
         "status": job.status,
         # v1.2 T1-1：规范状态（映射层，旧值兼容并存）
         "status_norm": job_governance.normalize_status(job.status),
-        "stage": job.current_stage or (job.result or {}).get("stage"),
+        "stage": (job.result or {}).get("stage") or job.current_stage,  # result.stage 由 runner 持续更新；current_stage 为兜底
         "progress": job.progress,
         "params": job.params,
         "result": job.result,
