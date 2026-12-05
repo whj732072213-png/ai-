@@ -4,6 +4,20 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 · 需求「拆得更细」单条重拆（移除拆解粒度反馈）
+
+**新增**
+- `POST /api/requirements/{id}/resplit`：单条需求按需细拆——`dry_run=true` 同步预览候选子需求（证据引文定位原文块 + 窄 prompt 只拆这一条，不落库）；`dry_run=false` 默认异步 job（`wait=true` 同步兼容）。提交时：插入子需求（复用抽取持久化路径：证据逐字校验/规则落库/Prompt 版本，产物一律待复核）、原需求置失效（`meta.split_into`）、下游规则/测试点/用例置 stale（不物理删、不搬资产）、写 ReviewRecord 审计；重复拆分幂等软删上一轮子需求；与存量需求指纹冲突的候选自动过滤；无法定位原文/无有效引文/不可再拆均明确报错。
+- 前端：需求详情抽屉「拆得更细」按钮 + 预览确认弹窗（原文块/下游失效影响/候选表格；锁定/人工确认的需求禁用置灰并提示）。
+
+**移除**
+- `POST /api/requirements/{id}/granularity-feedback` 端点与前端「拆解粒度反馈」下拉；`too_coarse → 文档级强制细抽` 与 `too_fine → 测试点提示注入` 消费逻辑一并移除（粒度自动纠偏由分析期 `_is_too_coarse` 质量门 + 同轮细粒度重抽承担；「拆得太细」沿用既有手工合并入口）。
+- 需求详情接口不再返回 `granularity_feedback` 字段。
+
+**兼容性说明**：移除端点与响应字段为破坏性变更（前端同步更新，无外部调用方）；存量需求 `meta.granularity_feedback` 保留无害，不再被消费；澄清 `kind=granularity` 历史行仍可展示。无迁移。pytest **630 passed**（移除 7 条反馈测试，新增 11 条 resplit/Prompt 追溯测试）；前端 build 通过。
+
+---
+
 ## 2026-12-06 凌晨 · 现有功能易用性/性能加固
 
 **修复**

@@ -243,16 +243,25 @@
           >
             驳回
           </el-button>
-          <el-dropdown trigger="click" @command="granularityFeedback" style="margin-right: 12px">
-            <el-button size="small" type="info">拆解粒度反馈</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="too_coarse">拆得太粗（重新分析时细拆）</el-dropdown-item>
-                <el-dropdown-item command="too_fine">拆得太细（生成时合并碎片）</el-dropdown-item>
-                <el-dropdown-item command="ok">粒度合适</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <el-tooltip
+            :disabled="!resplitProtected"
+            content="已锁定或人工确认的需求受保护，不可自动拆分（请先驳回或手工编辑）"
+            placement="top"
+          >
+            <span>
+              <el-button
+                v-if="!detail.requirement.stale"
+                size="small"
+                type="warning"
+                plain
+                :loading="resplitting"
+                :disabled="resplitProtected"
+                @click="openResplit"
+              >
+                拆得更细
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button
             size="small"
             :disabled="(detail.requirement.testpoint_count ?? 0) === 0"
@@ -280,7 +289,6 @@
           <el-descriptions-item label="下游用例">{{ detail.requirement.case_count ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="锁定">{{ detail.requirement.locked ? "是（重新分析不覆盖）" : "否" }}</el-descriptions-item>
           <el-descriptions-item label="Prompt 版本">{{ detail.requirement.prompt_version || "待回溯" }}</el-descriptions-item>
-          <el-descriptions-item label="粒度反馈">{{ granularityFeedbackLabel(detail.requirement.granularity_feedback) }}</el-descriptions-item>
         </el-descriptions>
         <el-alert :type="credibilitySummary.type" :closable="false" show-icon style="margin-bottom: 12px">
           <template #title>{{ credibilitySummary.title }}</template>
@@ -373,6 +381,41 @@
       </template>
     </el-drawer>
 
+    <el-dialog v-model="resplitDialogVisible" title="拆得更细（预览确认）" width="780px" append-to-body>
+      <template v-if="resplitPreview">
+        <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
+          <template #title>
+            将基于原文块 #{{ resplitPreview.source?.chunk_index ?? "-" }}（{{ resplitPreview.source?.section || "未分节" }}）重新拆解「{{ resplitPreview.source?.title }}」
+          </template>
+          <div class="muted">
+            确认后：原需求标记「已失效」，其 {{ resplitPreview.downstream?.rules ?? 0 }} 条规则、
+            {{ resplitPreview.downstream?.testpoints ?? 0 }} 条测试点、{{ resplitPreview.downstream?.cases ?? 0 }} 条用例
+            将标记失效，需在子需求上重新生成。
+          </div>
+        </el-alert>
+        <el-table :data="resplitPreview.candidates || []" size="small" max-height="420">
+          <el-table-column prop="title" label="子需求" min-width="180" />
+          <el-table-column prop="module_name" label="模块" width="100" />
+          <el-table-column prop="priority" label="优先级" width="80" />
+          <el-table-column label="依据" width="90">
+            <template #default="{ row }">{{ reasoningLabel(row.reasoning_type) }}</template>
+          </el-table-column>
+          <el-table-column label="原文引文" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.evidence_ok" size="small" type="success">{{ row.evidence.length }} 条</el-tag>
+              <el-tag v-else size="small" type="warning">待降级</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="rules" label="规则数" width="80" />
+          <el-table-column prop="description" label="描述" min-width="160" show-overflow-tooltip />
+        </el-table>
+      </template>
+      <template #footer>
+        <el-button @click="resplitDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="resplitConfirming" @click="confirmResplit">确认拆分（原需求将失效）</el-button>
+      </template>
+    </el-dialog>
+
     <SampleReviewDialog v-model="sampleVisible" target-type="requirement" :project-id="projectId" @open="onSampleOpen" />
   </div>
 </template>
@@ -395,7 +438,8 @@ import {
   getRequirement,
   listRequirements,
   mergeRequirement,
-  granularityFeedbackRequirement,
+  resplitRequirement,
+  type ResplitPreview,
   previewAnalysis,
   reviewRequirement,
   updateClarification,
@@ -1453,15 +1497,94 @@ async function mergeDuplicate(row: any) {
   }
 }
 
-/** docs/17 阶段四：人工拆分粒度反馈 */
-const GRANULARITY_FEEDBACK_LABELS: Record<string, string> = {
-  too_coarse: "拆得太粗（重新分析时细拆）",
-  too_fine: "拆得太细（生成时合并碎片）",
-  ok: "粒度合适",
-};
+/** 单条需求按需细拆：预览 → 确认（原「拆解粒度反馈」已移除，改为直接动作） */
+const resplitting = ref(false);
+const resplitConfirming = ref(false);
+const resplitDialogVisible = ref(false);
+const resplitPreview = ref<ResplitPreview | null>(null);
 
-function granularityFeedbackLabel(feedback: string | undefined): string {
-  return feedback ? GRANULARITY_FEEDBACK_LABELS[feedback] || feedback : "未反馈";
+const resplitProtected = computed(() => {
+  const req = detail.value?.requirement;
+  if (!req) return true;
+  return req.locked || req.manual_edited || ["approved", "rejected"].includes(req.review_status);
+});
+
+async function openResplit() {
+  if (!detail.value) return;
+  const id = detail.value.requirement.id;
+  resplitting.value = true;
+  try {
+    const result = (await resplitRequirement(id, true)) as ResplitPreview;
+    if (!result.ok) {
+      ElMessage.warning(result.error || "该需求无法再拆分");
+      return;
+    }
+    resplitPreview.value = result;
+    resplitDialogVisible.value = true;
+  } catch (error: any) {
+    if (error?.message) ElMessage.error(error.message);
+  } finally {
+    resplitting.value = false;
+  }
+}
+
+function pollResplitJob(jobId: number): Promise<Record<string, any>> {
+  return new Promise((resolve, reject) => {
+    let failures = 0;
+    const timer = window.setInterval(async () => {
+      try {
+        const job = await getJob(jobId);
+        failures = 0;
+        if (job.status === "running" && job.is_stalled) {
+          clearInterval(timer);
+          reject(new Error("拆分任务已中断（后台进程可能已重启），请重试"));
+          return;
+        }
+        if (job.status !== "running") {
+          clearInterval(timer);
+          if (job.status === "failed") {
+            reject(new Error(`拆分失败：${job.error || "未知错误"}`));
+            return;
+          }
+          resolve(job.result || {});
+        }
+      } catch {
+        failures += 1;
+        if (failures >= 3) {
+          clearInterval(timer);
+          reject(new Error("任务状态获取失败，请刷新页面后重新查看"));
+        }
+      }
+    }, 2000);
+  });
+}
+
+async function confirmResplit() {
+  if (!detail.value) return;
+  const id = detail.value.requirement.id;
+  resplitConfirming.value = true;
+  try {
+    const result = await resplitRequirement(id, false);
+    let payload: Record<string, any> = result as Record<string, any>;
+    if ((result as any)?.job_id) {
+      payload = await pollResplitJob((result as any).job_id);
+    }
+    if (!payload.ok) {
+      ElMessage.warning(payload.error || "拆分未完成");
+      return;
+    }
+    ElMessage.success(
+      `已拆分为 ${payload.created?.length ?? 0} 条子需求；原需求及下游规则/测试点/用例已标记失效，请到子需求复核并重新生成`,
+    );
+    resplitDialogVisible.value = false;
+    resplitPreview.value = null;
+    await openDetail(detail.value.requirement);
+    await loadRequirements();
+  } catch (error: any) {
+    if (error?.message) ElMessage.error(error.message);
+  } finally {
+    resplitConfirming.value = false;
+  }
 }
 
 /** docs/17 体验优化 C：详情顶部一句话可信度摘要 */
@@ -1508,17 +1631,6 @@ async function openNextPendingRequirement(currentId: number) {
   }
   detailVisible.value = false;
   ElMessage.info("本页待复核需求已处理完；点击刷新查看其余待复核（如有）");
-}
-
-async function granularityFeedback(feedback: string) {
-  if (!detail.value) return;
-  try {
-    await granularityFeedbackRequirement(detail.value.requirement.id, feedback);
-    ElMessage.success(`已记录拆解粒度反馈：${GRANULARITY_FEEDBACK_LABELS[feedback]}（已同步到澄清列表）`);
-    await openDetail(detail.value.requirement);
-  } catch {
-    /* 已由全局拦截器提示 */
-  }
 }
 
 watch(projectId, async () => {

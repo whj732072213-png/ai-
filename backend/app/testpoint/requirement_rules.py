@@ -387,10 +387,6 @@ def regenerate_for_requirement(
     llm_status = {"called": False, "status": "skipped", "error": ""}
     if use_llm:
         coverage_hint = coverage_plan.coverage_hint_text(plan)
-        # docs/plans/17 阶段四：人工粒度反馈——「拆得过细」注入生成提示，合并碎片化场景
-        if (requirement.meta or {}).get("granularity_feedback") == "too_fine":
-            granularity_note = "该需求已被人工确认「拆得过细」：请输出精炼的测试点，相近场景合并，避免过度拆分。"
-            coverage_hint = f"{coverage_hint}\n\n{granularity_note}" if coverage_hint else granularity_note
         llm_points, llm_status = _llm_points(requirement, rules, coverage_hint=coverage_hint)
         llm_status["called"] = True
         candidates = candidates + llm_points

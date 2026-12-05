@@ -106,6 +106,55 @@ def requirement_extraction_prompt(
     )
 
 
+# 单条需求按需细拆：替代原「拆解粒度反馈（too_coarse → 文档级重新分析）」。
+# 目标需求 + 关联规则 + 原文块 → 只拆这一条，输出 ≥2 条子需求；拆不动时返回空数组。
+REQUIREMENT_RESPLIT_SYSTEM = (
+    "你是一名资深软件需求分析师。用户会给出一条已提取的需求、它关联的业务规则，以及该需求在源文档中的原文上下文。"
+    "任务：把这一条需求拆解成至少 2 条更细、各自可独立设计测试的需求。\n"
+    "纪律：\n"
+    "1. 只拆解给定需求覆盖的业务范围；原文上下文中属于其他需求的内容一律忽略，不得变成新需求。\n"
+    "2. 拆分依据只能来自「原文块」，严禁臆造；「上文结尾」仅用于理解上下文，不得作为证据来源。\n"
+    "3. 每条子需求的 evidence.quote 必须逐字摘自「原文块」；每条规则同样必须给出逐字 evidence.quote，"
+    "无逐字引文的规则 is_explicit 必须为 false 且 needs_confirmation 必须为 true。\n"
+    "4. 每个字段规则、状态分支、边界条件、金额/时限/权限等可独立验证的业务点单独一条子需求。\n"
+    "5. 原需求的规则按归属拆给对应子需求，不得丢失；确实无法拆分的点保留在对应子需求中。\n"
+    "6. 若原需求实际不可再拆（单一业务点），返回空 requirements 数组。\n"
+    "严格输出 JSON：{\"requirements\":[{\"module_name\":str,\"title\":str,\"description\":str,"
+    "\"preconditions\":[str],\"postconditions\":[str],\"priority\":\"P0|P1|P2|P3\",\"confidence\":float,"
+    "\"reasoning_type\":\"explicit|inferred|unknown\",\"rules\":[{\"name\":str,\"description\":str,"
+    "\"rule_type\":str,\"is_explicit\":bool,\"needs_confirmation\":bool,\"reasoning_type\":str,"
+    "\"evidence\":[{\"quote\":str,\"section\":str,\"page\":int|null,\"paragraph\":int|null}]}],"
+    "\"evidence\":[{\"quote\":str,\"section\":str,\"page\":int|null,\"paragraph\":int|null}],"
+    "\"clarifications\":[str]}]}"
+)
+
+REQUIREMENT_RESPLIT_USER = (
+    "目标需求：\n- 模块：{module}\n- 标题：{title}\n- 描述：{description}\n"
+    "关联业务规则：\n{rules}\n\n"
+    "原文块（该需求所在的源文档片段）：\n{text}\n\n"
+    "上文结尾（仅用于理解上下文，不得作为证据来源）：\n{prev_tail}\n\n"
+    "请把目标需求拆成至少 2 条细粒度子需求，只输出 JSON。"
+)
+
+
+def requirement_resplit_prompt(
+    module: str,
+    title: str,
+    description: str,
+    rules_text: str,
+    text: str,
+    prev_tail: str = "",
+) -> tuple[str, str]:
+    return REQUIREMENT_RESPLIT_SYSTEM, REQUIREMENT_RESPLIT_USER.format(
+        module=module or "",
+        title=title,
+        description=description or "",
+        rules=rules_text or "（无）",
+        text=text,
+        prev_tail=prev_tail or "（无）",
+    )
+
+
 FUNCTIONAL_CASE_SYSTEM = (
     "你是一名资深功能测试工程师。根据测试点、关联业务规则与需求上下文，生成可执行的功能测试用例。"
     "按业务条件与规则分支拆分为独立场景：正向、反向、边界、状态流转、权限、重复提交/幂等、异常恢复，"

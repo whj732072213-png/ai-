@@ -3,7 +3,6 @@ import threading
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, field_validator
@@ -964,9 +963,9 @@ class MergeIn(BaseModel):
     target_id: int
 
 
-class GranularityFeedbackIn(BaseModel):
-    """docs/plans/17 阶段四：人工拆分粒度反馈（驱动重新分析/测试点生成粒度）。"""
-    feedback: Literal["too_coarse", "too_fine", "ok"]
+class ResplitIn(BaseModel):
+    """单条需求按需细拆：dry_run=true 仅预览候选；false 提交落库（异步 job）。"""
+    dry_run: bool = True
     note: str = ""
 
 
@@ -1473,6 +1472,12 @@ def _spawn_runner(job: AiJob) -> None:
         job_governance.start_background_thread(
             job, requirement_service.run_review_job, (job.id, params.get("requirement_id"))
         )
+    elif job_type == "requirement_resplit":
+        job_governance.start_background_thread(
+            job,
+            requirement_service.run_resplit_job,
+            (job.id, params.get("requirement_id"), params.get("note") or ""),
+        )
     elif job_type == "requirement_testpoint_bulk":
         job_governance.start_background_thread(
             job, _run_bulk_testpoint_generation, (job.id, params.get("requirement_ids") or [])
@@ -1771,8 +1776,6 @@ def _requirement_brief(requirement: Requirement) -> dict:
         "superseded_by": meta.get("superseded_by"),
         # docs/plans/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载）
         "prompt_version": meta.get("prompt_version") or "",
-        # docs/plans/17 阶段四：人工拆分粒度反馈
-        "granularity_feedback": meta.get("granularity_feedback") or "",
         # A1 编号/章节追溯：meta 承载，历史行无键时为「待回溯」
         "trace": {
             "rule_codes": meta.get("rule_codes") or [],
@@ -2142,47 +2145,30 @@ def merge_requirement_endpoint(requirement_id: int, payload: MergeIn, db: Sessio
     return requirement_service.merge_requirement(db, requirement_id, payload.target_id)
 
 
-@router.post("/requirements/{requirement_id}/granularity-feedback")
-def granularity_feedback_endpoint(requirement_id: int, payload: GranularityFeedbackIn, db: Session = Depends(get_db)):
-    """docs/plans/17 阶段四：人工拆分粒度反馈——写需求 meta + 澄清 + 审计，驱动重新分析/测试点生成粒度。"""
-    requirement = db.get(Requirement, requirement_id)
-    if requirement is None or requirement.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="需求不存在")
-    questions = {
-        "too_coarse": "该需求被标记为「拆得过粗」：一条需求包含多个可独立测试的业务点，下次重新分析将按细粒度拆解",
-        "too_fine": "该需求被标记为「拆得过细」：后续生成测试点/用例将合并碎片化场景",
-        "ok": "该需求拆分粒度已确认合适",
-    }
-    meta = dict(requirement.meta or {})
-    meta["granularity_feedback"] = payload.feedback
-    requirement.meta = meta
-    record_review(
+@router.post("/requirements/{requirement_id}/resplit")
+def resplit_requirement_endpoint(requirement_id: int, payload: ResplitIn, wait: bool = False, db: Session = Depends(get_db)):
+    """单条需求按需细拆（替代原「拆得太粗 → 文档级重新分析」反馈）：
+
+    - dry_run=true（默认）：同步返回候选子需求预览，不落库；
+    - dry_run=false：默认异步 job（wait=false 返回 job_id 轮询 `GET /jobs/{id}`）；
+      wait=true 保留同步契约（脚本/测试用）。锁定/人工确认的需求拒绝拆分（人工资产保护）。
+    """
+    if payload.dry_run or wait:
+        return requirement_service.resplit_requirement(db, requirement_id, dry_run=payload.dry_run, note=payload.note)
+    _ensure_job_capacity(db)
+    job, created = job_governance.create_job(
         db,
-        target_type="requirement",
-        target_id=requirement.id,
-        action="granularity_feedback",
-        before={"granularity_feedback": None},
-        after={"granularity_feedback": payload.feedback, "note": payload.note},
-        reviewer="user",
-        reason=payload.note,
+        job_type="requirement_resplit",
+        params={"requirement_id": requirement_id, "note": payload.note or ""},
+        resource_type="requirement",
+        resource_id=requirement_id,
+        input_fingerprint=f"req:{requirement_id}",
+        prompt_version=get_prompt_version(),
     )
-    if payload.feedback in ("too_coarse", "too_fine"):
-        exists = (
-            db.query(Clarification)
-            .filter(Clarification.requirement_id == requirement.id, Clarification.kind == "granularity")
-            .first()
-        )
-        if exists is None:
-            db.add(
-                Clarification(
-                    requirement_id=requirement.id,
-                    kind="granularity",
-                    question=questions[payload.feedback],
-                    reason=payload.note,
-                )
-            )
-    db.commit()
-    return {"ok": True, "feedback": payload.feedback}
+    if not created:
+        return {"job_id": job.id, "status": "running", "type": "requirement_resplit", "reused": True}
+    _spawn_runner(job)
+    return {"job_id": job.id, "status": "running", "type": "requirement_resplit"}
 
 
 @router.post("/requirements/{requirement_id}/review")

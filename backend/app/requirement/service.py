@@ -12,8 +12,9 @@ from sqlalchemy import case, or_
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
-from app.core import llm_client
+from app.core import llm_client  # 测试通过 requirement_service.llm_client 打桩，勿删
 from app.core.audit import record as record_review
+from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.cache import sha256
 from app.core.config import settings
 from app.core.eta import estimate_eta as _estimate_eta
@@ -304,25 +305,12 @@ def analyze_document(
         if outline:
             outline_fp = chunk_fingerprint(outline)
 
-    # docs/plans/17 阶段四：人工粒度反馈——文档存在「拆得太粗」反馈 → 全文档细粒度抽取，
-    # 且不复用旧检查点（抽取口径变化，检查点产物不再同口径）
-    force_fine = any(
-        (item.meta or {}).get("granularity_feedback") == "too_coarse"
-        for item in db.query(Requirement)
-        .filter(
-            Requirement.document_id == document.id,
-            Requirement.deleted_at.is_(None),
-            Requirement.meta.isnot(None),
-        )
-        .all()
-    )
-
-    # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏
+    # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏；
+    # （原「拆得太粗」文档级强制细抽已移除：改为单条需求按需细拆 POST /requirements/{id}/resplit，
+    # 粒度自动纠偏由下方 _is_too_coarse 质量门 + 同轮细粒度重抽承担。）
     extract_kwargs = {"title": document.name, "spec_hash": document.content_hash}
     if outline:
         extract_kwargs["outline"] = outline
-    if force_fine:
-        extract_kwargs["fine_grained"] = True
     if not dry_run:
         if job_id is not None:
             job = db.get(AiJob, job_id)
@@ -400,11 +388,9 @@ def analyze_document(
     pending_chunks: list[Chunk] = []
     for chunk in chunks:
         checkpoint = checkpoints.get(chunk.index)
-        # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取；
-        # docs/plans/17 阶段四：细粒度反馈驱动的重分析不复用检查点（口径不同）
+        # 仅复用同一文档版本的已完成结果；文档已更新版本时旧块结果作废，重新抽取
         if (
-            not force_fine
-            and checkpoint is not None
+            checkpoint is not None
             and checkpoint.status == "succeeded"
             and checkpoint.result
             and checkpoint.document_version_id == version.id
@@ -1022,6 +1008,332 @@ def merge_requirement(db: Session, source_id: int, target_id: int) -> dict:
         "staled_cases": staled_cases,
         "staled_rules": staled_rules,
     }
+
+
+RESPLIT_NO_SPLIT_MESSAGE = "该需求已足够细，未发现可再拆分的独立业务点，无需拆分"
+
+
+def _requirement_evidence_quotes(db: Session, requirement_id: int) -> list[str]:
+    return [
+        item.quote
+        for item in db.query(Evidence)
+        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement_id)
+        .all()
+        if (item.quote or "").strip()
+    ]
+
+
+def _locate_requirement_chunk(document: Document, version: DocumentVersion, quotes: list[str]):
+    """用需求证据引文在确定性重放的块里定位原文块：按引文命中长度打分取最优块。"""
+    chunks = chunk_document(version.parsed or {}, document.doc_type or "")
+    best, best_score = None, 0
+    for chunk in chunks:
+        normalized = _normalize(chunk.text)
+        score = 0
+        for quote in quotes:
+            quote_norm = _normalize(quote)
+            if quote_norm and quote_norm in normalized:
+                score += len(quote_norm)
+        if score > best_score:
+            best, best_score = chunk, score
+    return best
+
+
+def _stale_downstream_for_split(db: Session, requirement_id: int) -> dict:
+    """拆分为多条子需求时原需求下游资产整体失效（不搬资产、不物理删），供子需求重新生成。"""
+    staled_rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
+        .update({"stale": True}, synchronize_session=False)
+    )
+    points = (
+        db.query(TestPoint)
+        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
+        .all()
+    )
+    point_ids = [point.id for point in points]
+    for point in points:
+        point.stale = True
+    staled_cases = 0
+    if point_ids:
+        staled_cases = (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(point_ids),
+                TestCase.deleted_at.is_(None),
+                TestCase.stale.is_(False),
+            )
+            .update({"stale": True}, synchronize_session=False)
+        )
+    return {"rules": staled_rules, "testpoints": len(point_ids), "cases": staled_cases}
+
+
+def _resplit_candidate_brief(item, chunk) -> dict:
+    valid_evidence = [e.quote for e in (item.evidence or []) if _quote_ok(e.quote, chunk.text)]
+    return {
+        "module_name": item.module_name or "",
+        "title": item.title,
+        "description": (item.description or "")[:200],
+        "priority": item.priority if item.priority in {"P0", "P1", "P2", "P3"} else "P2",
+        "reasoning_type": item.reasoning_type,
+        "evidence": valid_evidence[:3],
+        "evidence_ok": bool(valid_evidence),
+        "rules": len(item.rules or []),
+    }
+
+
+def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = True, note: str = "") -> dict:
+    """单条需求按需细拆（替代原「拆得太粗→文档级重新分析」反馈）：
+
+    1. 用该需求的证据引文在确定性重放的块中定位原文块；
+    2. 窄 prompt 只拆这一条，输出 ≥2 条候选子需求；
+    3. dry_run 仅预览；提交时：软删上一轮未受保护的子需求（幂等）、插入新子需求
+       （复用 _persist_requirement 的证据校验/规则落库/元数据路径）、原需求置 stale、
+       下游规则/测试点/用例置 stale（不物理删、不搬资产）、写 ReviewRecord 审计。
+    4. 锁定/人工编辑/已审核确认的需求受人工资产保护，拒绝自动拆分。
+    """
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        return {"ok": False, "error": "requirement not found"}
+    if requirement.stale and not (requirement.meta or {}).get("split_into"):
+        # 被合并/替换失效的需求不可再拆；但本功能自己拆分产出的失效源需求允许重复拆分（幂等替换子需求）
+        return {"ok": False, "error": "该需求已失效（被合并/替换），不可再拆分"}
+    if requirement.locked or requirement.manual_edited or requirement.review_status in PROTECTED_STATUSES:
+        return {
+            "ok": False,
+            "error": "该需求已锁定或人工确认，受保护不可自动拆分；请先驳回或人工编辑后再试",
+        }
+    document = db.get(Document, requirement.document_id)
+    if document is None or document.deleted_at is not None:
+        return {"ok": False, "error": "document not found"}
+    version = (
+        db.get(DocumentVersion, requirement.document_version_id)
+        if requirement.document_version_id
+        else db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.id.desc())
+        .first()
+    )
+    if version is None or not version.parsed:
+        return {"ok": False, "error": "文档无解析版本，无法定位原文"}
+    quotes = _requirement_evidence_quotes(db, requirement_id)
+    if not quotes:
+        return {
+            "ok": False,
+            "error": "该需求没有逐字证据引文，无法定位原文块；请先人工补充描述或重新分析文档",
+        }
+    chunk = _locate_requirement_chunk(document, version, quotes)
+    if chunk is None:
+        return {
+            "ok": False,
+            "error": "无法在文档原文中定位该需求的证据引文（原文可能已变化），请重新分析文档",
+        }
+
+    rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
+        .all()
+    )
+    rules_text = "\n".join(f"- {rule.name}：{rule.description or ''}" for rule in rules)
+
+    from app.core.prompt import requirement_resplit_prompt
+
+    system, user = requirement_resplit_prompt(
+        module=requirement.module_name or "",
+        title=requirement.title,
+        description=requirement.description or "",
+        rules_text=rules_text,
+        text=chunk.text,
+        prev_tail=getattr(chunk, "prev_tail", ""),
+    )
+    # 缓存键含需求 id + 提示内容指纹：需求内容/原文变化后不得命中旧缓存
+    operation_id = f"requirement_resplit:{requirement_id}:{sha256(user)[:12]}"
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            RequirementExtractionResult,
+            spec_hash=requirement.fingerprint or str(requirement.id),
+            operation_id=operation_id,
+            task_type="requirement_resplit",
+        )
+    except (LLMUnavailableError, LLMGenerationError) as exc:
+        return {"ok": False, "error": f"拆分失败（LLM 不可用）：{exc}", "degraded": True}
+
+    existing_fps = {
+        row.fingerprint
+        for row in db.query(Requirement)
+        .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
+        .all()
+        if row.fingerprint
+    }
+    source_title_norm = fingerprint.normalize_title(requirement.title)
+    candidates = []
+    for item in result.requirements or []:
+        if fingerprint.normalize_title(item.title) == source_title_norm:
+            continue  # 没拆开：与源需求同名
+        fp = _requirement_fp(document.id, item.module_name, item.title)
+        if fp in existing_fps:
+            continue  # 与现存需求指纹冲突：resplit 只允许新建，禁止覆盖存量需求
+        candidates.append(item)
+
+    source_brief = {"id": requirement.id, "title": requirement.title, "chunk_index": chunk.index, "section": chunk.section or ""}
+    downstream = {
+        "rules": len(rules),
+        "testpoints": db.query(TestPoint)
+        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
+        .count(),
+        "cases": 0,
+    }
+    point_ids = [
+        point.id
+        for point in db.query(TestPoint)
+        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
+        .all()
+    ]
+    if point_ids:
+        downstream["cases"] = (
+            db.query(TestCase)
+            .filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None))
+            .count()
+        )
+
+    if len(candidates) < 2:
+        return {"ok": False, "error": RESPLIT_NO_SPLIT_MESSAGE, "candidate_count": len(candidates)}
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "source": source_brief,
+            "downstream": downstream,
+            "candidates": [_resplit_candidate_brief(item, chunk) for item in candidates],
+        }
+
+    # 提交路径：幂等替换上一轮未受保护的子需求
+    prev_children = [
+        row
+        for row in db.query(Requirement)
+        .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
+        .all()
+        if (row.meta or {}).get("split_from") == requirement_id
+    ]
+    protected_prev = [row for row in prev_children if row.locked or row.manual_edited or row.review_status in PROTECTED_STATUSES]
+    if protected_prev:
+        return {
+            "ok": False,
+            "error": "存在已锁定/人工编辑的历史拆分结果，请先处理后再重新拆分",
+        }
+    now = datetime.utcnow()
+    for child in prev_children:
+        child_points = (
+            db.query(TestPoint)
+            .filter(TestPoint.requirement_id == child.id, TestPoint.deleted_at.is_(None))
+            .all()
+        )
+        child_point_ids = [point.id for point in child_points]
+        child_cases = (
+            db.query(TestCase)
+            .filter(TestCase.test_point_id.in_(child_point_ids), TestCase.deleted_at.is_(None)).all()
+            if child_point_ids
+            else []
+        )
+        _soft_delete_requirement_chain(db, child, child_points, child_cases, now)
+
+    stats: dict = {
+        "requirements_inserted": 0,
+        "requirements_updated": 0,
+        "skipped_protected": 0,
+        "needs_review": 0,
+        "evidence": 0,
+        "rules": 0,
+        "rule_evidence": 0,
+        "clarifications": 0,
+    }
+    for item in candidates:
+        _persist_requirement(db, document, version, chunk, item, stats)
+    child_ids = stats.get("_touched_requirement_ids") or []
+    for child_id in child_ids:
+        child = db.get(Requirement, child_id)
+        if child is None:
+            continue
+        meta = dict(child.meta or {})
+        meta["split_from"] = requirement_id
+        child.meta = meta
+        child.review_status = "needs_review"  # 拆分产物必须人工复核
+    if len(child_ids) < 2:
+        db.rollback()
+        return {"ok": False, "error": RESPLIT_NO_SPLIT_MESSAGE, "candidate_count": len(child_ids)}
+
+    requirement.stale = True
+    meta = dict(requirement.meta or {})
+    meta["split_into"] = child_ids
+    requirement.meta = meta
+    staled = _stale_downstream_for_split(db, requirement_id)
+    record_review(
+        db,
+        target_type="requirement",
+        target_id=requirement.id,
+        action="resplit",
+        before={"stale": False},
+        after={"stale": True, "split_into": child_ids, "note": note, "replaced_children": len(prev_children)},
+        reviewer="user",
+        reason=note or f"resplit_into_{len(child_ids)}",
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "dry_run": False,
+        "created": child_ids,
+        "replaced_children": len(prev_children),
+        "staled": staled,
+    }
+
+
+def run_resplit_job(job_id: int, requirement_id: int, note: str = "") -> None:
+    """后台线程执行单需求细拆（1 次 LLM 调用）：进度/心跳/取消写 AiJob，前端轮询。"""
+    from app.core import jobs as job_governance
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        if job_governance.is_cancelled(db, job_id):
+            job_governance.mark_cancelled(db, job_id)
+            return
+        job.progress = 10
+        job.heartbeat_at = datetime.utcnow()
+        job.result = {"stage": "resplitting", "stage_label": "拆分中", "elapsed_ms": 0}
+        db.commit()
+        result = resplit_requirement(db, requirement_id, dry_run=False, note=note)
+        job.result = {
+            **result,
+            "stage": "done",
+            "stage_label": "完成",
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+        job.progress = 100
+        job.status = "succeeded"
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        job = db.get(AiJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            job.error = str(exc)[:500]
+            job.finished_at = datetime.utcnow()
+            db.commit()
+    finally:
+        job_governance.unregister_thread(job_id)
+        db.close()
 
 
 def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None:

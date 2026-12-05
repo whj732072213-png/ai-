@@ -20,7 +20,6 @@ export interface Requirement {
   case_count?: number;
   pending_clarification_count?: number;
   prompt_version?: string;
-  granularity_feedback?: string;
 }
 
 export interface Clarification {
@@ -135,11 +134,32 @@ export function mergeRequirement(id: number, targetId: number) {
   }>;
 }
 
-export function granularityFeedbackRequirement(id: number, feedback: string, note = "") {
-  return http.post(`/requirements/${id}/granularity-feedback`, { feedback, note }) as unknown as Promise<{
-    ok: boolean;
-    feedback: string;
-  }>;
+export interface ResplitCandidate {
+  module_name: string;
+  title: string;
+  description: string;
+  priority: string;
+  reasoning_type: string;
+  evidence: string[];
+  evidence_ok: boolean;
+  rules: number;
+}
+
+export interface ResplitPreview {
+  ok: boolean;
+  error?: string;
+  dry_run?: boolean;
+  source?: { id: number; title: string; chunk_index: number | null; section: string };
+  downstream?: { rules: number; testpoints: number; cases: number };
+  candidates?: ResplitCandidate[];
+}
+
+export function resplitRequirement(id: number, dryRun: boolean, note = "") {
+  return http.post(
+    `/requirements/${id}/resplit`,
+    { dry_run: dryRun, note },
+    { params: { wait: dryRun } },
+  ) as unknown as Promise<ResplitPreview | { job_id: number; status: string; type: string }>;
 }
 
 export function reviewRequirement(id: number) {
