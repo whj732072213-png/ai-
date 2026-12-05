@@ -111,7 +111,7 @@
           <div v-if="ambJob && ambJob.docId === row.id" style="margin-top: 4px">
             <el-progress :percentage="ambJob.progress" :stroke-width="6" />
             <div class="muted">
-              歧义评审：{{ ambJob.chunkDone }}/{{ ambJob.chunkTotal || "?" }} 块 ·
+              歧义评审{{ ambJob.stageLabel ? " · " + ambJob.stageLabel : "" }}{{ ambJob.detail ? " · " + ambJob.detail : "" }} ·
               已用时 {{ formatMs(ambJob.elapsedMs) }} · 预计剩余 {{ formatMs(ambJob.etaMs) }}
               <el-button link type="warning" size="small" @click="cancelAmbJob">取消</el-button>
             </div>
@@ -180,7 +180,7 @@ import {
   listDocumentVersions,
   listProjectDocuments,
   reparseDocument,
-  ambiguityReviewDocument,
+  consistencyReviewDocument,
   uploadDocument,
   type DocumentItem,
 } from "@/api/documents";
@@ -382,6 +382,8 @@ interface AmbJobState {
   progress: number;
   chunkDone: number;
   chunkTotal: number;
+  stageLabel: string;
+  detail: string;
   elapsedMs: number | null;
   etaMs: number | null;
 }
@@ -406,6 +408,8 @@ async function restartAmbJob(oldJobId: number, docId: number) {
       progress: 0,
       chunkDone: 0,
       chunkTotal: 0,
+      stageLabel: "启动中",
+      detail: "",
       elapsedMs: null,
       etaMs: null,
     };
@@ -431,20 +435,33 @@ async function cancelAmbJob() {
 
 /** docs/17 阶段四：歧义评审改为后台任务 + 轮询（长文档 7 块 × 约 50s，同步必超时） */
 async function showAmbiguitySummary(result: Record<string, any>) {
+  // v1.2 阶段 2：一致性分析口径；兼容旧歧义评审响应（无 coverage 时用旧字段）
+  const coverage = result.coverage;
+  if (coverage) {
+    const summary = [
+      `发现 ${result.findings_total || 0} 个问题（确定性 ${result.deterministic || 0} + LLM 确认 ${result.llm_issues || 0} + 低置信待复核 ${
+        result.uncertain || 0
+      }），新增澄清 ${result.inserted || 0} 条`,
+      `覆盖：${coverage.total_requirements} 条需求 → 有事实 ${coverage.with_facts} → 进入候选 ${coverage.requirements_in_candidates}（无候选 ${coverage.requirements_no_candidate}）→ 精审 ${coverage.judged}/${coverage.candidates_total}（待精审 ${coverage.pending}）`,
+      `候选来源：规则 ${coverage.candidate_types?.fact_conflict || 0} / 术语 ${coverage.candidate_types?.term_conflict || 0} / 语义 ${
+        coverage.candidate_types?.semantic || 0
+      }`,
+    ].join("\n");
+    if (result.degraded) {
+      await ElMessageBox.alert(`${summary}\n\n${result.degraded_message || ""}`, "一致性分析完成（降级）", {
+        confirmButtonText: "知道了",
+      });
+    } else {
+      ElMessageBox.alert(summary, "一致性分析完成", { confirmButtonText: "知道了" });
+    }
+    return;
+  }
   const totalRequirements = Number(result.total_requirements || 0);
   const reviewedCount = Number(result.reviewed_count || 0);
-  const failedChunks = Number(result.llm?.failed_chunks || 0);
-  const notReviewed = Math.max(0, totalRequirements - reviewedCount);
-  let partial = `（LLM 已评审 ${reviewedCount}/${totalRequirements} 条需求）`;
-  if (failedChunks > 0) {
-    partial = `（部分完成：${failedChunks} 个分块调用失败，已评审 ${reviewedCount}/${totalRequirements} 条，可重试或人工复核）`;
-  } else if (notReviewed > 0) {
-    partial = `（LLM 已评审 ${reviewedCount}/${totalRequirements} 条；其余 ${notReviewed} 条超出单次上限 400 条，未纳入本次 AI 评审，可人工复核）`;
-  }
   const llmCount = (result.total || 0) - (result.deterministic || 0);
   const summary = `发现 ${result.total || 0} 个问题（确定性 ${result.deterministic || 0} + LLM ${llmCount}），新增澄清 ${
     result.inserted || 0
-  } 条${partial}`;
+  } 条（LLM 已评审 ${reviewedCount}/${totalRequirements} 条需求）`;
   if (result.degraded) {
     await ElMessageBox.alert(`${summary}\n\n${result.degraded_message || ""}`, "歧义评审完成（降级）", {
       confirmButtonText: "知道了",
@@ -466,8 +483,14 @@ async function pollAmbJob() {
       failures = 0;
       const result: Record<string, any> = job.result || {};
       ambJob.value.progress = job.progress ?? 0;
-      ambJob.value.chunkDone = Number(result.chunk_done ?? 0);
-      ambJob.value.chunkTotal = Number(result.chunk_total ?? 0);
+      ambJob.value.chunkDone = Number(result.chunk_done ?? result.done ?? 0);
+      ambJob.value.chunkTotal = Number(result.chunk_total ?? result.total ?? 0);
+      ambJob.value.stageLabel = result.stage_label || "";
+      ambJob.value.detail = result.stage === "judging"
+        ? `精审候选 ${result.done ?? 0}/${result.total ?? 0}`
+        : result.stage === "extracting_facts"
+          ? `事实抽取 ${result.processed ?? 0}/${result.total ?? 0} 条需求`
+          : "";
       ambJob.value.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
       ambJob.value.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
       if (job.status === "running" && job.is_stalled) {
@@ -524,7 +547,7 @@ async function ambiguityReview(row: DocumentItem) {
     return;
   }
   try {
-    const started = await ambiguityReviewDocument(row.id);
+    const started = await consistencyReviewDocument(row.id);
     if (!started?.job_id) {
       ElMessage.error("未获取到评审任务编号");
       return;
@@ -535,6 +558,8 @@ async function ambiguityReview(row: DocumentItem) {
       progress: 0,
       chunkDone: 0,
       chunkTotal: 0,
+      stageLabel: "启动中",
+      detail: "",
       elapsedMs: null,
       etaMs: null,
     };

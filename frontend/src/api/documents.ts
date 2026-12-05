@@ -74,6 +74,13 @@ export function ambiguityReviewDocument(documentId: number, wait = false) {
   }) as unknown as Promise<{ job_id: number; status: string; type: string; reused?: boolean }>;
 }
 
+/** v1.2 阶段 2：需求一致性分析（Fact→候选召回→LLM 精审→归并），默认后台任务，用 getJob 轮询 */
+export function consistencyReviewDocument(documentId: number, wait = false, useLlm = true) {
+  return http.post(`/documents/${documentId}/consistency-review`, null, {
+    params: { wait, use_llm: useLlm },
+  }) as unknown as Promise<{ job_id: number; status: string; type: string; reused?: boolean }>;
+}
+
 export function generateApiPoints(
   documentId: number,
   useSchemathesis = true,

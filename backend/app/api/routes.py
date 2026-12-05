@@ -11,6 +11,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.ai import config_service as ai_config
+from app.consistency import service as consistency_service
 from app.casegen import excel_export
 from app.casegen import functional as functional_casegen
 from app.casegen import service as casegen_service
@@ -1455,6 +1456,13 @@ def _spawn_runner(job: AiJob) -> None:
         job_governance.start_background_thread(
             job, ambiguity_detector.run_ambiguity_review_job, (job.id, params.get("document_id"))
         )
+    elif job_type == "consistency_review":
+        job_governance.start_background_thread(
+            job,
+            consistency_service.run_consistency_job,
+            (job.id, params.get("document_id")),
+            {"use_llm": params.get("use_llm", True)},
+        )
     else:
         raise ValueError(f"unsupported background job type: {job_type}")
 
@@ -2195,6 +2203,34 @@ def review_document_ambiguity_endpoint(document_id: int, wait: bool = False, db:
         return {"job_id": job.id, "status": "running", "type": "ambiguity_review", "reused": True}
     _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "type": "ambiguity_review"}
+
+
+@router.post("/documents/{document_id}/consistency-review")
+def consistency_review_endpoint(document_id: int, wait: bool = False, use_llm: bool = True, db: Session = Depends(get_db)):
+    """v1.2 阶段 2：需求一致性分析（Fact 抽取→候选召回→LLM 精审→归并→Clarification）。
+
+    全部需求进入候选发现（无 400 上限）；覆盖口径区分「无候选/待精审/精审完成/失败」。
+    默认异步：返回 job_id，用 `GET /api/jobs/{id}` 轮询（stage/stage_label/coverage）；
+    `wait=true` 同步返回完整结果。旧 `/ambiguity-review` 保留兼容（同一 Clarification 幂等去重，不重复）。
+    """
+    document = _document_or_404(db, document_id)
+    if wait:
+        return consistency_service.run_consistency(db, document, use_llm=use_llm)
+    _ensure_job_capacity(db)
+    params = {"document_id": document.id, "use_llm": use_llm}
+    job, created = job_governance.create_job(
+        db,
+        job_type="consistency_review",
+        params=params,
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=f"{(document.content_hash or f'doc:{document.id}')}:consistency",
+        prompt_version=get_prompt_version(),
+    )
+    if not created:
+        return {"job_id": job.id, "status": "running", "type": "consistency_review", "reused": True}
+    _spawn_runner(job)
+    return {"job_id": job.id, "status": "running", "type": "consistency_review"}
 
 
 @router.get("/requirements/{requirement_id}")

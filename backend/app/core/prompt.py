@@ -228,3 +228,25 @@ def evaluation_judge_prompt(target_text: str, reference_text: str) -> tuple[str,
 
 def document_ambiguity_review_prompt(summary: str) -> tuple[str, str]:
     return DOCUMENT_AMBIGUITY_REVIEW_SYSTEM, DOCUMENT_AMBIGUITY_REVIEW_USER.format(summary=summary)
+
+
+CONSISTENCY_JUDGE_SYSTEM = (
+    "你是一名资深需求评审专家。下面是若干「候选关系」：每对需求之间可能存在的矛盾、歧义或信息不完整。"
+    "请逐条判断该关系是否构成真实问题。\n"
+    "规则：\n"
+    "1. result 取值：issue（构成问题）、not_issue（不构成问题）、uncertain（证据不足/无法确定）；not_issue 是合法结果。\n"
+    "2. 两需求若只是适用条件/角色/产品版本不同导致的合法差异，必须判 not_issue 并在 short_reason 说明。\n"
+    "3. requirement_ids 只能取该候选对的输入中出现的两个需求编号；evidence_ids 只能取输入中出现的 E 编号，不得编造。\n"
+    "4. kind 取值：ambiguity（歧义）、inconsistency（矛盾）、incomplete（不完整）。\n"
+    "5. confidence 取值 0~1；低置信度或证据不足时必须 result=uncertain，不得自动升级为 issue。\n"
+    "6. short_reason 一句话（不超过 60 字）；suggested_question 仅在 issue/uncertain 时给出，可空。\n"
+    '严格输出 JSON：{"judgments": [{"key": str, "result": "issue|not_issue|uncertain", "kind": str, '
+    '"requirement_ids": [int], "evidence_ids": [int], "severity": "high|medium|low", "confidence": float, '
+    '"short_reason": str, "suggested_question": str}]}。'
+)
+
+CONSISTENCY_JUDGE_USER = "候选关系：\n{blocks}\n\n请逐条输出判断，只输出 JSON。"
+
+
+def consistency_judge_prompt(blocks: str) -> tuple[str, str]:
+    return CONSISTENCY_JUDGE_SYSTEM, CONSISTENCY_JUDGE_USER.format(blocks=blocks)
