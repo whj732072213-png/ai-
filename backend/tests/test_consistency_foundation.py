@@ -166,3 +166,37 @@ def test_facts_replace_keeps_count_stable_on_rerun():
     assert first == second
     assert db.query(Fact).filter(Fact.requirement_id == requirement.id).count() == first
     db.close()
+
+
+def test_facts_no_context_no_crash():
+    """无中文上下文的数值（field=None）不崩溃、事实仍落库（值+单位保留）。"""
+    db = _session_factory()()
+    requirement = _mk_requirement(db, 1, description="12345天")
+    inserted = fact_engine.extract_facts(db, requirement)
+    assert inserted >= 1
+    facts = db.query(Fact).filter(Fact.requirement_id == requirement.id).all()
+    assert any(f.value == "12345.0" and f.unit == "天" for f in facts)
+    db.close()
+
+
+def test_facts_extract_from_business_rules():
+    """业务规则里的数值口径也进事实（rule_id 与业务实体=规则名落库）。"""
+    from app.models import BusinessRule
+
+    db = _session_factory()()
+    requirement = _mk_requirement(db, 1, description="提现流程描述")
+    rule = BusinessRule(
+        project_id=1, requirement_id=requirement.id, name="提现限额",
+        description="单笔提现金额不超过20000元，每日累计不超过50000元",
+        is_explicit=True, fingerprint="fp-rule-1",
+    )
+    db.add(rule)
+    db.commit()
+    inserted = fact_engine.extract_facts(db, requirement, rules=[rule])
+    facts = db.query(Fact).filter(Fact.requirement_id == requirement.id).all()
+    assert inserted >= 2
+    rule_facts = [f for f in facts if f.rule_id == rule.id]
+    assert len(rule_facts) >= 2
+    assert all(f.business_entity == "提现限额" for f in rule_facts)
+    assert any(f.value == "20000.0" and f.unit == "元" for f in rule_facts)
+    db.close()

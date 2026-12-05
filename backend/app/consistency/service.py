@@ -16,7 +16,7 @@ from app.consistency import facts as fact_engine
 from app.consistency import judge as judge_engine
 from app.consistency import merge as merge_engine
 from app.core import jobs as job_governance
-from app.models import AiJob, Document, Requirement
+from app.models import AiJob, BusinessRule, Document, Requirement
 from app.requirement import ambiguity as ambiguity_detector
 
 STAGE_LABELS = {
@@ -48,10 +48,17 @@ def run_consistency(db: Session, document: Document, *, use_llm: bool = True, pr
     inserted_det = ambiguity_detector._persist_findings(db, requirements, det)
     db.commit()
 
-    # 2) Fact 抽取（全量需求，无上限）
+    # 2) Fact 抽取（全量需求，无上限；输入含业务规则，规则命中的事实记录 rule_id/业务实体）
+    rules_by_req: dict[int, list] = {}
+    for rule in (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id.in_([r.id for r in requirements]), BusinessRule.stale.is_(False))
+        .all()
+    ):
+        rules_by_req.setdefault(rule.requirement_id, []).append(rule)
     facts_stats = {"processed": 0, "extracted": 0}
     for index, requirement in enumerate(requirements):
-        facts_stats["extracted"] += fact_engine.extract_facts(db, requirement)
+        facts_stats["extracted"] += fact_engine.extract_facts(db, requirement, rules=rules_by_req.get(requirement.id, []))
         facts_stats["processed"] += 1
         if (index + 1) % 100 == 0 or index + 1 == total:
             db.flush()
