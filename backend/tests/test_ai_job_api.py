@@ -111,6 +111,7 @@ def test_point_generation_async_returns_running_job(monkeypatch):
             pass
 
     monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+    monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.update(target=target, args=args, kwargs=kwargs or {}))
     response = client.post(
         "/api/testpoints/generate",
         json={"document_id": document_id, "use_schemathesis": False, "use_llm": False, "wait": False},
@@ -148,6 +149,7 @@ def test_case_generation_async_returns_running_job(monkeypatch):
             pass
 
     monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+    monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.update(target=target, args=args, kwargs=kwargs or {}))
     response = client.post(
         "/api/testcases/generate",
         json={"document_id": document_id, "use_llm": False, "wait": False},
@@ -180,6 +182,7 @@ def test_document_points_and_cases_async(monkeypatch):
             pass
 
     monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+    monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.append((target, args, kwargs or {})))
     points = client.post(
         f"/api/documents/{document_id}/points",
         json={"use_schemathesis": False, "use_llm": False, "wait": False},

@@ -135,6 +135,7 @@ def test_bulk_generate_async_returns_running_job(monkeypatch):
             pass
 
     monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+    monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.update(target=target, args=args))
     response = client.post(
         "/api/requirements/testpoints/generate-bulk",
         json={"requirement_ids": [r1], "wait": False},
@@ -166,6 +167,7 @@ def test_generate_single_async_returns_running_job(monkeypatch):
             pass
 
     monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+    monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.update(target=target, args=args))
     response = client.post(f"/api/requirements/{r1}/testpoints/generate", json={"wait": False})
     assert response.status_code == 200
     body = response.json()

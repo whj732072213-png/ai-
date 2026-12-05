@@ -429,6 +429,7 @@ def test_async_generate_cases_returns_running_job(monkeypatch):
                 pass
 
         monkeypatch.setattr("app.api.routes.threading.Thread", DummyThread)
+        monkeypatch.setattr("app.core.jobs.start_background_thread", lambda job, target, args=(), kwargs=None: captured.update(target=target, args=args))
         response = test_client.post("/api/testpoints/generate-cases", json={"test_point_ids": [point_id]})
         assert response.status_code == 200
         body = response.json()

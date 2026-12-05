@@ -5,6 +5,7 @@ from typing import Type, TypeVar
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
+from app.core import jobs as job_governance
 from app.core.cache import build_llm_cache_key, get_cached, invalidate_cached, set_cached, sha256
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -101,7 +102,9 @@ def embed_texts(texts: list[str], model: str | None = None) -> list[list[float]]
         raise LLMUnavailableError("Embedding 模型未配置")
     client = _client(config)
     try:
-        response = client.embeddings.create(model=embedding_model, input=texts)
+        # v1.2 T1-6：全局 LLM 调用闸（跨任务信号量）
+        with job_governance.llm_slot():
+            response = client.embeddings.create(model=embedding_model, input=texts)
     except Exception as exc:  # noqa: BLE001
         if _is_retryable(exc):
             raise LLMGenerationError(f"Embedding 调用失败：{_scrub(str(exc), config['api_key'])}") from exc
@@ -211,7 +214,8 @@ def call_structured(
     for attempt in range(attempts):
         started = time.time()
         try:
-            resp = client.chat.completions.create(**create_kwargs)
+            with job_governance.llm_slot():
+                resp = client.chat.completions.create(**create_kwargs)
         except Exception as exc:  # noqa: BLE001
             # 网络/鉴权/限流等异常必须收敛为 LLMGenerationError，
             # 否则调用方（非 LLMUnavailable/Generation 之外的异常）无法优雅降级到规则路径。
@@ -292,20 +296,21 @@ def call_vision(prompt: str, image_bytes: bytes, mime: str = "image/png", *, max
     client = _client(config)
     data_uri = f"data:{mime};base64," + base64.b64encode(image_bytes).decode("ascii")
     try:
-        resp = client.chat.completions.create(
-            model=config["model"],
-            temperature=0,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": data_uri}},
-                    ],
-                }
-            ],
-            max_tokens=max_tokens,
-        )
+        with job_governance.llm_slot():
+            resp = client.chat.completions.create(
+                model=config["model"],
+                temperature=0,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": data_uri}},
+                        ],
+                    }
+                ],
+                max_tokens=max_tokens,
+            )
     except Exception as exc:  # noqa: BLE001
         raise LLMGenerationError(
             f"视觉模型调用失败：{type(exc).__name__}",

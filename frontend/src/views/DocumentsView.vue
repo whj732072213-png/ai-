@@ -113,6 +113,7 @@
             <div class="muted">
               歧义评审：{{ ambJob.chunkDone }}/{{ ambJob.chunkTotal || "?" }} 块 ·
               已用时 {{ formatMs(ambJob.elapsedMs) }} · 预计剩余 {{ formatMs(ambJob.etaMs) }}
+              <el-button link type="warning" size="small" @click="cancelAmbJob">取消</el-button>
             </div>
           </div>
           <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
@@ -120,6 +121,7 @@
             <div class="muted">
               {{ genJob.kind === "points" ? "测试点生成" : "用例生成" }}：{{ genJob.done }}/{{ genJob.total }} ·
               已用时 {{ formatMs(genJob.elapsedMs) }} · 预计剩余 {{ formatMs(genJob.etaMs) }}
+              <el-button link type="warning" size="small" @click="cancelGenJob">取消</el-button>
             </div>
           </div>
         </template>
@@ -183,7 +185,7 @@ import {
   type DocumentItem,
 } from "@/api/documents";
 import { listProjects, type Project } from "@/api/projects";
-import { getJob } from "@/api/jobs";
+import { cancelJob, getJob, retryJob } from "@/api/jobs";
 import { formatDateTime } from "@/utils/datetime";
 import { docTypeLabel } from "@/utils/labels";
 
@@ -394,6 +396,39 @@ function stopAmbPolling() {
   }
 }
 
+/** v1.2 T1-4：重试歧义评审终态任务 */
+async function restartAmbJob(oldJobId: number, docId: number) {
+  try {
+    const retried = await retryJob(oldJobId);
+    ambJob.value = {
+      docId,
+      jobId: retried.job_id,
+      progress: 0,
+      chunkDone: 0,
+      chunkTotal: 0,
+      elapsedMs: null,
+      etaMs: null,
+    };
+    await pollAmbJob();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+/** v1.2 T1-4：请求取消歧义评审任务（协作式，块边界生效） */
+async function cancelAmbJob() {
+  if (!ambJob.value) return;
+  const jobId = ambJob.value.jobId;
+  try {
+    await cancelJob(jobId);
+  } catch {
+    return;
+  }
+  stopAmbPolling();
+  ambJob.value = null;
+  ElMessage.info("已请求取消歧义评审任务，将在当前块结束后生效");
+}
+
 /** docs/17 阶段四：歧义评审改为后台任务 + 轮询（长文档 7 块 × 约 50s，同步必超时） */
 async function showAmbiguitySummary(result: Record<string, any>) {
   const totalRequirements = Number(result.total_requirements || 0);
@@ -437,15 +472,37 @@ async function pollAmbJob() {
       ambJob.value.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
       if (job.status === "running" && job.is_stalled) {
         stopAmbPolling();
+        const oldJobId = ambJob.value.jobId;
+        const docId = ambJob.value.docId;
         ambJob.value = null;
-        ElMessage.error("歧义评审任务已中断（后台进程可能已重启或平台被关闭），请重新发起");
+        try {
+          await ElMessageBox.confirm(
+            "歧义评审任务已中断（后台进程可能已重启或平台被关闭）。是否重试？",
+            "任务已中断",
+            { type: "warning", confirmButtonText: "重试", cancelButtonText: "关闭" },
+          );
+        } catch {
+          return;
+        }
+        await restartAmbJob(oldJobId, docId);
         return;
       }
       if (job.status === "succeeded" || job.status === "failed") {
         stopAmbPolling();
+        const oldJobId = ambJob.value.jobId;
+        const docId = ambJob.value.docId;
         ambJob.value = null;
         if (job.status === "failed") {
-          ElMessage.error(`歧义评审失败：${job.error || "未知错误"}`);
+          try {
+            await ElMessageBox.confirm(`歧义评审失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
+              type: "warning",
+              confirmButtonText: "重试",
+              cancelButtonText: "关闭",
+            });
+          } catch {
+            return;
+          }
+          await restartAmbJob(oldJobId, docId);
           return;
         }
         await showAmbiguitySummary(result);
@@ -534,6 +591,41 @@ function stopGenPolling() {
   }
 }
 
+/** v1.2 T1-4：重试终态任务（同参数新任务，retry_count+1 幂等） */
+async function restartGenJob(oldJobId: number, kind: "points" | "cases", docId: number) {
+  try {
+    const retried = await retryJob(oldJobId);
+    genJob.value = {
+      docId,
+      kind,
+      jobId: retried.job_id,
+      progress: 0,
+      done: 0,
+      total: 0,
+      elapsedMs: null,
+      etaMs: null,
+      status: "running",
+    };
+    await pollGenJob();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+/** v1.2 T1-4：请求取消生成任务（协作式） */
+async function cancelGenJob() {
+  if (!genJob.value) return;
+  const jobId = genJob.value.jobId;
+  try {
+    await cancelJob(jobId);
+  } catch {
+    return;
+  }
+  stopGenPolling();
+  genJob.value = null;
+  ElMessage.info("已请求取消生成任务，将在当前步骤结束后生效");
+}
+
 async function pollGenJob() {
   if (!genJob.value) return;
   const jobId = genJob.value.jobId;
@@ -553,8 +645,20 @@ async function pollGenJob() {
       genJob.value.status = job.status;
       if (job.status === "running" && job.is_stalled) {
         stopGenPolling();
+        const oldJobId = genJob.value.jobId;
+        const kind = genJob.value.kind;
+        const docId = genJob.value.docId;
         genJob.value = null;
-        ElMessage.error("生成任务已中断（后台进程可能已重启或平台被关闭），请重新生成");
+        try {
+          await ElMessageBox.confirm(
+            "生成任务已中断（后台进程可能已重启或平台被关闭）。是否重试？",
+            "任务已中断",
+            { type: "warning", confirmButtonText: "重试", cancelButtonText: "关闭" },
+          );
+        } catch {
+          return;
+        }
+        await restartGenJob(oldJobId, kind, docId);
         return;
       }
       if (job.status === "succeeded" || job.status === "partial_succeeded" || job.status === "failed") {
@@ -563,7 +667,16 @@ async function pollGenJob() {
         const docId = genJob.value.docId;
         genJob.value = null;
         if (job.status === "failed") {
-          ElMessage.error(`生成失败：${job.error || "未知错误"}`);
+          try {
+            await ElMessageBox.confirm(`生成失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
+              type: "warning",
+              confirmButtonText: "重试",
+              cancelButtonText: "关闭",
+            });
+          } catch {
+            return;
+          }
+          await restartGenJob(jobId, kind, docId);
           return;
         }
         const stats: any = result;

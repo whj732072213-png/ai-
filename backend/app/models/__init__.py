@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -275,6 +275,21 @@ class GenerationBatch(Base):
 
 class AiJob(Base):
     __tablename__ = "ai_job"
+    # v1.2 0017：幂等唯一约束只覆盖「活跃且指纹非空」行（终态任务不阻塞再次运行）；
+    # 与迁移 0017 同步维护（测试环境用 create_all 建表，需元数据一致）
+    __table_args__ = (
+        Index("ix_ai_job_resource", "resource_type", "resource_id"),
+        Index(
+            "uq_ai_job_idempotency",
+            "type",
+            "resource_type",
+            "resource_id",
+            "input_fingerprint",
+            "retry_count",
+            unique=True,
+            sqlite_where=text("input_fingerprint IS NOT NULL AND status IN ('queued','running','pending')"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     type: Mapped[str] = mapped_column(String(32), index=True)
@@ -287,6 +302,21 @@ class AiJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # v1.2 阶段 1 T1-2：任务治理扩展（全可空，存量 NULL 兼容；docs/plans/21 §9）
+    resource_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resource_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    input_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    config_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    retry_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_retries: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    current_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    progress_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    progress_completed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    progress_failed: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class AnalysisChunkCheckpoint(Base):

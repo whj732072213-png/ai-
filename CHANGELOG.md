@@ -4,6 +4,27 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-05 深夜 · v1.2 阶段 1：后台任务基础治理
+
+**新增**
+- `backend/app/core/jobs.py`：任务治理单一事实来源——状态映射（`status_norm`，旧值兼容并存）、幂等创建 `create_job`、线程注册、协作取消、全局 LLM 信号量。
+- `POST /api/jobs/{job_id}/cancel`（协作式取消：块/条目边界生效，任务落 `cancelled`）与 `POST /api/jobs/{job_id}/retry`（终态任务重试，retry_count+1 参与幂等键；stalled 僵尸先落 failed；达上限 409）。
+- 六个生成/评审创建点接入幂等防重（point_gen/case_gen/functional_case/requirement_testpoint/bulk/ambiguity_review）：并发重复创建由 DB 唯一约束兜底并复用既有任务。
+- 前端：工作台运行中任务卡「取消」；文档中心生成/歧义评审进度条「取消」+ 失败/中断弹窗一键「重试」（自动续轮询新任务）。
+
+**修改**
+- 全部任务类型接入 `heartbeat_at` 心跳；`POST /jobs/recover` 扩展到全部 AiJob 类型（原先只处理需求分析）；执行域 15 分钟僵尸兜底扩展到详情接口。
+- 全局 LLM 信号量（`ATP_LLM_GLOBAL_CONCURRENCY`，默认 8）与后台任务并发上限（`ATP_BACKGROUND_JOB_MAX_CONCURRENCY`，默认 6，超限 429）；`ATP_JOB_MAX_RETRIES`（默认 2）。
+- 用例生成读事务在进入 LLM 循环前提交（不在未提交事务期间等待模型响应）。
+- `GET /jobs*` 响应新增 `status_norm/stage/retry_count/error_code/heartbeat_at/cancel_requested_at`（旧 `status` 原样保留）。
+
+**数据变更**
+- 迁移 **0017**：`ai_job` 加 14 个可空治理列 + 幂等唯一部分索引（只覆盖活跃且指纹非空行，终态任务不阻塞再次运行）；可 downgrade；生产库已升级，副本往返验证数据不丢。
+
+**兼容性说明**：新增端点与响应字段全部为加性；旧 `status` 值（succeeded/partial_succeeded）原样保留；任务创建行为不变（仍创建即 running）。pytest **608 passed**（+14 治理测试）；前端 build 通过。遗留：单任务 Token 预算（阶段 2）、executions 并发闸（阶段 5）。
+
+---
+
 ## 2026-12-05 晚 · v1.2 首轮只读审计与实施拆解（零代码改动）
 
 **文档**

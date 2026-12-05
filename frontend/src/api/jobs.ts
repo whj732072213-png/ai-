@@ -21,3 +21,18 @@ export function getJob(id: number) {
 export function listJobs(limit = 20) {
   return http.get("/jobs", { params: { limit } }) as unknown as Promise<Job[]>;
 }
+
+/** v1.2 T1-4：请求取消运行中任务（协作式，runner 在块/条目边界响应） */
+export function cancelJob(id: number) {
+  return http.post(`/jobs/${id}/cancel`) as unknown as Promise<Job>;
+}
+
+/** v1.2 T1-4：重试终态任务（返回新任务 job_id） */
+export function retryJob(id: number) {
+  return http.post(`/jobs/${id}/retry`) as unknown as Promise<{
+    job_id: number;
+    status: string;
+    retry_of: number;
+    reused?: boolean;
+  }>;
+}

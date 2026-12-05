@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
+from app.core import jobs as job_governance
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import get_prompt_version, requirement_testpoint_prompt
@@ -506,18 +507,26 @@ def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
         job = db.get(AiJob, job_id)
         if job is None:
             return
+        if job_governance.is_cancelled(db, job_id):
+            job_governance.mark_cancelled(db, job_id)
+            return
         job.progress = 5
+        job.heartbeat_at = datetime.utcnow()
         job.result = {"stage": "generating", "done": 0, "total": 1, "elapsed_ms": 0, "eta_ms": None}
         db.commit()
         stats = regenerate_for_requirement(db, requirement_id)
         job.status = "succeeded"
         job.progress = 100
+        job.heartbeat_at = datetime.utcnow()
         elapsed_ms = int((time.monotonic() - started) * 1000)
         result = dict(stats)
         result.update({"stage": "done", "done": 1, "total": 1, "elapsed_ms": elapsed_ms, "eta_ms": 0})
         job.result = result
         job.finished_at = datetime.utcnow()
         db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         if job is not None:
@@ -528,4 +537,5 @@ def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
                 job.finished_at = datetime.utcnow()
                 db.commit()
     finally:
+        job_governance.unregister_thread(job_id)
         db.close()

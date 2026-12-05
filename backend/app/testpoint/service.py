@@ -6,6 +6,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
+from app.core import jobs as job_governance
 from app.core.eta import estimate_eta
 from app.core.fingerprint import canonical as _canonical
 from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
@@ -325,7 +326,11 @@ def run_generation_job(
         total = len(apis)
 
         def progress(done: int, phase_total: int) -> None:
+            # v1.2 T1-4/T1-5：协作式取消（条目边界检查）+ 独立心跳
+            if job_governance.is_cancelled(db, job_id):
+                raise job_governance.JobCancelled(f"job {job_id} cancelled")
             elapsed_ms = int((time.monotonic() - started) * 1000)
+            job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
             job.result = {
                 "stage": "generating",
@@ -358,6 +363,9 @@ def run_generation_job(
         result["eta_ms"] = 0
         job.result = result
         db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         if job is not None:
@@ -368,4 +376,5 @@ def run_generation_job(
                 job.finished_at = datetime.utcnow()
                 db.commit()
     finally:
+        job_governance.unregister_thread(job_id)
         db.close()

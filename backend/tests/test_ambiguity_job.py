@@ -208,7 +208,12 @@ def test_ambiguity_review_endpoint_defaults_to_async_job(monkeypatch):
         captured.append(thread)
         return thread
 
-    monkeypatch.setattr("app.api.routes.threading.Thread", fake_thread)
+    started: list[tuple] = []
+
+    def fake_start(job, target, args=(), kwargs=None):
+        started.append((job.id, target, args))
+
+    monkeypatch.setattr("app.core.jobs.start_background_thread", fake_start)
     try:
         response = client.post(f"/api/documents/{document_id}/ambiguity-review")
         assert response.status_code == 200
@@ -216,9 +221,10 @@ def test_ambiguity_review_endpoint_defaults_to_async_job(monkeypatch):
         assert body["status"] == "running"
         assert body["type"] == "ambiguity_review"
         assert isinstance(body["job_id"], int)
-        assert captured and captured[0].target is ambiguity.run_ambiguity_review_job
-        assert captured[0].args == (body["job_id"], document_id)
-        assert captured[0].started is True
+        assert len(started) == 1
+        assert started[0][0] == body["job_id"]
+        assert started[0][1] is ambiguity.run_ambiguity_review_job
+        assert started[0][2] == (body["job_id"], document_id)
 
         job = client.get(f"/api/jobs/{body['job_id']}").json()
         assert job["type"] == "ambiguity_review"
@@ -227,7 +233,7 @@ def test_ambiguity_review_endpoint_defaults_to_async_job(monkeypatch):
         again = client.post(f"/api/documents/{document_id}/ambiguity-review").json()
         assert again["job_id"] == body["job_id"]
         assert again["reused"] is True
-        assert len(captured) == 1, "已有运行中任务时不得重复起线程/重复计费"
+        assert len(started) == 1, "已有运行中任务时不得重复起线程/重复计费"
     finally:
         app.dependency_overrides.clear()
 

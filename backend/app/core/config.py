@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     analyze_concurrency: int = 4
     # 文档歧义评审分块 LLM 并发（docs/plans/17 阶段四：400 条需求 = 7 块，串行约 6 分钟会超过前端 120s 超时）
     ambiguity_llm_concurrency: int = 4
+    # v1.2 阶段 1 T1-6：后台任务治理并发闸（进程内；默认值待基准测试校准）
+    background_job_max_concurrency: int = 6   # 同时 running 的后台 AiJob 上限
+    llm_global_concurrency: int = 8           # 跨任务全局 LLM 调用信号量
+    job_max_retries: int = 2                  # 任务级最大重试次数（幂等创建 retry_count 上限依据）
     # docs/plans/16 Q3：全局大纲确定性注入（默认关；开启后抽取 user 提示追加章节树+术语表，仅作上下文）
     analysis_outline_enabled: bool = False
     analysis_outline_max_chars: int = 800

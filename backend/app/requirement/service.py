@@ -69,26 +69,21 @@ def clarification_reason_text(reason: str | None, kind: str | None = None) -> st
     return "疑似与其他需求重复" if kind == "duplicate" else "需要人工确认"
 
 
-# 进程内活跃分析线程注册表：用于区分「真僵尸（进程重启）」与「慢块仍在跑」，
-# 避免心跳阈值小于单块 LLM 最坏耗时时把正在运行的任务误判为中断而重复起线程。
-_ACTIVE_THREADS: dict[int, threading.Thread] = {}
-_ACTIVE_THREADS_LOCK = threading.Lock()
+# 进程内活跃线程注册表（v1.2 阶段 1 起收敛到 app.core.jobs，本模块保留同名函数供旧调用点使用）：
+# 用于区分「真僵尸（进程重启）」与「慢块仍在跑」，避免心跳阈值小于单块 LLM 最坏耗时时误判。
+from app.core import jobs as job_governance
 
 
 def register_analysis_thread(job_id: int, thread: threading.Thread) -> None:
-    with _ACTIVE_THREADS_LOCK:
-        _ACTIVE_THREADS[job_id] = thread
+    job_governance.register_thread(job_id, thread)
 
 
 def unregister_analysis_thread(job_id: int) -> None:
-    with _ACTIVE_THREADS_LOCK:
-        _ACTIVE_THREADS.pop(job_id, None)
+    job_governance.unregister_thread(job_id)
 
 
 def analysis_thread_alive(job_id: int) -> bool:
-    with _ACTIVE_THREADS_LOCK:
-        thread = _ACTIVE_THREADS.get(job_id)
-    return thread is not None and thread.is_alive()
+    return job_governance.thread_alive(job_id)
 
 
 def _normalize(text: str) -> str:
@@ -371,6 +366,7 @@ def analyze_document(
         eta_ms = _estimate_eta(elapsed_ms, done if stage == "extracting" else 0, phase_total, stage)
         if job is not None:
             job.updated_at = datetime.utcnow()
+            job.heartbeat_at = datetime.utcnow()  # v1.2 T1-5：独立心跳列，stall 判定优先用它
             if stage == "extracting":
                 pct = int(done * 85 / max(1, phase_total))
             else:
@@ -684,12 +680,15 @@ def run_analysis_job(job_id: int, document_id: int, retry_chunk_indexes: list[in
 
 
 def recover_stalled_jobs(db: Session, *, document_id: int | None = None) -> dict:
-    """把停滞（心跳超时）的 running 分析任务标记为 failed，使其可重新分析。"""
+    """把停滞（心跳超时）的 running 后台任务标记为 failed（v1.2 T1-5：全类型）。
+
+    心跳优先 heartbeat_at（缺失回退 updated_at/created_at）；本进程线程仍存活的不动。
+    """
     now = datetime.utcnow()
     cutoff = now - timedelta(seconds=settings.analysis_stall_seconds)
     jobs = (
         db.query(AiJob)
-        .filter(AiJob.type == "requirement_analysis", AiJob.status == "running")
+        .filter(AiJob.status == "running")
         .order_by(AiJob.id.desc())
         .all()
     )
@@ -700,11 +699,12 @@ def recover_stalled_jobs(db: Session, *, document_id: int | None = None) -> dict
         # 线程仍存活说明只是某个慢块暂时没有心跳，不能当僵尸清理
         if analysis_thread_alive(job.id):
             continue
-        last = job.updated_at or job.created_at
+        last = job.heartbeat_at or job.updated_at or job.created_at
         if last is not None and last >= cutoff:
             continue
         job.status = "failed"
-        job.error = "分析中断（进程重启或平台关闭）"
+        job.error_code = "stalled"
+        job.error = "任务中断（进程重启或平台关闭）"
         job.finished_at = now
         recovered.append(job.id)
     if recovered:

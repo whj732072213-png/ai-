@@ -1,3 +1,4 @@
+import json
 import threading
 from collections import Counter
 from datetime import datetime, timedelta
@@ -17,8 +18,10 @@ from app.casegen.exporter import export_pytest
 from app.casegen.service import generate_cases_and_store
 from app.evaluation import service as evaluation_service
 from app.evaluation.schemas import EvaluationDatasetIn, EvaluationReviewIn, EvaluationRunIn
+from app.core import jobs as job_governance
 from app.core import settings_store
 from app.core.audit import record as record_review
+from app.core.cache import sha256
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.prompt import get_prompt_version
@@ -359,27 +362,20 @@ def gen_points(document_id: int, payload: GenPointsIn, db: Session = Depends(get
             method=payload.method,
             limit=payload.limit,
         )
-    job = AiJob(
-        type="point_gen",
-        status="running",
-        params=payload.model_dump(),
+    _ensure_job_capacity(db)
+    params = {**payload.model_dump(), "document_id": document.id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="point_gen",
+        params=params,
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    threading.Thread(
-        target=testpoint_service.run_generation_job,
-        args=(job.id, document.id),
-        kwargs={
-            "use_schemathesis": payload.use_schemathesis,
-            "use_llm": payload.use_llm,
-            "prefix": payload.prefix,
-            "method": payload.method,
-            "limit": payload.limit,
-        },
-        daemon=True,
-    ).start()
+    if not created:
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
+    _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "stats": {}}
 
 
@@ -396,26 +392,20 @@ def gen_cases(document_id: int, payload: GenCasesIn, db: Session = Depends(get_d
             method=payload.method,
             limit=payload.limit,
         )
-    job = AiJob(
-        type="case_gen",
-        status="running",
-        params=payload.model_dump(),
+    _ensure_job_capacity(db)
+    params = {**payload.model_dump(), "document_id": document.id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="case_gen",
+        params=params,
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    threading.Thread(
-        target=casegen_service.run_generation_job,
-        args=(job.id, document.id),
-        kwargs={
-            "use_llm": payload.use_llm,
-            "prefix": payload.prefix,
-            "method": payload.method,
-            "limit": payload.limit,
-        },
-        daemon=True,
-    ).start()
+    if not created:
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
+    _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "stats": {}}
 
 
@@ -553,10 +543,11 @@ def list_environments(db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/executions")
-def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)):
-    page, size = _paginate(page, size)
-    # 僵尸执行兜底：后台线程丢失（平台重启/被关闭）后 running 永不收敛，读取时标记失败
+def _fixup_stale_executions(db: Session) -> None:
+    """僵尸执行兜底：后台线程丢失（平台重启/被关闭）后 running 永不收敛，读取时标记失败。
+
+    v1.2 T1-5：列表与详情共用（原先只覆盖列表路径，详情会长期显示假 running）。
+    """
     stale_cutoff = datetime.utcnow() - timedelta(minutes=15)
     db.query(Execution).filter(
         Execution.status == "running",
@@ -564,6 +555,12 @@ def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)
         Execution.started_at < stale_cutoff,
     ).update({Execution.status: "failed"}, synchronize_session=False)
     db.commit()
+
+
+@router.get("/executions")
+def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)):
+    page, size = _paginate(page, size)
+    _fixup_stale_executions(db)
     query = db.query(Execution).order_by(Execution.id.desc())
     total = query.count()
     items = query.offset((page - 1) * size).limit(size).all()
@@ -608,6 +605,7 @@ def create_execution(payload: RunIn, db: Session = Depends(get_db)):
 
 @router.get("/executions/{execution_id}")
 def get_execution(execution_id: int, db: Session = Depends(get_db)):
+    _fixup_stale_executions(db)
     execution = db.get(Execution, execution_id)
     if execution is None:
         raise HTTPException(status_code=404, detail="execution not found")
@@ -1391,7 +1389,74 @@ class GenerateCasesJob(BaseModel):
 
 
 def _job_last_active(job: AiJob):
-    return job.updated_at or job.created_at
+    # v1.2 T1-5：心跳优先（独立 heartbeat_at），缺失回退业务更新时间
+    return job.heartbeat_at or job.updated_at or job.created_at
+
+
+def _ensure_job_capacity(db: Session) -> None:
+    """v1.2 T1-6：后台任务并发闸（只限制新的后台任务，不影响同步 wait 路径与续跑）。"""
+    running = job_governance.running_job_count(db)
+    if running >= settings.background_job_max_concurrency:
+        raise HTTPException(
+            status_code=429,
+            detail=f"后台任务并发已达上限（{settings.background_job_max_concurrency}），请等待现有任务完成后再发起",
+        )
+
+
+def _job_fingerprint(payload_text: str) -> str:
+    return sha256(payload_text)[:64]
+
+
+def _spawn_runner(job: AiJob) -> None:
+    """v1.2 T1-3/T1-5：统一注册并启动后台 runner（全部 AiJob 任务线程注册进 jobs 注册表）。"""
+    params = job.params or {}
+    job_type = job.type
+    if job_type == "point_gen":
+        document_id = params.get("document_id")
+        job_governance.start_background_thread(
+            job,
+            testpoint_service.run_generation_job,
+            (job.id, document_id),
+            {
+                "use_schemathesis": params.get("use_schemathesis", True),
+                "use_llm": params.get("use_llm", True),
+                "prefix": params.get("prefix"),
+                "method": params.get("method"),
+                "limit": params.get("limit"),
+            },
+        )
+    elif job_type == "case_gen":
+        document_id = params.get("document_id")
+        job_governance.start_background_thread(
+            job,
+            casegen_service.run_generation_job,
+            (job.id, document_id),
+            {
+                "use_llm": params.get("use_llm", True),
+                "point_ids": params.get("point_ids"),
+                "prefix": params.get("prefix"),
+                "method": params.get("method"),
+                "limit": params.get("limit"),
+            },
+        )
+    elif job_type == "functional_case":
+        job_governance.start_background_thread(
+            job, functional_casegen.run_generation_job, (job.id, params.get("test_point_ids") or [])
+        )
+    elif job_type == "requirement_testpoint":
+        job_governance.start_background_thread(
+            job, requirement_rules.run_requirement_testpoint_job, (job.id, params.get("requirement_id"))
+        )
+    elif job_type == "requirement_testpoint_bulk":
+        job_governance.start_background_thread(
+            job, _run_bulk_testpoint_generation, (job.id, params.get("requirement_ids") or [])
+        )
+    elif job_type == "ambiguity_review":
+        job_governance.start_background_thread(
+            job, ambiguity_detector.run_ambiguity_review_job, (job.id, params.get("document_id"))
+        )
+    else:
+        raise ValueError(f"unsupported background job type: {job_type}")
 
 
 def _job_is_stalled(job: AiJob | None) -> bool:
@@ -1440,11 +1505,18 @@ def _job_brief(job: AiJob) -> dict:
         "id": job.id,
         "type": job.type,
         "status": job.status,
+        # v1.2 T1-1：规范状态（映射层，旧值兼容并存）
+        "status_norm": job_governance.normalize_status(job.status),
+        "stage": job.current_stage or (job.result or {}).get("stage"),
         "progress": job.progress,
         "params": job.params,
         "result": job.result,
         "prompt_version": job.prompt_version,
         "error": job.error,
+        "error_code": job.error_code,
+        "retry_count": job.retry_count or 0,
+        "heartbeat_at": job.heartbeat_at,
+        "cancel_requested_at": job.cancel_requested_at,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
         "is_stalled": _job_is_stalled(job),
@@ -1465,18 +1537,21 @@ def generate_points_job(payload: GeneratePointsJob, db: Session = Depends(get_db
         )
         return {"job_id": None, "dry_run": True, "stats": stats}
 
-    job = AiJob(type="point_gen", status="running", params=payload.model_dump(), prompt_version=get_prompt_version())
-    db.add(job)
-    db.commit()
-    db.refresh(job)
+    _ensure_job_capacity(db)
+    params = {**payload.model_dump(), "document_id": document.id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="point_gen",
+        params=params,
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
+        prompt_version=get_prompt_version(),
+    )
     if not payload.wait:
-        threading.Thread(
-            target=testpoint_service.run_generation_job,
-            args=(job.id, document.id),
-            kwargs={"use_schemathesis": payload.use_schemathesis, "use_llm": payload.use_llm},
-            daemon=True,
-        ).start()
-        return {"job_id": job.id, "status": "running", "stats": {}}
+        if created:
+            _spawn_runner(job)
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     try:
         stats = generate_and_store(
             db,
@@ -1509,18 +1584,21 @@ def generate_cases_job(payload: GenerateCasesJob, db: Session = Depends(get_db))
         )
         return {"job_id": None, "dry_run": True, "stats": stats}
 
-    job = AiJob(type="case_gen", status="running", params=payload.model_dump(), prompt_version=get_prompt_version())
-    db.add(job)
-    db.commit()
-    db.refresh(job)
+    _ensure_job_capacity(db)
+    params = {**payload.model_dump(), "document_id": document.id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="case_gen",
+        params=params,
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
+        prompt_version=get_prompt_version(),
+    )
     if not payload.wait:
-        threading.Thread(
-            target=casegen_service.run_generation_job,
-            args=(job.id, document.id),
-            kwargs={"use_llm": payload.use_llm, "point_ids": payload.point_ids},
-            daemon=True,
-        ).start()
-        return {"job_id": job.id, "status": "running", "stats": {}}
+        if created:
+            _spawn_runner(job)
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     try:
         stats = generate_cases_and_store(
             db,
@@ -1558,6 +1636,60 @@ def list_jobs(limit: int = 20, db: Session = Depends(get_db)):
     limit = min(max(int(limit or 1), 1), MAX_LIST_LIMIT)
     jobs = db.query(AiJob).order_by(AiJob.id.desc()).limit(limit).all()
     return [_job_brief(job) for job in jobs]
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job_endpoint(job_id: int, db: Session = Depends(get_db)):
+    """v1.2 T1-4：请求取消运行中任务（协作式：runner 在块/条目边界响应，已发出的 LLM 调用等其返回）。"""
+    job = db.get(AiJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if job.status != "running":
+        raise HTTPException(status_code=409, detail=f"任务不在运行中（status={job.status}），无法取消")
+    if job.cancel_requested_at is None:
+        job.cancel_requested_at = datetime.utcnow()
+        db.commit()
+    return _job_brief(db.get(AiJob, job_id))
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job_endpoint(job_id: int, db: Session = Depends(get_db)):
+    """v1.2 T1-4：对终态任务创建重试任务（同类型同参数，retry_count+1 参与幂等键）。
+
+    running 且 stalled（僵尸）的任务先落 failed（error_code=stalled）再重试；
+    其余 running 任务 409；重试次数达上限 409。生成类重试靠业务指纹幂等，不会重复建资产。
+    """
+    job = db.get(AiJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if job.status == "running":
+        if _job_is_stalled(job):
+            job.status = "failed"
+            job.error_code = "stalled"
+            job.error = "任务中断（进程重启或平台关闭），由重试接管"
+            job.finished_at = datetime.utcnow()
+            db.commit()
+        else:
+            raise HTTPException(status_code=409, detail="任务仍在运行，无法重试")
+    if job.status not in ("failed", "partial_succeeded", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"当前状态（{job.status}）不支持重试")
+    if (job.retry_count or 0) >= settings.job_max_retries:
+        raise HTTPException(status_code=409, detail=f"已达最大重试次数（{settings.job_max_retries}）")
+    new_job, created = job_governance.create_job(
+        db,
+        job_type=job.type,
+        params=job.params,
+        resource_type=job.resource_type,
+        resource_id=job.resource_id,
+        input_fingerprint=job.input_fingerprint,
+        config_snapshot=job.config_snapshot,
+        prompt_version=job.prompt_version,
+        retry_of=job.id,
+    )
+    if not created:
+        return {"job_id": new_job.id, "status": "running", "retry_of": job_id, "reused": True}
+    _spawn_runner(new_job)
+    return {"job_id": new_job.id, "status": "running", "retry_of": job_id}
 
 
 class AnalyzeIn(BaseModel):
@@ -2048,23 +2180,20 @@ def review_document_ambiguity_endpoint(document_id: int, wait: bool = False, db:
             continue
         if not _job_is_stalled(existing):
             return {"job_id": existing.id, "status": "running", "type": "ambiguity_review", "reused": True}
-    job = AiJob(
-        type="ambiguity_review",
-        status="running",
+    _ensure_job_capacity(db)
+    # 幂等键 = 文档内容指纹：并发重复点击复用同一任务；内容未变时已完成任务不阻塞再次评审（部分索引只覆盖 running）
+    job, created = job_governance.create_job(
+        db,
+        job_type="ambiguity_review",
         params={"document_id": document.id},
+        resource_type="document",
+        resource_id=document.id,
+        input_fingerprint=document.content_hash or f"doc:{document.id}",
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    thread = threading.Thread(
-        target=ambiguity_detector.run_ambiguity_review_job,
-        args=(job.id, document.id),
-        daemon=True,
-    )
-    # 注册活线程：评审单块可达 60s+，避免 /jobs 的心跳判定把慢任务误报成 stalled
-    requirement_service.register_analysis_thread(job.id, thread)
-    thread.start()
+    if not created:
+        return {"job_id": job.id, "status": "running", "type": "ambiguity_review", "reused": True}
+    _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "type": "ambiguity_review"}
 
 
@@ -2310,20 +2439,19 @@ def generate_functional_cases(payload: GenCasesForPoints, db: Session = Depends(
             {"test_point_ids": payload.test_point_ids},
             lambda: functional_casegen.generate_cases_for_points(db, payload.test_point_ids),
         )
-    job = AiJob(
-        type="functional_case",
-        status="running",
-        params={"test_point_ids": payload.test_point_ids},
+    _ensure_job_capacity(db)
+    params = {"test_point_ids": payload.test_point_ids}
+    job, created = job_governance.create_job(
+        db,
+        job_type="functional_case",
+        params=params,
+        resource_type="testpoint",
+        input_fingerprint=_job_fingerprint(json.dumps(sorted(payload.test_point_ids))),
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    threading.Thread(
-        target=functional_casegen.run_generation_job,
-        args=(job.id, payload.test_point_ids),
-        daemon=True,
-    ).start()
+    if not created:
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
+    _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "stats": {}}
 
 @router.post("/testpoints/bulk-delete")
@@ -2397,20 +2525,20 @@ def generate_requirement_testpoints(requirement_id: int, payload: GenerateReqPoi
             {"requirement_id": requirement_id},
             lambda: requirement_rules.regenerate_for_requirement(db, requirement_id),
         )
-    job = AiJob(
-        type="requirement_testpoint",
-        status="running",
-        params={"requirement_id": requirement_id},
+    _ensure_job_capacity(db)
+    params = {"requirement_id": requirement_id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="requirement_testpoint",
+        params=params,
+        resource_type="requirement",
+        resource_id=requirement_id,
+        input_fingerprint=f"req:{requirement_id}",
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    threading.Thread(
-        target=requirement_rules.run_requirement_testpoint_job,
-        args=(job.id, requirement_id),
-        daemon=True,
-    ).start()
+    if not created:
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
+    _spawn_runner(job)
     return {"job_id": job.id, "status": "running", "stats": {}}
 
 
@@ -2442,6 +2570,9 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
         results = []
         succeeded = failed = skipped = 0
         for index, rid in enumerate(ids):
+            # v1.2 T1-4：协作式取消（逐需求边界检查）
+            if job_governance.is_cancelled(db, job_id):
+                raise job_governance.JobCancelled(f"job {job_id} cancelled")
             requirement = db.get(Requirement, rid)
             if requirement is None or requirement.deleted_at is not None:
                 results.append({"requirement_id": rid, "status": "not_found"})
@@ -2464,6 +2595,7 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
                 results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
                 failed += 1
             done = index + 1
+            job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, total))))
             job.result = {
                 "stage": "generating",
@@ -2492,6 +2624,9 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
         }
         job.finished_at = datetime.utcnow()
         db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         if job is not None:
@@ -2502,6 +2637,7 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
                 job.finished_at = datetime.utcnow()
                 db.commit()
     finally:
+        job_governance.unregister_thread(job_id)
         db.close()
 
 
@@ -2526,19 +2662,21 @@ def generate_requirement_testpoints_bulk(payload: BulkGeneratePointsIn, db: Sess
         db.rollback()
         return {"job_id": None, "results": results}
 
-    job = AiJob(
-        type="requirement_testpoint_bulk",
-        status="running",
-        params={"requirement_ids": ids},
+    _ensure_job_capacity(db)
+    params = {"requirement_ids": ids}
+    job, created = job_governance.create_job(
+        db,
+        job_type="requirement_testpoint_bulk",
+        params=params,
+        resource_type="requirement",
+        input_fingerprint=_job_fingerprint(json.dumps(ids)),
         prompt_version=get_prompt_version(),
     )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
 
     if not payload.wait:
-        threading.Thread(target=_run_bulk_testpoint_generation, args=(job.id, ids), daemon=True).start()
-        return {"job_id": job.id, "status": "running", "results": []}
+        if created:
+            _spawn_runner(job)
+        return {"job_id": job.id, "status": "running", "results": [], "reused": not created}
 
     results = []
     succeeded = failed = skipped = 0

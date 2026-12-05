@@ -23,6 +23,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core import jobs as job_governance
 from app.core.cache import sha256
 from app.core.config import settings
 from app.core.eta import estimate_eta
@@ -435,7 +436,6 @@ def run_ambiguity_review_job(job_id: int, document_id: int) -> None:
     因此端点默认异步（wait=false），由本函数在后台跑完后再落 Clarification。
     """
     from app.core.db import SessionLocal
-    from app.requirement.service import unregister_analysis_thread
 
     db = SessionLocal()
     started = time.monotonic()
@@ -451,7 +451,11 @@ def run_ambiguity_review_job(job_id: int, document_id: int) -> None:
         db.commit()
 
         def progress(done: int, total: int, failed: int) -> None:
+            # v1.2 T1-4/T1-5：协作式取消（块完成边界）+ 心跳；块内 LLM 调用不中断，等其返回
+            if job_governance.is_cancelled(db, job_id):
+                raise job_governance.JobCancelled(f"job {job_id} cancelled")
             elapsed_ms = int((time.monotonic() - started) * 1000)
+            job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, total))))
             job.result = {
                 "stage": "reviewing",
@@ -479,6 +483,9 @@ def run_ambiguity_review_job(job_id: int, document_id: int) -> None:
         job.status = "succeeded"
         job.finished_at = datetime.utcnow()
         db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
     except Exception as exc:  # noqa: BLE001 - 后台任务异常必须落到 job，供前端展示与重试
         db.rollback()
         job = db.get(AiJob, job_id)
@@ -488,5 +495,5 @@ def run_ambiguity_review_job(job_id: int, document_id: int) -> None:
             job.finished_at = datetime.utcnow()
             db.commit()
     finally:
-        unregister_analysis_thread(job_id)
+        job_governance.unregister_thread(job_id)
         db.close()

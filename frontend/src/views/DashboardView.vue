@@ -182,6 +182,7 @@
               <div class="job-foot">
                 <span class="panel-hint">{{ job.progress ?? 0 }}%</span>
                 <el-button link type="primary" size="small" @click="go(jobRoute(job.type))">查看进度</el-button>
+                <el-button v-if="!job.is_stalled" link type="warning" size="small" @click="cancelRunningJob(job)">取消</el-button>
               </div>
             </div>
           </template>
@@ -271,13 +272,14 @@ import {
   VideoPlay,
   Warning,
 } from "@element-plus/icons-vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, markRaw, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { getAiConfig } from "@/api/ai";
 import { documentsSummary } from "@/api/documents";
 import { listExecutions, type ExecutionSummary } from "@/api/executions";
-import { listJobs, type Job } from "@/api/jobs";
+import { cancelJob, listJobs, type Job } from "@/api/jobs";
 import { listProjects, type Project } from "@/api/projects";
 import { clarificationSummary, listRequirements } from "@/api/requirements";
 import { listReviewRecords, type ReviewRecordItem } from "@/api/reviews";
@@ -553,6 +555,25 @@ function jobTypeLabel(type: string): string {
     ambiguity_review: "文档歧义评审",
   };
   return map[type] || type;
+}
+
+async function cancelRunningJob(job: Job) {
+  try {
+    await ElMessageBox.confirm(`确认取消任务 #${job.id}（${jobTypeLabel(job.type)}）？已完成的子任务结果会保留。`, "取消任务确认", {
+      type: "warning",
+      confirmButtonText: "取消任务",
+      cancelButtonText: "再想想",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await cancelJob(job.id);
+    ElMessage.info(`已请求取消任务 #${job.id}，将在当前步骤结束后生效`);
+    await load();
+  } catch {
+    /* 全局拦截器已提示 */
+  }
 }
 
 function go(path: string) {
