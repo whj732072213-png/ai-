@@ -1,0 +1,82 @@
+[
+  {
+    "step": "S1-列表加载",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S2-详情抽屉打开",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S3-抽屉含「拆得更细」按钮",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S4-预览弹窗含 2 条候选",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S5-预览含下游失效影响提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S6-确认后成功 Toast",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S7-抽屉刷新显示原需求已失效",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S8-列表出现 2 条子需求",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "S9-已锁定需求按钮置灰",
+    "ok": true,
+    "detail": "disabled=true"
+  },
+  {
+    "step": "S10-无证据需求点击后明确报错提示",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N1-网络：resplit 请求",
+    "ok": true,
+    "detail": "count=3"
+  },
+  {
+    "step": "N2-网络：预览请求带 dry_run=true",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N3-网络：确认请求异步 job + 轮询",
+    "ok": true,
+    "detail": "jobGets=1"
+  },
+  {
+    "step": "N4-0 未捕获 JS 异常",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N5-0 console error",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N6-0 HTTP>=400",
+    "ok": true,
+    "detail": "[]"
+  }
+]

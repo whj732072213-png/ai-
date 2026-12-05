@@ -1,0 +1,45 @@
+{
+  "requests": [
+    {
+      "method": "GET",
+      "url": "/api/requirements/3639",
+      "postData": ""
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3639/resplit?wait=true",
+      "postData": "{\"dry_run\":true,\"note\":\"\"}"
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3639/resplit?wait=false",
+      "postData": "{\"dry_run\":false,\"note\":\"\"}"
+    },
+    {
+      "method": "GET",
+      "url": "/api/jobs/34",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3639",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3640",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3641",
+      "postData": ""
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3641/resplit?wait=true",
+      "postData": "{\"dry_run\":true,\"note\":\"\"}"
+    }
+  ],
+  "badResponses": []
+}
