@@ -4,6 +4,16 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-05 · 用户使用手册 v1.1（驾驶舱/全局样式 + 评测中心/AI 配置截图）
+
+**文档**
+- `docs/18-平台用户使用手册.docx` 升级 v1.1：新增「本版更新」页；4.1 工作台按新「驾驶舱」重写（含数据链路状态颜色/流转表：已完成绿✓ / 当前建议白高亮 / 未开始灰序号 / AI 状态 / 中断任务提示，点击直达、全宽与响应式说明）；4.8 AI 评测中心补充四页签、空态创建入口与创建弹窗/金标空态截图；4.11 AI 配置补充 Embedding 用途/同源要求/测试方法及内置模型示例表（OpenAI/BAAI/Ollama、维度）。
+- 全量 19 张截图于 2026-12-05 按当前构建重拍（1440×900），新增 dashboard-chain / evaluations-create / evaluations-datasets / ai-config-embedding 截图；`docs/tools/gen_manual_docx.py` 截图目录修正、输出直接写 docs/18、封面版本/基线更新。
+
+**兼容性说明**：纯文档与截图更新，无代码/API/数据库变更；pytest 589 passed 不变。
+
+---
+
 ## 2026-12-05 · 样式重构后按钮回归 + Embedding 说明强化
 
 **修改**
