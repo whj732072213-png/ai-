@@ -156,7 +156,7 @@ class Execution(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     environment_id: Mapped[int | None] = mapped_column(ForeignKey("environment.id"), nullable=True)
     name: Mapped[str] = mapped_column(String(255), default="")
-    status: Mapped[str] = mapped_column(String(32), default="pending")
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
     total: Mapped[int] = mapped_column(Integer, default=0)
     passed: Mapped[int] = mapped_column(Integer, default=0)
     failed: Mapped[int] = mapped_column(Integer, default=0)

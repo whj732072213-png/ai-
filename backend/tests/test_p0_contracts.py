@@ -150,7 +150,7 @@ def test_review_requirement_api_contract(client, monkeypatch):
         lambda: {"api_key": "k", "base_url": "https://x/v1", "model": "m", "temperature": 0},
     )
 
-    resp = api.post(f"/api/requirements/{requirement_id}/review")
+    resp = api.post(f"/api/requirements/{requirement_id}/review", params={"wait": "true"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
@@ -180,7 +180,7 @@ def test_review_requirement_degraded_when_llm_unavailable(client, monkeypatch):
 
     monkeypatch.setattr("app.core.llm_client.call_structured", raise_unavailable)
 
-    resp = api.post(f"/api/requirements/{requirement_id}/review")
+    resp = api.post(f"/api/requirements/{requirement_id}/review", params={"wait": "true"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["degraded"] is True

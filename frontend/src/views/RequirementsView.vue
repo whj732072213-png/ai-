@@ -383,7 +383,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { listProjectDocuments, type DocumentItem } from "@/api/documents";
-import { getJob } from "@/api/jobs";
+import { getJob, retryJob } from "@/api/jobs";
 import { runQualityCheck } from "@/api/quality";
 import { listProjects, type Project } from "@/api/projects";
 import {
@@ -1332,20 +1332,89 @@ async function openDetailById(requirementId: number) {
 
 const reviewing = ref(false);
 const rowReviewingId = ref<number | null>(null);
+let reviewPollSeq = 0;
 
-async function reviewRequirementNow() {
-  if (!detail.value) return;
-  reviewing.value = true;
-  try {
-    const result: any = await reviewRequirement(detail.value.requirement.id);
+/** 加固批次：AI 评审改为后台任务轮询（点击即响应，不再同步等 1~2 分钟） */
+async function pollReviewJob(jobId: number, requirement: any) {
+  const seq = ++reviewPollSeq;
+  const startedAt = Date.now();
+  const CAP_MS = 360_000;
+  while (Date.now() - startedAt < CAP_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (seq !== reviewPollSeq) return; // 已发起新评审/离开，放弃本轮刷新
+    let job: any;
+    try {
+      job = await getJob(jobId);
+    } catch {
+      continue;
+    }
+    if (job.status === "running") {
+      if (job.is_stalled) {
+        try {
+          await ElMessageBox.confirm("评审任务已中断（后台进程可能已重启或平台被关闭）。是否重试？", "任务已中断", {
+            type: "warning",
+            confirmButtonText: "重试",
+            cancelButtonText: "关闭",
+          });
+        } catch {
+          return;
+        }
+        try {
+          const retried: any = await retryJob(jobId);
+          jobId = retried.job_id;
+        } catch {
+          return;
+        }
+      }
+      continue;
+    }
+    if (job.status === "failed") {
+      try {
+        await ElMessageBox.confirm(`AI 评审失败：${job.error || "未知错误"}。是否重试？`, "任务失败", {
+          type: "warning",
+          confirmButtonText: "重试",
+          cancelButtonText: "关闭",
+        });
+      } catch {
+        return;
+      }
+      try {
+        const retried: any = await retryJob(jobId);
+        jobId = retried.job_id;
+        continue;
+      } catch {
+        return;
+      }
+    }
+    if (seq !== reviewPollSeq) return;
+    const result: any = job.result || {};
     if (result.degraded) {
       // 模型不可用时本次并没有真正评审过，必须说清楚，避免用户误以为「0 条 = 需求没问题」
       ElMessage.warning(result.degraded_message || "模型不可用，本次未完成 AI 质疑评审");
     } else {
       ElMessage.success(`评审完成：新增质疑点 ${result.inserted ?? 0} 条`);
     }
-    await openDetail(detail.value.requirement);
+    if (seq !== reviewPollSeq) return;
+    await openDetail(requirement);
     await loadRequirements();
+    return;
+  }
+  if (seq === reviewPollSeq) {
+    ElMessage.error("评审超过 6 分钟未完成，请稍后在任务列表查看结果");
+  }
+}
+
+async function reviewRequirementNow() {
+  if (!detail.value) return;
+  reviewing.value = true;
+  reviewPollSeq += 1;
+  try {
+    const started: any = await reviewRequirement(detail.value.requirement.id);
+    if (!started?.job_id) {
+      ElMessage.error("未获取到评审任务编号");
+      return;
+    }
+    await pollReviewJob(started.job_id, detail.value.requirement);
   } catch {
     /* 已由全局拦截器提示 */
   } finally {

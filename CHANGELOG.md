@@ -4,6 +4,17 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 凌晨 · 现有功能易用性/性能加固
+
+**修复**
+- 迁移 **0019**：补 6 处高频点击路径索引（`execution_result.execution_id`、`execution.status`、`test_case.status`、`test_point.review_status`、`evaluation_dataset_sample` 双外键）。
+- 需求 AI 评审 `POST /api/requirements/{id}/review` **默认改异步**：返回 `job_id` 轮询（点击即响应，原同步 LLM 1~2 分钟阻塞）；`wait=true` 保留同步；任务支持取消/重试/心跳，模型不可用本地规则兜底并标 degraded。
+- 执行详情 `GET /api/executions/{id}` 支持 `page/size/status` 服务端分页与过滤（新增 `total_results`；`size=0` 兼容旧全量）；前端轮询改 `size=1` 只取总数，详情 50/页按需拉取。
+
+**兼容性说明**：评审端点默认行为由同步改为异步（同步契约经 `?wait=true` 保留）；新增查询参数为加性；迁移可 downgrade。pytest **626 passed**（+3）；前端 build 通过；生产库已升级 0019 并重启。
+
+---
+
 ## 2026-12-05 深夜 · v1.2 阶段 2：需求一致性分析 MVP
 
 **新增**

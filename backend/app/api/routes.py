@@ -605,12 +605,32 @@ def create_execution(payload: RunIn, db: Session = Depends(get_db)):
 
 
 @router.get("/executions/{execution_id}")
-def get_execution(execution_id: int, db: Session = Depends(get_db)):
+def get_execution(
+    execution_id: int,
+    page: int = 1,
+    size: int = 0,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """执行详情。加固批次：results 支持服务端分页与状态过滤（size=0 兼容旧行为=全量）。
+
+    轮询进度用 `size=1` 只取总数（total_results），详情页按页拉取，避免大批次全量扫描+大 JSON。
+    """
     _fixup_stale_executions(db)
     execution = db.get(Execution, execution_id)
     if execution is None:
         raise HTTPException(status_code=404, detail="execution not found")
-    results = db.query(ExecutionResult).filter(ExecutionResult.execution_id == execution_id).all()
+    if status is not None and status not in ("passed", "failed", "error", "skipped"):
+        raise HTTPException(status_code=400, detail="status 仅支持 passed/failed/error/skipped")
+    query = db.query(ExecutionResult).filter(ExecutionResult.execution_id == execution_id)
+    if status:
+        query = query.filter(ExecutionResult.status == status)
+    total_results = query.count()
+    if size and size > 0:
+        page, size = _paginate(page, size)
+        results = query.order_by(ExecutionResult.id.asc()).offset((page - 1) * size).limit(size).all()
+    else:
+        results = query.all()
     return {
         "execution": {
             "id": execution.id,
@@ -620,6 +640,7 @@ def get_execution(execution_id: int, db: Session = Depends(get_db)):
             "failed": execution.failed,
             "allure_dir": execution.allure_dir,
         },
+        "total_results": total_results,
         "results": [
             {
                 "case_id": r.case_id,
@@ -1448,6 +1469,10 @@ def _spawn_runner(job: AiJob) -> None:
         job_governance.start_background_thread(
             job, requirement_rules.run_requirement_testpoint_job, (job.id, params.get("requirement_id"))
         )
+    elif job_type == "requirement_review":
+        job_governance.start_background_thread(
+            job, requirement_service.run_review_job, (job.id, params.get("requirement_id"))
+        )
     elif job_type == "requirement_testpoint_bulk":
         job_governance.start_background_thread(
             job, _run_bulk_testpoint_generation, (job.id, params.get("requirement_ids") or [])
@@ -2161,8 +2186,32 @@ def granularity_feedback_endpoint(requirement_id: int, payload: GranularityFeedb
 
 
 @router.post("/requirements/{requirement_id}/review")
-def review_requirement_endpoint(requirement_id: int, db: Session = Depends(get_db)):
-    return requirement_service.review_requirement(db, requirement_id)
+def review_requirement_endpoint(requirement_id: int, wait: bool = False, db: Session = Depends(get_db)):
+    """D3：需求 AI 评审（单次 LLM 可达 1~2 分钟）。
+
+    加固批次：默认异步（wait=false）——返回 job_id，前端轮询 `GET /jobs/{id}`，
+    不再占用同步请求 300s（点击即响应）；`wait=true` 保留同步契约。
+    """
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    if wait:
+        return requirement_service.review_requirement(db, requirement_id)
+    _ensure_job_capacity(db)
+    params = {"requirement_id": requirement_id}
+    job, created = job_governance.create_job(
+        db,
+        job_type="requirement_review",
+        params=params,
+        resource_type="requirement",
+        resource_id=requirement_id,
+        input_fingerprint=f"req:{requirement_id}",
+        prompt_version=get_prompt_version(),
+    )
+    if not created:
+        return {"job_id": job.id, "status": "running", "type": "requirement_review", "reused": True}
+    _spawn_runner(job)
+    return {"job_id": job.id, "status": "running", "type": "requirement_review"}
 
 
 @router.post("/documents/{document_id}/ambiguity-review")

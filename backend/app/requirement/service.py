@@ -679,6 +679,57 @@ def run_analysis_job(job_id: int, document_id: int, retry_chunk_indexes: list[in
         db.close()
 
 
+def run_review_job(job_id: int, requirement_id: int) -> None:
+    """后台线程执行单需求 AI 评审（D3，1 次 LLM 调用）：进度/心跳/取消写 AiJob，前端轮询。
+
+    加固批次：原同步 300s 请求改为任务轮询，点击立即返回；模型不可用时本地规则兜底并落 degraded。
+    """
+    from app.core import jobs as job_governance
+    from app.core.db import SessionLocal
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        if job_governance.is_cancelled(db, job_id):
+            job_governance.mark_cancelled(db, job_id)
+            return
+        job.progress = 5
+        job.heartbeat_at = datetime.utcnow()
+        job.result = {"stage": "reviewing", "stage_label": "评审中", "elapsed_ms": 0}
+        db.commit()
+        result = review_requirement(db, requirement_id)
+        summary = {key: value for key, value in result.items() if key != "findings"}
+        summary.update(
+            stage="done",
+            stage_label="完成",
+            findings_count=len(result.get("findings") or []),
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
+        job.result = summary
+        job.progress = 100
+        job.status = "succeeded"
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    except job_governance.JobCancelled:
+        db.rollback()
+        job_governance.mark_cancelled(db, job_id)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        job = db.get(AiJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            job.error = str(exc)[:500]
+            job.finished_at = datetime.utcnow()
+            db.commit()
+    finally:
+        job_governance.unregister_thread(job_id)
+        db.close()
+
+
 def recover_stalled_jobs(db: Session, *, document_id: int | None = None) -> dict:
     """把停滞（心跳超时）的 running 后台任务标记为 failed（v1.2 T1-5：全类型）。
 

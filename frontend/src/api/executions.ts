@@ -26,6 +26,7 @@ export interface ExecutionResult {
 }
 
 export interface ExecutionDetail {
+  total_results?: number;
   execution: {
     id: number;
     status: string;
@@ -59,8 +60,8 @@ export function createExecution(data: Record<string, unknown>) {
   }>;
 }
 
-export function getExecution(id: number) {
-  return http.get(`/executions/${id}`) as unknown as Promise<ExecutionDetail>;
+export function getExecution(id: number, params?: { page?: number; size?: number; status?: string }) {
+  return http.get(`/executions/${id}`, { params }) as unknown as Promise<ExecutionDetail>;
 }
 
 export function exportPytestScript(data: Record<string, unknown>) {

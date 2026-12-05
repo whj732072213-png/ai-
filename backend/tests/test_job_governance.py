@@ -474,3 +474,117 @@ def test_execution_detail_fixes_stale_running():
         assert resp.json()["execution"]["status"] == "failed"
     finally:
         app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# 加固批次：需求 AI 评审异步任务 + 执行详情分页
+# ---------------------------------------------------------------------------
+
+
+def test_requirement_review_endpoint_defaults_async(monkeypatch):
+    session_factory = _session_factory()
+    db = session_factory()
+    requirement = Requirement(
+        id=1, project_id=1, document_id=1, module_name="m", title="审批流程",
+        description="提交后待确认审批人", review_status="draft", reasoning_type="explicit", fingerprint="fp-1",
+    )
+    db.add(requirement)
+    db.commit()
+    db.close()
+
+    started = []
+
+    def fake_start(job, target, args=(), kwargs=None):
+        started.append((job.type, args))
+
+    monkeypatch.setattr("app.core.jobs.start_background_thread", fake_start)
+    client = _client(session_factory)
+    try:
+        resp = client.post("/api/requirements/1/review")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["type"] == "requirement_review"
+        assert isinstance(body["job_id"], int)
+        assert started and started[0][0] == "requirement_review"
+        assert started[0][1] == (body["job_id"], 1)
+
+        job = client.get(f"/api/jobs/{body['job_id']}").json()
+        assert job["status"] == "running"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_run_review_job_succeeds_with_local_fallback(monkeypatch):
+    """模型不可用 → 本地规则兜底，任务仍 succeeded 且 degraded=True（点击不悬挂）。"""
+    from app.core.llm_client import LLMUnavailableError
+    from app.requirement import service as requirement_service
+
+    session_factory = _session_factory()
+    db = session_factory()
+    requirement = Requirement(
+        id=1, project_id=1, document_id=1, module_name="m", title="审批流程",
+        description="提交后待确认审批人", review_status="draft", reasoning_type="explicit", fingerprint="fp-1",
+    )
+    job = AiJob(type="requirement_review", status="running", params={"requirement_id": 1})
+    db.add_all([requirement, job])
+    db.commit()
+    job_id, requirement_id = job.id, 1
+    db.close()
+
+    monkeypatch.setattr("app.core.db.SessionLocal", session_factory)
+    monkeypatch.setattr(
+        "app.core.llm_client.call_structured",
+        lambda *args, **kwargs: (_ for _ in ()).throw(LLMUnavailableError("no key")),
+    )
+    requirement_service.run_review_job(job_id, requirement_id)
+
+    db = session_factory()
+    finished = db.get(AiJob, job_id)
+    assert finished.status == "succeeded"
+    assert finished.result["degraded"] is True
+    assert "模型不可用" in finished.result["degraded_message"]
+    db.close()
+
+
+def test_execution_detail_pagination_and_filter():
+    from app.models import Execution, ExecutionResult
+
+    session_factory = _session_factory()
+    db = session_factory()
+    execution = Execution(environment_id=None, status="completed", total=5, passed=3, failed=2, case_ids=[])
+    db.add(execution)
+    db.flush()
+    for i in range(5):
+        db.add(
+            ExecutionResult(
+                execution_id=execution.id,
+                case_id=i,
+                status="passed" if i < 3 else "failed",
+                request_snapshot={},
+                response_snapshot={},
+            )
+        )
+    db.commit()
+    execution_id = execution.id
+    db.close()
+
+    client = _client(session_factory)
+    try:
+        all_data = client.get(f"/api/executions/{execution_id}").json()
+        assert all_data["total_results"] == 5
+        assert len(all_data["results"]) == 5  # size=0 兼容旧行为
+
+        page1 = client.get(f"/api/executions/{execution_id}", params={"page": 1, "size": 2}).json()
+        assert len(page1["results"]) == 2
+        assert page1["total_results"] == 5
+        page3 = client.get(f"/api/executions/{execution_id}", params={"page": 3, "size": 2}).json()
+        assert len(page3["results"]) == 1
+
+        failed = client.get(f"/api/executions/{execution_id}", params={"status": "failed"}).json()
+        assert failed["total_results"] == 2
+        assert all(row["status"] == "failed" for row in failed["results"])
+
+        bad = client.get(f"/api/executions/{execution_id}", params={"status": "nope"})
+        assert bad.status_code == 400
+    finally:
+        app.dependency_overrides.clear()

@@ -74,15 +74,15 @@
         </el-descriptions>
 
         <div class="toolbar" style="row-gap: 8px">
-          <span class="muted">共 {{ filteredDetailResults.length }} 条结果</span>
-          <el-select v-model="detailStatus" placeholder="结果筛选" clearable size="small" style="width: 140px" @change="detailPage = 1">
+          <span class="muted">共 {{ detailTotal }} 条结果</span>
+          <el-select v-model="detailStatus" placeholder="结果筛选" clearable size="small" style="width: 140px" @change="onDetailStatusChange">
             <el-option label="通过" value="passed" />
             <el-option label="失败" value="failed" />
             <el-option label="错误" value="error" />
             <el-option label="跳过" value="skipped" />
           </el-select>
         </div>
-        <el-table :data="pagedDetailResults" size="small" max-height="480">
+        <el-table :data="detailResults" size="small" max-height="480">
           <el-table-column prop="case_id" label="用例" width="70" />
           <el-table-column label="结果" width="90">
             <template #default="{ row }">
@@ -99,13 +99,14 @@
           </el-table-column>
         </el-table>
         <el-pagination
-          v-if="filteredDetailResults.length > detailPageSize"
+          v-if="detailTotal > detailPageSize"
           v-model:current-page="detailPage"
           :page-size="detailPageSize"
-          :total="filteredDetailResults.length"
+          :total="detailTotal"
           layout="prev, pager, next, total"
           size="small"
           style="margin-top: 8px; justify-content: flex-end"
+          @current-change="loadDetailResults"
         />
       </template>
     </el-drawer>
@@ -157,14 +158,29 @@ const snapshotRow = ref<ExecutionResult | null>(null);
 const detailStatus = ref("");
 const detailPage = ref(1);
 const detailPageSize = 50;
-const filteredDetailResults = computed(() => {
-  const results = detail.value?.results || [];
-  return detailStatus.value ? results.filter((row) => row.status === detailStatus.value) : results;
-});
-const pagedDetailResults = computed(() => {
-  const start = (detailPage.value - 1) * detailPageSize;
-  return filteredDetailResults.value.slice(start, start + detailPageSize);
-});
+const detailTotal = ref(0);
+const detailResults = computed(() => detail.value?.results || []);
+
+/** 加固批次：详情结果改为服务端分页+状态过滤（原全量加载在千级结果时点击卡顿） */
+async function loadDetailResults() {
+  if (!current.value) return;
+  try {
+    const data = await getExecution(current.value.id, {
+      page: detailPage.value,
+      size: detailPageSize,
+      status: detailStatus.value || undefined,
+    });
+    detail.value = data;
+    detailTotal.value = data.total_results ?? (data.results || []).length;
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+function onDetailStatusChange() {
+  detailPage.value = 1;
+  loadDetailResults();
+}
 const execProgress = ref({ done: 0, total: 0, percent: 0 });
 let execPollTimer: number | null = null;
 
@@ -192,10 +208,10 @@ function pollExecution(executionId: number) {
       return;
     }
     try {
-      const detailData = await getExecution(executionId);
+      const detailData = await getExecution(executionId, { size: 1 });
       failures = 0;
       const execution = detailData.execution;
-      const done = (detailData.results || []).length;
+      const done = detailData.total_results ?? (detailData.results || []).length;
       capMs = Math.max(660_000, (execution.total || 0) * 37_000 + 120_000);
       execProgress.value = {
         done,
@@ -319,12 +335,10 @@ async function openDetail(row: ExecutionSummary) {
   current.value = row;
   detailStatus.value = "";
   detailPage.value = 1;
-  try {
-    detail.value = await getExecution(row.id);
-    detailVisible.value = true;
-  } catch {
-    /* 已由全局 axios 拦截器提示 */
-  }
+  detailTotal.value = 0;
+  detail.value = null;
+  detailVisible.value = true;
+  await loadDetailResults();
 }
 
 function showSnapshot(row: ExecutionResult) {

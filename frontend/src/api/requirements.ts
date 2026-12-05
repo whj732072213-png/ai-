@@ -143,8 +143,17 @@ export function granularityFeedbackRequirement(id: number, feedback: string, not
 }
 
 export function reviewRequirement(id: number) {
-  // AI 评审是同步 LLM 调用（单次可达 1~2 分钟），单独放大超时避免慢模型误报失败
-  return http.post(`/requirements/${id}/review`, undefined, { timeout: 300000 }) as unknown as Promise<{
+  // 加固批次：AI 评审改为后台任务（默认异步），返回 job_id 用 getJob 轮询，不再占用同步请求
+  return http.post(`/requirements/${id}/review`, undefined, { params: { wait: false } }) as unknown as Promise<{
+    job_id: number;
+    status: string;
+    type: string;
+    reused?: boolean;
+  }>;
+}
+
+export function reviewRequirementSync(id: number) {
+  return http.post(`/requirements/${id}/review`, undefined, { params: { wait: true }, timeout: 300000 }) as unknown as Promise<{
     ok: boolean;
     inserted: number;
     findings?: Record<string, unknown>[];
