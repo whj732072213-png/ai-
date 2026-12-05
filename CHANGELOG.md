@@ -4,6 +4,16 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-05 · 样式重构后按钮回归 + Embedding 说明强化
+
+**修改**
+- AI 配置 Embedding 下拉选项改为「模型名 + 服务商/维度」：text-embedding-3-small（OpenAI · 1536 维）、text-embedding-3-large（OpenAI · 3072 维）、bge-m3（BAAI 开源 · 1024 维 · 多语言）、bge-large-zh-v1.5（BAAI 开源 · 1024 维 · 中文）、nomic-embed-text（Ollama 本地 · 768 维）；说明明确需与上方 Base URL 同源且服务商支持 OpenAI 兼容 `/embeddings`，不支持时留空即可。
+- 按钮功能回归：无头 Chrome + 隔离库真实点击 40 项（导航/弹窗/抽屉/确认框/筛选/分页/Toast，含命中检测）全部通过，0 JS 异常/0 console error/0 HTTP≥400；未发现样式重构导致的按钮失效。
+
+**兼容性说明**：仅 AI 配置前端展示与文案调整，无 API/数据库变更；pytest 589 passed、npm run build 通过；证据 `docs/test-reports/button-regression-20261205/`。
+
+---
+
 ## 2026-12-05 · 工作台驾驶舱重做 + 全局字体/结构统一
 
 **修改**

@@ -45,14 +45,24 @@
               placeholder="留空 = 关闭语义去重；也可输入服务商支持的 embedding 模型名"
               style="flex: 1"
             >
-              <el-option v-for="item in embeddingModelOptions" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in embeddingModelOptions" :key="item.name" :label="item.name" :value="item.name">
+                <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 16px; width: 100%">
+                  <span style="flex: none">{{ item.name }}</span>
+                  <span style="font-size: 11px; color: #909399; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.desc }}</span>
+                </div>
+              </el-option>
             </el-select>
             <el-button :loading="testingEmbedding" :disabled="!config.base_url" @click="testEmbedding">测试 Embedding</el-button>
           </div>
           <div class="muted" style="width: 100%; line-height: 1.7; margin-top: 4px">
-            <div><b>用途</b>：需求分析后对相似需求做语义去重；<b>留空则关闭</b>，回退到字面相似度（漏检更多）。</div>
-            <div><b>怎么填</b>：填该服务商「OpenAI 兼容 <code>/embeddings</code> 接口」支持的模型名，复用上方 Base URL 与 API Key；保存前可先点「测试 Embedding」验证连通性与向量维度。</div>
-            <div><b>常见示例</b>：<code>text-embedding-3-small</code>（OpenAI）、<code>bge-m3</code>（硅基流动等）、<code>nomic-embed-text</code>（Ollama）。</div>
+            <div><b>用途</b>：需求分析后对相似需求做语义去重；<b>留空 = 关闭</b>，回退到字面相似度（漏检更多）。</div>
+            <div>
+              <b>怎么填</b>：与上方共用 Base URL / API Key，因此要求该服务商同时提供 chat 与 OpenAI 兼容的 <code>/embeddings</code> 接口；可点「测试 Embedding」验证（返回向量维度即成功）。
+            </div>
+            <div>
+              <b>常见示例</b>：<code>text-embedding-3-small</code>（OpenAI，1536 维）、<code>bge-m3</code>（BAAI 开源，1024 维）、<code>nomic-embed-text</code>（Ollama 本地，768 维）。
+              若当前服务商不支持 <code>/embeddings</code>（测试会明确报错），留空即可，不影响需求分析主流程。
+            </div>
           </div>
         </el-form-item>
         <el-form-item>
@@ -207,12 +217,12 @@ import {
 const config = ref<any>({ provider: "deepseek", base_url: "", model: "", api_key: "", temperature: 0, embedding_model: "" });
 const hasKey = ref(false);
 const modelOptions = ref<string[]>(["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"]);
-const embeddingModelOptions = ref<string[]>([
-  "text-embedding-3-small",
-  "text-embedding-3-large",
-  "bge-m3",
-  "bge-large-zh-v1.5",
-  "nomic-embed-text",
+const embeddingModelOptions = ref<{ name: string; desc: string }[]>([
+  { name: "text-embedding-3-small", desc: "OpenAI · 1536 维 · 通用便宜" },
+  { name: "text-embedding-3-large", desc: "OpenAI · 3072 维 · 精度更高" },
+  { name: "bge-m3", desc: "BAAI 开源 · 1024 维 · 多语言" },
+  { name: "bge-large-zh-v1.5", desc: "BAAI 开源 · 1024 维 · 中文" },
+  { name: "nomic-embed-text", desc: "Ollama 本地 · 768 维" },
 ]);
 const saving = ref(false);
 const testing = ref(false);
@@ -271,8 +281,8 @@ async function loadConfig() {
     embedding_model: data.embedding_model || "",
   };
   hasKey.value = Boolean(data.has_key);
-  if (data.embedding_model && !embeddingModelOptions.value.includes(data.embedding_model)) {
-    embeddingModelOptions.value.push(data.embedding_model);
+  if (data.embedding_model && !embeddingModelOptions.value.some((item) => item.name === data.embedding_model)) {
+    embeddingModelOptions.value.push({ name: data.embedding_model, desc: "已保存的自定义模型" });
   }
   savedSnapshot.value = JSON.stringify(config.value);
 }

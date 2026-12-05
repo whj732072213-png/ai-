@@ -1,0 +1,637 @@
+{
+  "tests": [
+    {
+      "page": "dashboard",
+      "name": "快捷入口-上传文档导航",
+      "ok": true,
+      "ms": 405,
+      "detail": {
+        "found": true,
+        "hitOk": true,
+        "text": "上传文档"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "快捷入口-AI需求分析导航",
+      "ok": true,
+      "ms": 408,
+      "detail": {
+        "found": true,
+        "hitOk": true,
+        "text": "AI 需求分析"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "快捷入口-项目管理导航",
+      "ok": true,
+      "ms": 406,
+      "detail": {
+        "found": true,
+        "hitOk": true,
+        "text": "项目管理"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "指标卡点击导航",
+      "ok": true,
+      "ms": 259,
+      "detail": {
+        "found": true,
+        "hit": true
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "数据链路点击导航",
+      "ok": true,
+      "ms": 256,
+      "detail": {
+        "found": true
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "下一步建议行点击导航",
+      "ok": true,
+      "ms": 259,
+      "detail": {
+        "url": "/requirements"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "待办格点击导航",
+      "ok": true,
+      "ms": 258,
+      "detail": true,
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "dashboard",
+      "name": "项目行点击导航",
+      "ok": true,
+      "ms": 258,
+      "detail": true,
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "projects",
+      "name": "新建项目弹窗",
+      "ok": true,
+      "ms": 925,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "新建项目项目名称描述系统地址 仅备注展示，不参与 AI 分析与执行；执行目标在「环境管理」配置。 取消保存",
+        "w": 520,
+        "h": 330
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "projects",
+      "name": "编辑项目弹窗",
+      "ok": true,
+      "ms": 1015,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "编辑项目项目名称描述系统地址 仅备注展示，不参与 AI 分析与执行；执行目标在「环境管理」配置。 取消保存",
+        "w": 520,
+        "h": 330
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "projects",
+      "name": "查询按钮",
+      "ok": true,
+      "ms": 1209,
+      "detail": {
+        "found": true,
+        "hitOk": true,
+        "text": "查询"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "documents",
+      "name": "版本抽屉",
+      "ok": true,
+      "ms": 1019,
+      "detail": {
+        "type": ".el-drawer",
+        "text": "版本历史 · 电商平台支付中心产品需求文档V1.2.docx版本内容指纹时间操作 v1 506e8ee0b8e97332b69f64f35297d2a40f1e3907298cea59702f3741f9a66a442026-12-01 0",
+        "w": 720,
+        "h": 1000
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "documents",
+      "name": "删除确认框（取消）",
+      "ok": true,
+      "ms": 811,
+      "detail": {
+        "type": ".el-message-box",
+        "text": "删除确认将删除文档「电商平台支付中心产品需求文档V1.2.docx」，同时整链软删除其需求 759 条、测试点 33 条、用例 6 条（含已审核资产，行数据不物理删除）。确认？取消删除",
+        "w": 420,
+        "h": 200
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "documents",
+      "name": "切换项目后生成测试点 popover",
+      "ok": true,
+      "ms": 4328,
+      "detail": {
+        "found": true,
+        "text": "接口测试点生成参数默认：不限制前缀、全部方法、上限 50接口前缀HTTP 方法全部方法生成条数上限上限 0 表示不限制开"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "详情抽屉",
+      "ok": true,
+      "ms": 1010,
+      "detail": {
+        "type": ".el-drawer",
+        "text": "需求详情AI 评审需求 通过并锁定 驳回 拆解粒度反馈 查看测试点（0） 查看用例（0） 来源文档电商平台支付中心产品需求文档V1.2.docx依据信息不足审核待复核下游测试点0下游用例0锁定否Prompt 版本待回溯粒度反馈未反馈可信度：",
+        "w": 864,
+        "h": 1000
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "仅看待复核切换",
+      "ok": true,
+      "ms": 1718,
+      "detail": {
+        "before": true,
+        "after": false
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "随机抽验弹窗",
+      "ok": true,
+      "ms": 919,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "随机抽验随机抽取已通过条目复核：证据是否对得上原文、预期结果是否可验证。ID标题依据优先级操作47金额计算、优惠分摊与组合支付原文明确P1查看详情160退款金额计算与状态迁移合规原文明确P0查看详情38明确文档读者角色原文明确P3查看详情4",
+        "w": 760,
+        "h": 364
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "行内通过确认框（取消）",
+      "ok": true,
+      "ms": 820,
+      "detail": {
+        "type": ".el-message-box",
+        "text": "审核需求 #123确认通过需求 #123「对账差异分类与处理要求」？通过后会被锁定，重新分析不会覆盖。取消确认通过",
+        "w": 420,
+        "h": 152
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "分页翻页",
+      "ok": true,
+      "ms": 1406,
+      "detail": {
+        "active": "2"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "requirements",
+      "name": "未选文档时分析按钮禁用",
+      "ok": true,
+      "ms": 2415,
+      "detail": {
+        "found": true,
+        "disabled": true
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testpoints",
+      "name": "详情抽屉",
+      "ok": true,
+      "ms": 1010,
+      "detail": {
+        "type": ".el-drawer",
+        "text": "测试点详情 通过并锁定 驳回 编辑标题执行多次退款时校验累计退款金额与状态迁移来源需求退款金额计算与状态迁移合规模块支付中心-功能验收类型退款金额计算与状态流转优先级P1来源AI 补充依据类型信息不足版本v2审核状态待复核描述针对多次退款场",
+        "w": 792,
+        "h": 1000
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testpoints",
+      "name": "编辑弹窗",
+      "ok": true,
+      "ms": 1034,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "编辑测试点标题模块描述预期行为前置条件类型退款金额计算与状态流转优先级P1审核状态待复核取消保存",
+        "w": 560,
+        "h": 580
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testpoints",
+      "name": "生成用例前置说明弹窗（取消）",
+      "ok": true,
+      "ms": 816,
+      "detail": {
+        "type": ".el-message-box",
+        "text": "生成前说明AI 将生成功能用例：无依据 / 推断 / 覆盖不足的用例会被标记为「待复核」，需人工确认后才建议批量通过。取消继续生成",
+        "w": 420,
+        "h": 152
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testpoints",
+      "name": "失效筛选 + 清空筛选",
+      "ok": true,
+      "ms": 3643,
+      "detail": {
+        "empty": true,
+        "rows": 20
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testcases",
+      "name": "详情抽屉",
+      "ok": true,
+      "ms": 1010,
+      "detail": {
+        "type": ".el-drawer",
+        "text": "用例详情与编辑来源需求表1 术语说明来源测试点表1 术语说明场景类型正向依据类型信息不足待复核原因存在质量问题审核状态待复核模块术语与缩略语保护状态无质量提示用例存在待确认内容，需人工复核需求未明确二次审批的审批人、审批节点及审批顺序；本用",
+        "w": 864,
+        "h": 1000
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "testcases",
+      "name": "分页翻页（有第2页才验证）",
+      "ok": true,
+      "ms": 3,
+      "detail": {
+        "skipped": "当前筛选结果不足一页",
+        "rows": 6
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "executions",
+      "name": "开始执行（0 用例 warning）",
+      "ok": true,
+      "ms": 2916,
+      "detail": [
+        "没有可执行的用例：请先确认接口用例已审核通过，并在「环境管理」配置执行环境"
+      ],
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "quality",
+      "name": "历史报告查看",
+      "ok": true,
+      "ms": 2016,
+      "detail": {
+        "before": true,
+        "after": true
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "quality",
+      "name": "定位按钮跳转",
+      "ok": true,
+      "ms": 513,
+      "detail": true,
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "quality",
+      "name": "执行质量检查",
+      "ok": true,
+      "ms": 411,
+      "detail": {
+        "done": true
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "evaluations",
+      "name": "概览创建第一次评测",
+      "ok": true,
+      "ms": 1249,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "创建评测任务项目示例-商城用例类型功能用例接口用例评测来源生成批次按需求手动选择用例金标数据集生成批次选择生成批次评测指标结构完整性需求/测试点关联预期结果可验证重复用例需求追溯LLM 评审 开启后调用大模型对比目标与金标，结论仅作复核建议",
+        "w": 620,
+        "h": 604
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "evaluations",
+      "name": "评测任务页签 + 创建弹窗",
+      "ok": true,
+      "ms": 2131,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "创建评测任务项目示例-商城用例类型功能用例接口用例评测来源生成批次按需求手动选择用例金标数据集生成批次选择生成批次评测指标结构完整性需求/测试点关联预期结果可验证重复用例需求追溯LLM 评审 开启后调用大模型对比目标与金标，结论仅作复核建议",
+        "w": 620,
+        "h": 604
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "evaluations",
+      "name": "金标数据集页签 + 创建弹窗",
+      "ok": true,
+      "ms": 2143,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "创建金标数据集项目示例-商城用例类型功能用例接口用例选择用例选择已人工确认的功能用例作为金标名称取消创建",
+        "w": 560,
+        "h": 320
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "ai-config",
+      "name": "测试 Embedding（空模型提示）",
+      "ok": true,
+      "ms": 1615,
+      "detail": [
+        "请先填写 Embedding 模型（留空表示关闭语义去重）"
+      ],
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "ai-config",
+      "name": "新建 Prompt 弹窗",
+      "ok": true,
+      "ms": 931,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "新建 Prompt提示：本表为预留能力，当前生成链路使用内置 Prompt 模板（backend/app/core/prompt.py），此处保存的配置暂不生效。名称任务类型选择或输入任务类型版本启用内容取消保存",
+        "w": 640,
+        "h": 592
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "ai-config",
+      "name": "Embedding 下拉选项与说明",
+      "ok": true,
+      "ms": 1134,
+      "detail": {
+        "options": [
+          "text-embedding-3-smallOpenAI · 1536 维 · 通用便宜",
+          "text-embedding-3-largeOpenAI · 3072 维 · 精度更高",
+          "bge-m3BAAI 开源 · 1024 维 · 多语言",
+          "bge-large-zh-v1.5BAAI 开源 · 1024 维 · 中文",
+          "nomic-embed-textOllama 本地 · 768 维"
+        ]
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "ai-config",
+      "name": "保存配置",
+      "ok": true,
+      "ms": 2014,
+      "detail": [
+        "配置已保存"
+      ],
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "ai-config",
+      "name": "调用日志筛选 + 翻页",
+      "ok": true,
+      "ms": 3341,
+      "detail": {
+        "filtered": "共 475 条20条/页 1 2345624",
+        "active": "2"
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "environments",
+      "name": "编辑环境弹窗",
+      "ok": true,
+      "ms": 1033,
+      "detail": {
+        "type": ".el-dialog",
+        "text": "编辑环境环境名Base URLToken Token 会作为执行请求的 Bearer Token 注入；执行快照与导出均按值脱敏。 允许 Host 除 Base URL 主机外，额外允许执行器访问的域名/IP（逗号分隔）；本地服务填 127",
+        "w": 560,
+        "h": 535
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    },
+    {
+      "page": "environments",
+      "name": "同名环境覆盖确认（取消）",
+      "ok": true,
+      "ms": 3664,
+      "detail": {
+        "type": ".el-message-box",
+        "text": "同名环境已存在同名环境「点击测试环境」，继续保存会覆盖它的 Base URL / Token / 白名单 / 超时等配置。确认覆盖？取消覆盖保存",
+        "w": 420,
+        "h": 152
+      },
+      "events": {
+        "exceptions": [],
+        "consoleErrors": [],
+        "badResponses": []
+      }
+    }
+  ],
+  "summary": {
+    "total": 40,
+    "passed": 40,
+    "failed": 0
+  },
+  "pageErrors": {}
+}
