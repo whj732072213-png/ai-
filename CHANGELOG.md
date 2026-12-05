@@ -4,6 +4,21 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-05 · 文档歧义评审超时修复（默认后台任务 + 分块并发）
+
+**修复**
+- 文档中心「歧义评审」在 759 条需求的 Word 文档上触发前端 `timeout of 120000ms exceeded`：根因是 400 条上限 → 7 块 LLM **串行**评审实测 **352s**（39–74s/块），超过 axios 120s；后端请求实际继续执行，并已落库 252 条澄清。现改为**默认后台任务**：`POST /api/documents/{id}/ambiguity-review` 立即返回 `job_id`，前端轮询 `GET /api/jobs/{id}` 展示分块进度/ETA；`wait=true` 仍可同步调用。
+- 分块 LLM 评审改为**并发执行**（默认 4，`ATP_AMBIGUITY_LLM_CONCURRENCY` 可调），7 块由 7 波降为 2 波；块失败隔离、跨块去重、400 条上限语义不变。
+- 同一文档已有运行中评审任务时复用该 job，避免重复调用与计费；注册活线程避免慢块被 `/jobs` 误判 `is_stalled`。
+- 前端行内进度条（N/M 块 · 已用时/预计剩余）、完成统计弹窗；「部分完成」文案区分分块失败（可重试）与超出 400 条上限（未纳入本次评审）。
+
+**兼容性说明**
+- `POST /api/documents/{id}/ambiguity-review` **默认行为由同步改为异步**（返回 `{job_id,status,type}`）；需要旧同步响应（含 `findings` 明细）的调用方请加 `?wait=true`。
+- 新增 AiJob 类型 `ambiguity_review`；无数据库迁移；新配置 `ATP_AMBIGUITY_LLM_CONCURRENCY`（默认 4）。
+- pytest **594 passed**；`npm run build` 通过。
+
+---
+
 ## 2026-12-05 · 用户使用手册 v1.1（驾驶舱/全局样式 + 评测中心/AI 配置截图）
 
 **文档**

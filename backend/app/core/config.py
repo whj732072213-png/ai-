@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     # docs/plans/16 §3-Q5 实测（2026-12-03）：并发 4 跑 8 块，0 错误/0 429，单调用延迟中位 36.6s
     # 不升反降（并发 2 基线 47.1s），墙钟/块 9.5s vs 26.5s ≈2.8×；无 provider 排队迹象
     analyze_concurrency: int = 4
+    # 文档歧义评审分块 LLM 并发（docs/plans/17 阶段四：400 条需求 = 7 块，串行约 6 分钟会超过前端 120s 超时）
+    ambiguity_llm_concurrency: int = 4
     # docs/plans/16 Q3：全局大纲确定性注入（默认关；开启后抽取 user 提示追加章节树+术语表，仅作上下文）
     analysis_outline_enabled: bool = False
     analysis_outline_max_chars: int = 800

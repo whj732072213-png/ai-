@@ -538,6 +538,7 @@ function jobRoute(type: string): string {
     functional_case: "/testcases",
     point_gen: "/documents",
     case_gen: "/documents",
+    ambiguity_review: "/documents",
   };
   return map[type] || "/requirements";
 }
@@ -549,6 +550,7 @@ function jobTypeLabel(type: string): string {
     point_gen: "接口测试点生成",
     case_gen: "接口用例生成",
     requirement_testpoint: "需求测试点生成",
+    ambiguity_review: "文档歧义评审",
   };
   return map[type] || type;
 }

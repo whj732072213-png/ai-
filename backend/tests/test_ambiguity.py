@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
@@ -183,9 +184,12 @@ def test_llm_review_chunked_calls_and_counts(monkeypatch):
     db.commit()
 
     calls = {"n": 0}
+    lock = threading.Lock()
 
     def fake_call(system, user, schema, **kwargs):
-        calls["n"] += 1
+        # 分块已改为并发执行，计数需加锁（断言不变）
+        with lock:
+            calls["n"] += 1
         return DocumentAmbiguityResult(findings=[]), False
 
     monkeypatch.setattr("app.requirement.ambiguity.call_structured", fake_call)
@@ -236,10 +240,13 @@ def test_llm_review_chunk_failure_partial_degraded(monkeypatch):
     db.commit()
 
     calls = {"n": 0}
+    lock = threading.Lock()
 
     def fake_call(system, user, schema, **kwargs):
-        calls["n"] += 1
-        if calls["n"] == 2:
+        with lock:
+            calls["n"] += 1
+            seq = calls["n"]
+        if seq == 2:
             raise LLMGenerationError("provider timeout")
         return DocumentAmbiguityResult(findings=[]), False
 

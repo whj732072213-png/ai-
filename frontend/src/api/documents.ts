@@ -45,21 +45,33 @@ export function reparseDocument(documentId: number) {
   return http.post(`/documents/${documentId}/reparse`) as unknown as Promise<Record<string, unknown>>;
 }
 
-/** docs/17 阶段四：文档歧义评审（确定性规则 + 分块 LLM，返回已评审数量与部分完成状态） */
-export function ambiguityReviewDocument(documentId: number) {
-  return http.post(`/documents/${documentId}/ambiguity-review`) as unknown as Promise<{
-    ok: boolean;
-    findings: Record<string, unknown>[];
-    inserted: number;
-    total: number;
-    deterministic: number;
-    degraded: boolean;
-    degraded_message: string;
-    total_requirements: number;
-    reviewed_count: number;
-    partial: boolean;
-    llm?: Record<string, unknown>;
-  }>;
+/** 文档歧义评审的最终结果（后台 job.result 与 sync 响应同构，仅异步时不含 findings 明细） */
+export interface AmbiguityReviewSummary {
+  ok: boolean;
+  inserted: number;
+  deterministic: number;
+  total: number;
+  total_requirements: number;
+  reviewed_count: number;
+  partial: boolean;
+  degraded: boolean;
+  degraded_message: string;
+  llm?: Record<string, unknown>;
+  stage?: string;
+  chunk_done?: number;
+  chunk_total?: number;
+  elapsed_ms?: number;
+  eta_ms?: number | null;
+}
+
+/**
+ * docs/17 阶段四：文档歧义评审（确定性规则 + 分块并发 LLM）。
+ * 默认后台任务：长文档多块评审需数分钟，同步请求会触发 120s 超时；返回 job_id 后用 getJob 轮询。
+ */
+export function ambiguityReviewDocument(documentId: number, wait = false) {
+  return http.post(`/documents/${documentId}/ambiguity-review`, null, {
+    params: { wait },
+  }) as unknown as Promise<{ job_id: number; status: string; type: string; reused?: boolean }>;
 }
 
 export function generateApiPoints(

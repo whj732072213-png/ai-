@@ -12,17 +12,25 @@
 """
 from __future__ import annotations
 
+import logging
 import re
+import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.cache import sha256
+from app.core.config import settings
+from app.core.eta import estimate_eta
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import document_ambiguity_review_prompt
-from app.models import BusinessRule, Clarification, Document, Requirement
+from app.models import AiJob, BusinessRule, Clarification, Document, Requirement
+
+logger = logging.getLogger(__name__)
 
 FINDING_KINDS = ("ambiguity", "inconsistency", "incomplete")
 
@@ -272,14 +280,37 @@ def detect_document_ambiguities(db: Session, document: Document, requirements: l
     return {"deterministic": len(det), "inserted": inserted}
 
 
+def _review_chunk(document: Document, chunk_lines: list[str]) -> tuple[list[dict], str]:
+    """单块 LLM 评审：返回（findings, 错误信息）。块内失败隔离，不拖垮其余块。"""
+    summary = "\n".join(chunk_lines)
+    system, user = document_ambiguity_review_prompt(summary)
+    content_fp = sha256(user)[:12]
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            DocumentAmbiguityResult,
+            spec_hash=document.content_hash or str(document.id),
+            operation_id=f"document_ambiguity:{content_fp}:{document.id}",
+            task_type="document_ambiguity_review",
+        )
+    except (LLMUnavailableError, LLMGenerationError) as exc:
+        return [], str(exc)[:200]
+    return [item.model_dump() for item in result.findings], ""
+
+
 def _llm_review(
     db: Session,
     document: Document,
     requirements: list[Requirement],
     rules_by_requirement: dict[int, list[BusinessRule]],
+    *,
+    progress_cb=None,
+    concurrency: int | None = None,
 ) -> tuple[list[dict], dict]:
-    """文档级 LLM 评审（docs/plans/17 阶段四分块化）：
-    需求清单按块（60 条/块）逐块评审，块内失败不影响其余块；
+    """文档级 LLM 评审（分块 + 块内并发）：
+    需求清单按块（60 条/块）拆分后并发评审（默认 settings.ambiguity_llm_concurrency=4），
+    块内失败不影响其余块，进度经 progress_cb(done, total, failed) 上报；
     超过上限的需求显式计入「未评审」，由调用方汇报部分完成状态（不再静默截断）。"""
     llm_status: dict = {
         "called": False,
@@ -288,6 +319,7 @@ def _llm_review(
         "chunks": 0,
         "failed_chunks": 0,
         "reviewed_requirements": 0,
+        "concurrency": 0,
     }
     if not requirements:
         return [], llm_status
@@ -301,33 +333,36 @@ def _llm_review(
         lines.append(f"#{req.id} {req.title}｜{description}｜规则:{rule_text}")
 
     chunks = [lines[offset : offset + AMBIGUITY_LLM_CHUNK_SIZE] for offset in range(0, len(lines), AMBIGUITY_LLM_CHUNK_SIZE)]
-    findings: list[dict] = []
+    workers = max(1, min(concurrency or settings.ambiguity_llm_concurrency, len(chunks)))
     llm_status["called"] = True
     llm_status["chunks"] = len(chunks)
     llm_status["reviewed_requirements"] = len(reviewed)
-    for chunk_lines in chunks:
-        summary = "\n".join(chunk_lines)
-        system, user = document_ambiguity_review_prompt(summary)
-        content_fp = sha256(user)[:12]
-        try:
-            result, _ = call_structured(
-                system,
-                user,
-                DocumentAmbiguityResult,
-                spec_hash=document.content_hash or str(document.id),
-                operation_id=f"document_ambiguity:{content_fp}:{document.id}",
-                task_type="document_ambiguity_review",
-            )
-            findings.extend(item.model_dump() for item in result.findings)
-        except (LLMUnavailableError, LLMGenerationError) as exc:
-            llm_status["failed_chunks"] += 1
-            if llm_status["error"]:
-                continue
-            llm_status["error"] = str(exc)[:200]
+    llm_status["concurrency"] = workers
 
-    if llm_status["failed_chunks"] == 0:
+    chunk_findings: list[list[dict]] = [[] for _ in chunks]
+    chunk_errors = [""] * len(chunks)
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ambiguity-review") as pool:
+        futures = {pool.submit(_review_chunk, document, chunk): index for index, chunk in enumerate(chunks)}
+        for future in as_completed(futures):
+            index = futures[future]
+            chunk_findings[index], chunk_errors[index] = future.result()
+            done += 1
+            if progress_cb is not None:
+                failed_so_far = sum(1 for error in chunk_errors if error)
+                try:
+                    progress_cb(done, len(chunks), failed_so_far)
+                except Exception:  # noqa: BLE001 - 进度上报失败不影响评审本体
+                    logger.warning("歧义评审进度上报失败", exc_info=True)
+
+    findings = [item for chunk in chunk_findings for item in chunk]
+    failed_chunks = sum(1 for error in chunk_errors if error)
+    llm_status["failed_chunks"] = failed_chunks
+    if failed_chunks:
+        llm_status["error"] = next(error for error in chunk_errors if error)
+    if failed_chunks == 0:
         llm_status["status"] = "ok"
-    elif llm_status["failed_chunks"] == len(chunks):
+    elif failed_chunks == len(chunks):
         llm_status["status"] = "unavailable"
     else:
         llm_status["status"] = "partial"
@@ -343,8 +378,8 @@ def _llm_review(
     return deduped, llm_status
 
 
-def review_document_ambiguities(db: Session, document: Document) -> dict:
-    """显式文档歧义评审：确定性规则 + 文档级 LLM（分块、部分完成状态），产出并持久化 Clarification。"""
+def review_document_ambiguities(db: Session, document: Document, *, progress_cb=None) -> dict:
+    """显式文档歧义评审：确定性规则 + 文档级分块并发 LLM，产出并持久化 Clarification。"""
     requirements = (
         db.query(Requirement)
         .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
@@ -352,7 +387,13 @@ def review_document_ambiguities(db: Session, document: Document) -> dict:
     )
     rules_by_requirement = _load_rules(db, requirements)
     det = detect_deterministic_conflicts(requirements, rules_by_requirement)
-    llm_findings, llm_status = _llm_review(db, document, requirements, rules_by_requirement)
+    llm_findings, llm_status = _llm_review(
+        db,
+        document,
+        requirements,
+        rules_by_requirement,
+        progress_cb=progress_cb,
+    )
     findings = det + llm_findings
     inserted = _persist_findings(db, requirements, findings)
     db.commit()
@@ -385,3 +426,67 @@ def review_document_ambiguities(db: Session, document: Document) -> dict:
                 + ("已用确定性规则做冲突检测" if det else "确定性规则也未发现可自动提示的冲突，请配置模型后重试或人工复核")
             )
     return result
+
+
+def run_ambiguity_review_job(job_id: int, document_id: int) -> None:
+    """后台线程执行文档歧义评审：分块并发 + 进度/ETA 写 AiJob，前端轮询。
+
+    759 条需求 = 7 块，串行实测每块 39~74s（合计约 6 分钟），同步 HTTP 必然超过前端 120s 超时，
+    因此端点默认异步（wait=false），由本函数在后台跑完后再落 Clarification。
+    """
+    from app.core.db import SessionLocal
+    from app.requirement.service import unregister_analysis_thread
+
+    db = SessionLocal()
+    started = time.monotonic()
+    job = None
+    try:
+        job = db.get(AiJob, job_id)
+        if job is None:
+            return
+        document = db.get(Document, document_id)
+        if document is None or document.deleted_at is not None:
+            raise ValueError("document not found")
+        job.result = {"stage": "reviewing", "chunk_done": 0, "chunk_total": 0}
+        db.commit()
+
+        def progress(done: int, total: int, failed: int) -> None:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            job.progress = max(0, min(99, int(done * 99 / max(1, total))))
+            job.result = {
+                "stage": "reviewing",
+                "chunk_done": done,
+                "chunk_total": total,
+                "failed_chunks": failed,
+                "elapsed_ms": elapsed_ms,
+                "eta_ms": estimate_eta(elapsed_ms, done, total, "reviewing"),
+            }
+            db.commit()
+
+        result = review_document_ambiguities(db, document, progress_cb=progress)
+        llm = result.get("llm") or {}
+        summary = {key: value for key, value in result.items() if key != "findings"}
+        chunks = llm.get("chunks", 0)
+        summary.update(
+            stage="done",
+            chunk_done=chunks,
+            chunk_total=chunks,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            eta_ms=0,
+        )
+        job.result = summary
+        job.progress = 100
+        job.status = "succeeded"
+        job.finished_at = datetime.utcnow()
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 - 后台任务异常必须落到 job，供前端展示与重试
+        db.rollback()
+        job = db.get(AiJob, job_id)
+        if job is not None:
+            job.status = "failed"
+            job.error = str(exc)[:500]
+            job.finished_at = datetime.utcnow()
+            db.commit()
+    finally:
+        unregister_analysis_thread(job_id)
+        db.close()

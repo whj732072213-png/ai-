@@ -87,7 +87,15 @@
               <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
             </div>
           </el-popover>
-          <el-button link type="warning" :loading="ambDocId === row.id" @click="ambiguityReview(row)">歧义评审</el-button>
+          <el-button
+            link
+            type="warning"
+            :loading="ambJob?.docId === row.id"
+            :disabled="!!ambJob && ambJob.docId !== row.id"
+            @click="ambiguityReview(row)"
+          >
+            歧义评审
+          </el-button>
           <el-button
             v-if="reparsable(row)"
             link
@@ -100,6 +108,13 @@
             重新解析
           </el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
+          <div v-if="ambJob && ambJob.docId === row.id" style="margin-top: 4px">
+            <el-progress :percentage="ambJob.progress" :stroke-width="6" />
+            <div class="muted">
+              歧义评审：{{ ambJob.chunkDone }}/{{ ambJob.chunkTotal || "?" }} 块 ·
+              已用时 {{ formatMs(ambJob.elapsedMs) }} · 预计剩余 {{ formatMs(ambJob.etaMs) }}
+            </div>
+          </div>
           <div v-if="genJob && genJob.docId === row.id" style="margin-top: 4px">
             <el-progress :percentage="genJob.progress" :stroke-width="6" />
             <div class="muted">
@@ -359,28 +374,117 @@ async function reparse(row: DocumentItem) {
   }
 }
 
-const ambDocId = ref<number | null>(null);
+interface AmbJobState {
+  docId: number;
+  jobId: number;
+  progress: number;
+  chunkDone: number;
+  chunkTotal: number;
+  elapsedMs: number | null;
+  etaMs: number | null;
+}
 
-/** docs/17 阶段四：文档歧义评审——展示已评审数量与部分完成状态 */
-async function ambiguityReview(row: DocumentItem) {
-  ambDocId.value = row.id;
-  try {
-    const result = await ambiguityReviewDocument(row.id);
-    const partial = result.partial
-      ? `（部分完成：LLM 已评审 ${result.reviewed_count}/${result.total_requirements} 条需求，其余待重试或人工复核）`
-      : `（LLM 已评审 ${result.reviewed_count}/${result.total_requirements} 条需求）`;
-    const summary = `发现 ${result.total} 个问题（确定性 ${result.deterministic} + LLM ${result.total - result.deterministic}），新增澄清 ${result.inserted} 条${partial}`;
-    if (result.degraded) {
-      await ElMessageBox.alert(`${summary}\n\n${result.degraded_message}`, "歧义评审完成（降级）", {
-        confirmButtonText: "知道了",
-      });
-    } else {
-      ElMessage.success(summary);
+const ambJob = ref<AmbJobState | null>(null);
+let ambPollTimer: number | null = null;
+
+function stopAmbPolling() {
+  if (ambPollTimer !== null) {
+    clearInterval(ambPollTimer);
+    ambPollTimer = null;
+  }
+}
+
+/** docs/17 阶段四：歧义评审改为后台任务 + 轮询（长文档 7 块 × 约 50s，同步必超时） */
+async function showAmbiguitySummary(result: Record<string, any>) {
+  const totalRequirements = Number(result.total_requirements || 0);
+  const reviewedCount = Number(result.reviewed_count || 0);
+  const failedChunks = Number(result.llm?.failed_chunks || 0);
+  const notReviewed = Math.max(0, totalRequirements - reviewedCount);
+  let partial = `（LLM 已评审 ${reviewedCount}/${totalRequirements} 条需求）`;
+  if (failedChunks > 0) {
+    partial = `（部分完成：${failedChunks} 个分块调用失败，已评审 ${reviewedCount}/${totalRequirements} 条，可重试或人工复核）`;
+  } else if (notReviewed > 0) {
+    partial = `（LLM 已评审 ${reviewedCount}/${totalRequirements} 条；其余 ${notReviewed} 条超出单次上限 400 条，未纳入本次 AI 评审，可人工复核）`;
+  }
+  const llmCount = (result.total || 0) - (result.deterministic || 0);
+  const summary = `发现 ${result.total || 0} 个问题（确定性 ${result.deterministic || 0} + LLM ${llmCount}），新增澄清 ${
+    result.inserted || 0
+  } 条${partial}`;
+  if (result.degraded) {
+    await ElMessageBox.alert(`${summary}\n\n${result.degraded_message || ""}`, "歧义评审完成（降级）", {
+      confirmButtonText: "知道了",
+    });
+  } else {
+    ElMessage.success(summary);
+  }
+}
+
+async function pollAmbJob() {
+  if (!ambJob.value) return;
+  const jobId = ambJob.value.jobId;
+  stopAmbPolling();
+  let failures = 0;
+  ambPollTimer = window.setInterval(async () => {
+    if (!ambJob.value || ambJob.value.jobId !== jobId) return;
+    try {
+      const job = await getJob(jobId);
+      failures = 0;
+      const result: Record<string, any> = job.result || {};
+      ambJob.value.progress = job.progress ?? 0;
+      ambJob.value.chunkDone = Number(result.chunk_done ?? 0);
+      ambJob.value.chunkTotal = Number(result.chunk_total ?? 0);
+      ambJob.value.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
+      ambJob.value.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
+      if (job.status === "running" && job.is_stalled) {
+        stopAmbPolling();
+        ambJob.value = null;
+        ElMessage.error("歧义评审任务已中断（后台进程可能已重启或平台被关闭），请重新发起");
+        return;
+      }
+      if (job.status === "succeeded" || job.status === "failed") {
+        stopAmbPolling();
+        ambJob.value = null;
+        if (job.status === "failed") {
+          ElMessage.error(`歧义评审失败：${job.error || "未知错误"}`);
+          return;
+        }
+        await showAmbiguitySummary(result);
+      }
+    } catch {
+      failures += 1;
+      if (failures >= 3) {
+        stopAmbPolling();
+        ambJob.value = null;
+        ElMessage.error("任务状态获取失败，请刷新页面后重新查看");
+      }
     }
+  }, 1500);
+}
+
+async function ambiguityReview(row: DocumentItem) {
+  if (ambJob.value) {
+    ElMessage.warning("已有歧义评审任务进行中，请等待完成");
+    return;
+  }
+  try {
+    const started = await ambiguityReviewDocument(row.id);
+    if (!started?.job_id) {
+      ElMessage.error("未获取到评审任务编号");
+      return;
+    }
+    ambJob.value = {
+      docId: row.id,
+      jobId: started.job_id,
+      progress: 0,
+      chunkDone: 0,
+      chunkTotal: 0,
+      elapsedMs: null,
+      etaMs: null,
+    };
+    if (started.reused) ElMessage.info("该文档已有评审任务在运行，已接续展示进度");
+    await pollAmbJob();
   } catch {
-    /* 已由全局拦截器提示 */
-  } finally {
-    ambDocId.value = null;
+    /* 已由全局 axios 拦截器提示 */
   }
 }
 
@@ -597,7 +701,10 @@ onMounted(async () => {
     await loadDocuments();
   }
 });
-onUnmounted(stopGenPolling);
+onUnmounted(() => {
+  stopGenPolling();
+  stopAmbPolling();
+});
 </script>
 
 <style scoped>

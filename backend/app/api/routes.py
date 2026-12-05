@@ -2026,10 +2026,46 @@ def review_requirement_endpoint(requirement_id: int, db: Session = Depends(get_d
 
 
 @router.post("/documents/{document_id}/ambiguity-review")
-def review_document_ambiguity_endpoint(document_id: int, db: Session = Depends(get_db)):
-    """DEF-004：文档级歧义/冲突评审（确定性规则 + 文档级 LLM），产出 kind 化 Clarification。"""
+def review_document_ambiguity_endpoint(document_id: int, wait: bool = False, db: Session = Depends(get_db)):
+    """DEF-004：文档级歧义/冲突评审（确定性规则 + 分块并发 LLM），产出 kind 化 Clarification。
+
+    默认异步（wait=false）：立即返回 job_id，用 `GET /api/jobs/{id}` 轮询进度与结果。
+    长文档（759 条需求 → 7 块、串行实测约 6 分钟）同步调用必然超过前端 120s 超时，
+    故默认改为后台任务；`wait=true` 保留原同步行为（脚本/测试用）。
+    同一文档已有运行中的评审任务时复用该 job，避免重复计费。
+    """
     document = _document_or_404(db, document_id)
-    return ambiguity_detector.review_document_ambiguities(db, document)
+    if wait:
+        return ambiguity_detector.review_document_ambiguities(db, document)
+    running = (
+        db.query(AiJob)
+        .filter(AiJob.type == "ambiguity_review", AiJob.status == "running")
+        .order_by(AiJob.id.desc())
+        .all()
+    )
+    for existing in running:
+        if (existing.params or {}).get("document_id") != document.id:
+            continue
+        if not _job_is_stalled(existing):
+            return {"job_id": existing.id, "status": "running", "type": "ambiguity_review", "reused": True}
+    job = AiJob(
+        type="ambiguity_review",
+        status="running",
+        params={"document_id": document.id},
+        prompt_version=get_prompt_version(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    thread = threading.Thread(
+        target=ambiguity_detector.run_ambiguity_review_job,
+        args=(job.id, document.id),
+        daemon=True,
+    )
+    # 注册活线程：评审单块可达 60s+，避免 /jobs 的心跳判定把慢任务误报成 stalled
+    requirement_service.register_analysis_thread(job.id, thread)
+    thread.start()
+    return {"job_id": job.id, "status": "running", "type": "ambiguity_review"}
 
 
 @router.get("/requirements/{requirement_id}")
