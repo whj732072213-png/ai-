@@ -14,64 +14,74 @@
       </template>
     </el-alert>
 
-    <!-- 概览：日期状态 + 数据链路 + 快捷入口 -->
-    <el-card class="overview-card" shadow="never">
-      <div class="overview-head">
-        <span class="overview-date">{{ greeting }} · {{ todayText }}</span>
-        <span class="overview-status">{{ aiConfigured ? "AI 模型已配置" : "AI 模型未配置" }} · 本地运行 127.0.0.1</span>
-        <div class="overview-actions">
-          <el-button size="small" type="primary" @click="go('/documents')">上传文档</el-button>
-          <el-button size="small" @click="go('/requirements')">AI 需求分析</el-button>
-          <el-button size="small" text @click="go('/projects')">项目管理</el-button>
+    <!-- 驾驶舱：总览 + 状态 + 数据链路 + 快捷入口 -->
+    <section class="cockpit">
+      <div class="cockpit-left">
+        <div class="cockpit-kicker">{{ greeting }} · {{ todayText }}</div>
+        <h2 class="cockpit-title">工作台概览</h2>
+        <p class="cockpit-sub">需求分析 → 测试点 → 用例 → 执行，本地闭环管理测试资产。</p>
+        <div class="cockpit-actions">
+          <el-button class="cockpit-btn primary" @click="go('/documents')">
+            <el-icon><Upload /></el-icon><span>上传文档</span>
+          </el-button>
+          <el-button class="cockpit-btn" @click="go('/requirements')">
+            <el-icon><DataAnalysis /></el-icon><span>AI 需求分析</span>
+          </el-button>
+          <el-button class="cockpit-btn ghost" @click="go('/projects')">项目管理</el-button>
         </div>
       </div>
-      <div class="chain">
-        <template v-for="(step, index) in pipeline" :key="step.label">
-          <span
-            class="chain-step"
-            :class="{ active: index === activePipeIndex }"
+      <div class="cockpit-right">
+        <div class="cockpit-meta">
+          <span class="meta-dot" :class="{ warn: !aiConfigured }"></span>
+          <span>{{ aiConfigured ? "AI 模型已配置" : "AI 模型未配置" }}</span>
+          <span class="meta-sep"></span>
+          <span>本地运行 127.0.0.1</span>
+          <span class="meta-sep"></span>
+          <span>运行中任务 {{ runningJobs.length }}</span>
+        </div>
+        <div class="cockpit-chain">
+          <div
+            v-for="(step, index) in pipeline"
+            :key="step.label"
+            class="chain-item"
+            :class="{ active: index === activePipeIndex, done: step.value > 0 && index !== activePipeIndex }"
             role="button"
             tabindex="0"
             @click="go(step.route)"
             @keyup.enter="go(step.route)"
           >
-            <span class="chain-label">{{ step.label }}</span>
-            <span class="chain-value">{{ step.value }}</span>
-          </span>
-          <span v-if="index < pipeline.length - 1" class="chain-sep">›</span>
-        </template>
-        <span class="chain-hint">{{ nextActions.length > 0 ? `建议下一步：${nextActions[0].label}` : "数据链路完整，待办已清空" }}</span>
+            <span class="chain-mark">{{ step.value > 0 ? "✓" : index + 1 }}</span>
+            <span class="chain-name">{{ step.label }}</span>
+          </div>
+        </div>
+        <div class="cockpit-hint">{{ nextActions.length > 0 ? `建议下一步：${nextActions[0].label}` : "数据链路完整，待办已清空" }}</div>
       </div>
-    </el-card>
+    </section>
 
     <!-- 指标 -->
-    <el-card class="stat-card" shadow="never">
-      <div class="stat-row">
-        <div class="stat-item" role="button" tabindex="0" @click="go('/projects')" @keyup.enter="go('/projects')">
-          <div class="stat-label">项目</div>
-          <div class="stat-value">{{ projects.length }}</div>
-          <div class="stat-sub">{{ activeProjects }} 个进行中 · 文档 {{ docsTotal }} 份</div>
+    <section class="kpi-grid">
+      <div
+        v-for="card in cards"
+        :key="card.label"
+        class="kpi-card"
+        role="button"
+        tabindex="0"
+        @click="go(card.route)"
+        @keyup.enter="go(card.route)"
+      >
+        <div class="kpi-icon">
+          <el-icon :size="18"><component :is="card.icon" /></el-icon>
         </div>
-        <div class="stat-item" role="button" tabindex="0" @click="go('/requirements')" @keyup.enter="go('/requirements')">
-          <div class="stat-label">需求</div>
-          <div class="stat-value">{{ reqTotal }}</div>
-          <div class="stat-sub">{{ pendingRequirements > 0 ? `待复核 ${pendingRequirements} 条` : "全部已处理" }}</div>
-        </div>
-        <div class="stat-item" role="button" tabindex="0" @click="go('/testpoints')" @keyup.enter="go('/testpoints')">
-          <div class="stat-label">测试点</div>
-          <div class="stat-value">{{ tpTotal }}</div>
-          <div class="stat-sub">{{ pendingTestpoints > 0 ? `待复核 ${pendingTestpoints} 条` : "全部已处理" }}</div>
-        </div>
-        <div class="stat-item" role="button" tabindex="0" @click="go('/testcases')" @keyup.enter="go('/testcases')">
-          <div class="stat-label">用例</div>
-          <div class="stat-value">{{ caseTotal }}</div>
-          <div class="stat-sub">{{ pendingTestcases > 0 ? `待复核 ${pendingTestcases} 条` : `接口已通过 ${approvedApiCases} 条` }}</div>
+        <div class="kpi-body">
+          <div class="kpi-label">{{ card.label }}</div>
+          <div class="kpi-value">{{ card.value }}</div>
+          <div class="kpi-sub">{{ card.sub }}</div>
         </div>
       </div>
-    </el-card>
+    </section>
 
-    <el-row :gutter="16">
-      <el-col :lg="16" :md="24" :sm="24">
+    <div class="main-grid">
+      <div class="grid-col">
         <el-card class="panel" shadow="never">
           <template #header>
             <div class="panel-head">
@@ -79,14 +89,12 @@
               <span class="panel-hint">{{ nextActions.length }} 条 · 按优先级排序</span>
             </div>
           </template>
-          <el-empty v-if="nextActions.length === 0" description="当前没有阻塞项" :image-size="60">
-            <el-button size="small" @click="go('/testcases')">去看看用例</el-button>
-          </el-empty>
+          <div v-if="nextActions.length === 0" class="empty-text">当前没有阻塞项，状态很健康</div>
           <div v-else class="action-list">
             <div
               v-for="(action, index) in nextActions.slice(0, 4)"
               :key="action.label"
-              class="action-item"
+              class="action-row"
               :class="{ primary: index === 0 }"
               role="button"
               tabindex="0"
@@ -95,11 +103,9 @@
             >
               <span class="action-index">{{ index + 1 }}</span>
               <span class="action-text">{{ action.label }}</span>
-              <el-icon><ArrowRight /></el-icon>
+              <el-icon class="action-arrow"><ArrowRight /></el-icon>
             </div>
-            <div v-if="nextActions.length > 4" class="panel-hint more-hint">
-              还有 {{ nextActions.length - 4 }} 条建议，处理完当前项后自动更新
-            </div>
+            <div v-if="nextActions.length > 4" class="panel-foot">还有 {{ nextActions.length - 4 }} 条建议，处理完当前项后自动更新</div>
           </div>
         </el-card>
 
@@ -110,11 +116,11 @@
               <span class="panel-hint">共 {{ pendingTotal }} 项</span>
             </div>
           </template>
-          <div class="todo-row">
+          <div class="todo-grid">
             <div
               v-for="todo in todos"
               :key="todo.label"
-              class="todo-item"
+              class="todo-cell"
               :class="{ empty: todo.count === 0 }"
               role="button"
               tabindex="0"
@@ -135,8 +141,13 @@
               <el-button link type="primary" size="small" @click="go('/projects')">全部项目</el-button>
             </div>
           </template>
-          <el-table :data="projects.slice(0, 5)" size="small" class="project-table" @row-click="(row: any) => go(`/documents?projectId=${row.id}`)">
-            <el-table-column prop="name" label="项目" min-width="160" show-overflow-tooltip />
+          <el-table
+            :data="projects.slice(0, 5)"
+            size="small"
+            class="project-table"
+            @row-click="(row: any) => go(`/documents?projectId=${row.id}`)"
+          >
+            <el-table-column prop="name" label="项目" min-width="180" show-overflow-tooltip />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag size="small" effect="plain" :type="projectStatusTag(row.status)">{{ projectStatusLabel(row.status) }}</el-tag>
@@ -151,9 +162,9 @@
             </template>
           </el-table>
         </el-card>
-      </el-col>
+      </div>
 
-      <el-col :lg="8" :md="24" :sm="24">
+      <div class="grid-col">
         <el-card class="panel" shadow="never">
           <template #header>
             <div class="panel-head">
@@ -236,8 +247,8 @@
           </div>
           <div v-else class="empty-text">暂无审核/编辑记录</div>
         </el-card>
-      </el-col>
-    </el-row>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -249,6 +260,7 @@ import {
   Collection,
   DataAnalysis,
   Document,
+  Files,
   Folder,
   FolderOpened,
   Guide,
@@ -337,6 +349,15 @@ const cards = computed(() => [
     sub: `${activeProjects.value} 个进行中 · 文档 ${docsTotal.value} 份`,
     route: "/projects",
     icon: markRaw(Folder),
+    bg: "#eef4ff",
+    color: "#3b82f6",
+  },
+  {
+    label: "文档",
+    value: docsTotal.value,
+    sub: `覆盖 ${projects.value.length} 个项目`,
+    route: "/documents",
+    icon: markRaw(Files),
     bg: "#eef4ff",
     color: "#3b82f6",
   },
@@ -621,131 +642,233 @@ onUnmounted(stopJobsAutoRefresh);
 
 
 <style scoped>
-.dashboard {
-  max-width: 1600px;
+/* ---------- 驾驶舱 ---------- */
+.cockpit {
+  display: flex;
+  gap: 32px;
+  justify-content: space-between;
+  padding: 26px 28px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #1f2d3d 0%, #243b53 55%, #1e3a5f 100%);
+  box-shadow: 0 10px 24px rgba(31, 45, 61, 0.18);
+  color: #fff;
 }
-
-/* 概览 */
-.overview-card {
-  margin-bottom: 12px;
+.cockpit-left {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.overview-card :deep(.el-card__body) {
-  padding: 14px 16px;
+.cockpit-kicker {
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  color: rgba(255, 255, 255, 0.62);
 }
-.overview-head {
+.cockpit-title {
+  margin: 6px 0 0;
+  font-size: 22px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: #fff;
+}
+.cockpit-sub {
+  margin: 8px 0 18px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.cockpit-actions {
   display: flex;
   align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cockpit-actions :deep(.el-button) {
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+.cockpit-actions :deep(.el-button:hover) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #fff;
+}
+.cockpit-actions :deep(.el-button--primary) {
+  background: #fff;
+  border-color: #fff;
+  color: #1f2d3d;
+  font-weight: 500;
+}
+.cockpit-actions :deep(.el-button--primary:hover) {
+  background: #eef4ff;
+  border-color: #eef4ff;
+  color: #1d4ed8;
+}
+.cockpit-actions :deep(.el-button .el-icon) {
+  margin-right: 4px;
+}
+.cockpit-actions :deep(.el-button.is-text) {
+  background: transparent;
+  border-color: transparent;
+  color: rgba(255, 255, 255, 0.85);
+}
+.cockpit-right {
+  flex: 0 1 520px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   gap: 12px;
+  min-width: 0;
+}
+.cockpit-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
-}
-.overview-date {
-  font-size: 13px;
-  color: #303133;
-}
-.overview-status {
   font-size: 12px;
-  color: #909399;
+  color: rgba(255, 255, 255, 0.7);
 }
-.overview-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.meta-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18);
 }
-.chain {
+.meta-dot.warn {
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18);
+}
+.meta-sep {
+  width: 1px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.cockpit-chain {
   display: flex;
-  align-items: center;
   gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed #ebeef5;
   flex-wrap: wrap;
 }
-.chain-step {
+.chain-item {
+  flex: 1 1 0;
+  min-width: 64px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.chain-item:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.chain-mark {
   display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  font-size: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  border-radius: 50%;
 }
-.chain-step:hover {
-  background: #f5f7fa;
+.chain-item.done .chain-mark {
+  background: #34d399;
+  border-color: #34d399;
+  color: #0f172a;
 }
-.chain-label {
-  font-size: 12px;
-  color: #909399;
-}
-.chain-value {
-  font-size: 13px;
+.chain-item.active {
+  background: #fff;
+  border-color: #fff;
+  color: #1f2d3d;
   font-weight: 600;
-  color: #303133;
-  font-variant-numeric: tabular-nums;
 }
-.chain-step.active .chain-label,
-.chain-step.active .chain-value {
-  color: #409eff;
+.chain-item.active .chain-mark {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
 }
-.chain-sep {
-  color: #c0c4cc;
+.cockpit-hint {
   font-size: 12px;
-}
-.chain-hint {
-  margin-left: auto;
-  font-size: 12px;
-  color: #909399;
+  color: rgba(255, 255, 255, 0.68);
 }
 
-/* 指标 */
-.stat-card {
-  margin-bottom: 16px;
-}
-.stat-card :deep(.el-card__body) {
-  padding: 0;
-}
-.stat-row {
+/* ---------- 指标 ---------- */
+.kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
 }
-.stat-item {
-  padding: 14px 18px;
-  border-right: 1px solid #f0f2f5;
+.kpi-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  background: #fff;
+  border: 1px solid #ebeef5;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: all 0.18s ease;
 }
-.stat-item:last-child {
-  border-right: none;
+.kpi-card:hover {
+  border-color: #c7d7ee;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
 }
-.stat-item:hover {
-  background: #fafbfc;
+.kpi-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #2563eb;
 }
-.stat-label {
-  font-size: 12px;
-  color: #909399;
+.kpi-body {
+  min-width: 0;
 }
-.stat-value {
+.kpi-label {
+  font-size: 13px;
+  color: #606266;
+}
+.kpi-value {
   margin-top: 2px;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #303133;
+  font-size: 26px;
+  line-height: 1.15;
+  font-weight: 700;
+  color: #1f2d3d;
   font-variant-numeric: tabular-nums;
 }
-.stat-sub {
+.kpi-sub {
   margin-top: 2px;
   font-size: 12px;
   color: #909399;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* 面板 */
+/* ---------- 主体两栏 ---------- */
+.main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.grid-col {
+  min-width: 0;
+}
 .panel {
   margin-bottom: 16px;
-}
-.panel :deep(.el-card__header) {
-  padding: 12px 16px;
-}
-.panel :deep(.el-card__body) {
-  padding: 12px 16px;
 }
 .panel-head {
   display: flex;
@@ -754,13 +877,20 @@ onUnmounted(stopJobsAutoRefresh);
   gap: 12px;
 }
 .panel-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2d3d;
 }
 .panel-hint {
+  font-size: 13px;
+  font-weight: 400;
+  color: #909399;
+}
+.panel-foot {
+  margin-top: 10px;
   font-size: 12px;
   color: #909399;
+  text-align: right;
 }
 
 /* 下一步建议 */
@@ -768,37 +898,45 @@ onUnmounted(stopJobsAutoRefresh);
   display: flex;
   flex-direction: column;
 }
-.action-item {
+.action-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 6px;
-  font-size: 13px;
+  padding: 12px 10px;
+  font-size: 14px;
   color: #606266;
-  border-bottom: 1px solid #f5f7fa;
+  border-bottom: 1px solid #f2f4f7;
+  border-radius: 6px;
   cursor: pointer;
 }
-.action-item:last-of-type {
+.action-row:last-of-type {
   border-bottom: none;
 }
-.action-item:hover {
-  background: #f5f7fa;
+.action-row:hover {
+  background: #f7f9fc;
 }
-.action-item.primary {
-  color: #303133;
+.action-row.primary {
+  background: #f5f9ff;
+  color: #1d4ed8;
   font-weight: 500;
-}
-.action-item .el-icon {
-  margin-left: auto;
-  color: #c0c4cc;
+  border-bottom-color: transparent;
 }
 .action-index {
-  width: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
   flex: none;
   font-size: 12px;
-  color: #c0c4cc;
-  text-align: center;
+  color: #909399;
+  background: #f2f4f7;
+  border-radius: 50%;
   font-variant-numeric: tabular-nums;
+}
+.action-row.primary .action-index {
+  color: #1d4ed8;
+  background: #dbeafe;
 }
 .action-text {
   min-width: 0;
@@ -806,46 +944,48 @@ onUnmounted(stopJobsAutoRefresh);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.more-hint {
-  margin-top: 8px;
+.action-arrow {
+  margin-left: auto;
+  color: #c0c4cc;
 }
 
 /* 待办 */
-.todo-row {
+.todo-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.todo-item {
-  padding: 8px 14px;
+.todo-cell {
+  padding: 14px 16px;
   border-right: 1px solid #f0f2f5;
+  border-radius: 6px;
   cursor: pointer;
-  transition: background 0.15s ease;
 }
-.todo-item:first-child {
+.todo-cell:first-child {
   padding-left: 0;
 }
-.todo-item:last-child {
+.todo-cell:last-child {
   border-right: none;
 }
-.todo-item:hover {
+.todo-cell:hover {
   background: #fafbfc;
 }
-.todo-item.empty {
+.todo-cell.empty {
   cursor: default;
+  opacity: 0.72;
 }
 .todo-label {
-  font-size: 12px;
-  color: #909399;
+  font-size: 13px;
+  color: #606266;
 }
 .todo-count {
-  margin-top: 2px;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #303133;
+  margin-top: 4px;
+  font-size: 26px;
+  line-height: 1.15;
+  font-weight: 700;
+  color: #1f2d3d;
   font-variant-numeric: tabular-nums;
 }
-.todo-item.empty .todo-count {
+.todo-cell.empty .todo-count {
   color: #c0c4cc;
 }
 .todo-foot {
@@ -853,19 +993,19 @@ onUnmounted(stopJobsAutoRefresh);
   font-size: 12px;
   color: #909399;
 }
-.todo-item:not(.empty) .todo-foot {
+.todo-cell:not(.empty) .todo-foot {
   color: #e6a23c;
 }
 
-/* 最近项目表格 */
+/* 最近项目 */
 .project-table :deep(.el-table__row) {
   cursor: pointer;
 }
 
 /* 运行中任务 */
 .job-row {
-  padding: 8px 0;
-  border-bottom: 1px solid #f5f7fa;
+  padding: 10px 0;
+  border-bottom: 1px solid #f2f4f7;
 }
 .job-row:last-child {
   border-bottom: none;
@@ -878,7 +1018,7 @@ onUnmounted(stopJobsAutoRefresh);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   font-size: 13px;
   color: #606266;
 }
@@ -886,22 +1026,22 @@ onUnmounted(stopJobsAutoRefresh);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
-/* 紧凑空态 */
+/* 空态/提示 */
 .empty-text {
-  padding: 10px 0;
-  font-size: 12px;
+  padding: 14px 0;
+  font-size: 13px;
   color: #909399;
   text-align: center;
 }
 .stalled-text {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px dashed #ebeef5;
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: #b45309;
 }
 
@@ -915,24 +1055,25 @@ onUnmounted(stopJobsAutoRefresh);
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 6px;
-  border-bottom: 1px solid #f5f7fa;
+  padding: 10px 8px;
+  border-bottom: 1px solid #f2f4f7;
+  border-radius: 6px;
   cursor: pointer;
 }
 .exec-row:last-child {
   border-bottom: none;
 }
 .exec-row:hover {
-  background: #f5f7fa;
+  background: #f7f9fc;
 }
 .exec-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 .status-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #c0c4cc;
   flex: none;
@@ -969,9 +1110,9 @@ onUnmounted(stopJobsAutoRefresh);
 }
 .exec-bar {
   display: flex;
-  width: 80px;
-  height: 3px;
-  margin-top: 4px;
+  width: 90px;
+  height: 4px;
+  margin-top: 5px;
   overflow: hidden;
   background: #f0f2f5;
   border-radius: 2px;
@@ -990,9 +1131,9 @@ onUnmounted(stopJobsAutoRefresh);
 }
 .timeline-row {
   display: flex;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f5f7fa;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f2f4f7;
 }
 .timeline-row:last-child {
   border-bottom: none;
@@ -1002,8 +1143,8 @@ onUnmounted(stopJobsAutoRefresh);
   padding-top: 0;
 }
 .tl-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   margin-top: 5px;
   flex: none;
   border-radius: 50%;
@@ -1029,27 +1170,39 @@ onUnmounted(stopJobsAutoRefresh);
   color: #303133;
 }
 
-@media (max-width: 992px) {
-  .stat-row {
+/* ---------- 响应式 ---------- */
+@media (max-width: 1199px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cockpit {
+    flex-direction: column;
+    gap: 20px;
+  }
+  .cockpit-right {
+    flex: 1 1 auto;
+  }
+  .main-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 767px) {
+  .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .stat-item:nth-child(2) {
-    border-right: none;
+  .cockpit {
+    padding: 20px;
   }
-  .stat-item:nth-child(-n + 2) {
-    border-bottom: 1px solid #f0f2f5;
+  .cockpit-title {
+    font-size: 20px;
   }
-  .chain-hint {
-    margin-left: 0;
-    width: 100%;
-  }
-  .todo-row {
+  .todo-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .todo-item:nth-child(2) {
+  .todo-cell:nth-child(2) {
     border-right: none;
   }
-  .todo-item:nth-child(-n + 2) {
+  .todo-cell:nth-child(-n + 2) {
     border-bottom: 1px solid #f0f2f5;
   }
 }

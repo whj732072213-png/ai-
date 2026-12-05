@@ -56,9 +56,10 @@ const groups = computed(() => {
   flex-direction: column;
 }
 .brand {
-  height: 56px;
-  line-height: 56px;
+  height: 64px;
+  line-height: 64px;
   text-align: center;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: 1px;
   color: #fff;
@@ -86,13 +87,18 @@ const groups = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 64px;
+  padding: 0 24px;
   border-bottom: 1px solid #ebeef5;
   background: #fff;
 }
 .title {
+  font-size: 16px;
   font-weight: 600;
+  color: #303133;
 }
 .main {
+  padding: 0;
   background: #f5f7fa;
 }
 </style>

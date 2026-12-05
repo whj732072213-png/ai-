@@ -28,7 +28,7 @@
       <el-col :span="6" v-for="section in sectionCards" :key="section.key">
         <el-card shadow="never">
           <div class="muted">{{ section.label }}</div>
-          <div style="font-size: 22px; font-weight: 600">
+          <div style="font-size: 24px; font-weight: 600">
             {{ section.score === null || section.score === undefined ? "未计算" : section.score }}
           </div>
           <div class="muted">

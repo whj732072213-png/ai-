@@ -90,7 +90,7 @@
     >
       <el-table-column type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="56" />
-      <el-table-column prop="module_name" label="模块" width="120" />
+      <el-table-column prop="module_name" label="模块" width="110" show-overflow-tooltip />
       <el-table-column prop="title" label="需求标题" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.title }}</span>
@@ -100,7 +100,7 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="document_name" label="来源文档" min-width="110" show-overflow-tooltip />
+      <el-table-column prop="document_name" label="来源文档" min-width="100" show-overflow-tooltip />
       <el-table-column label="可信度" width="110">
         <template #default="{ row }">
           <el-tooltip placement="top">
@@ -119,7 +119,7 @@
           <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="下游" width="130">
+      <el-table-column label="下游" width="120">
         <template #header>
           <el-tooltip content="下游资产计数；点击数量可跳转查看，生成不会改变需求的审核状态" placement="top">
             <span>下游</span>
@@ -151,7 +151,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="priority" label="优先级" width="80" />
-      <el-table-column label="操作" width="300" fixed="right">
+      <el-table-column label="操作" width="264" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
