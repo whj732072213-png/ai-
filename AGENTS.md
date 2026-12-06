@@ -44,7 +44,7 @@ cd backend && ./.venv/bin/python -m alembic upgrade head
 
 | 功能 | 入口 |
 |---|---|
-| 数据模型 | `backend/app/models/__init__.py`（30 表） |
+| 数据模型 | `backend/app/models/__init__.py`（32 表） |
 | 迁移 | `backend/migrations/versions/0001..0020` |
 | 全部 API | `backend/app/api/routes.py` |
 | 文档摄取/版本/去重 | `backend/app/ingest/service.py` |
