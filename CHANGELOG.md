@@ -14,7 +14,7 @@
 - 生产部署：确认无活动任务后重启 8000（新进程 81188），/health、/api/ping、`reasoning_type` 筛选实测正常；无迁移。
 
 **新增**
-- `docs/tools/build_golden_subset.py`：金标人工标注子集构建（冲突/歧义 35 + 信息不足 25 + 关键需求 15 + 关键规则 25 = 100 条，预计 5.5h + 仲裁缓冲 ≤ 8h）→ `backend/storage/pilot/golden-v1-subset.xlsx`。
+- `docs/tools/build_golden_subset.py`：金标人工标注精简包（关键冲突/歧义 40 + 信息不足 30 + 关键规则 30 = 100 条，预计 5.3h + 仲裁缓冲 ≈ 7.8h ≤ 8h；候选池 `golden-prestudy.xlsx` 不要求标完）→ `backend/storage/pilot/golden-v1-subset.xlsx`。
 
 **测试**：pytest **672 passed, 1 warning**；前端 build 通过。
 
