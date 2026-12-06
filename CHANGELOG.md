@@ -4,6 +4,22 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 · 阶段 1 隔离浏览器回归 + 生产部署 + 金标标注子集
+
+**修复**
+- 需求页需求测试点轮询对 `partial_succeeded` 仍提示成功（与后端降级语义不一致）→ 单条/批量改为「部分完成 + 降级明细 + 可重试」提示（`RequirementsView.vue`）。
+
+**验证（隔离环境，最新代码）**
+- 浏览器 DOM 点击 8 项 + API 断言 7 项全部通过：分层复核队列（推断 8/信息不足 99）、explicit 降级告警 UI、上游门禁用例展示、三条生成链失败/部分失败提示与重试。证据 `docs/test-reports/e2e/20261206-stage1/`。
+- 生产部署：确认无活动任务后重启 8000（新进程 81188），/health、/api/ping、`reasoning_type` 筛选实测正常；无迁移。
+
+**新增**
+- `docs/tools/build_golden_subset.py`：金标人工标注子集构建（冲突/歧义 35 + 信息不足 25 + 关键需求 15 + 关键规则 25 = 100 条，预计 5.5h + 仲裁缓冲 ≤ 8h）→ `backend/storage/pilot/golden-v1-subset.xlsx`。
+
+**测试**：pytest **672 passed, 1 warning**；前端 build 通过。
+
+---
+
 ## 2026-12-06 · 复核报告阶段 1 实施 + 金标基准启动（pytest 672 passed）
 
 **修改**

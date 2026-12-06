@@ -708,8 +708,13 @@ async function generatePointsForRequirement(row: Requirement) {
     // 后台生成（wait:false）：单需求一次 LLM 调用，慢模型同样可能超前端 120s 超时
     const result = await generateRequirementTestpoints(row.id, false, false);
     let stats: Record<string, any> = result.stats || {};
+    let jobStatus = "succeeded";
+    let jobError = "";
     if (result.job_id) {
-      stats = await pollTestpointJob(result.job_id);
+      const polled = await pollTestpointJob(result.job_id);
+      jobStatus = polled.status;
+      jobError = polled.error;
+      stats = polled.stats;
       // P0 质量校验自动触发：测试点生成完成后执行一次测试点校验（幂等）
       runQualityCheck({
         project_id: row.project_id ?? projectId.value ?? null,
@@ -718,7 +723,16 @@ async function generatePointsForRequirement(row: Requirement) {
         trigger: "auto",
       }).catch(() => {});
     }
-    ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
+    if (jobStatus === "partial_succeeded") {
+      // R1 降级可见：LLM 失败但模板点有产出 → 明确部分完成与重试入口
+      ElMessage.warning(
+        `测试点生成部分完成：${jobError || "LLM 不可用/生成失败"}（仅模板测试点，可重新生成重试）——新增 ${
+          stats.inserted || 0
+        }，更新 ${stats.updated || 0}`,
+      );
+    } else {
+      ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
+    }
     // 生成只写下游测试点，需求审核状态不变；刷新列表让「下游：测试点 N」立即反映结果
     await loadRequirements();
     // B2 覆盖规划：生成前缺口清单的生成后对照（仍有未解决缺口时提示，不阻断）
@@ -754,7 +768,7 @@ async function generatePointsForRequirement(row: Requirement) {
 const bulkGeneratingPoints = ref(false);
 const BULK_POINTS_LIMIT = 5;
 
-function pollTestpointJob(jobId: number): Promise<Record<string, any>> {
+function pollTestpointJob(jobId: number): Promise<{ status: string; stats: Record<string, any>; error: string }> {
   return new Promise((resolve, reject) => {
     let failures = 0;
     const timer = window.setInterval(async () => {
@@ -772,7 +786,7 @@ function pollTestpointJob(jobId: number): Promise<Record<string, any>> {
             reject(new Error(`生成失败：${job.error || "未知错误"}`));
             return;
           }
-          resolve(job.result || {});
+          resolve({ status: job.status, stats: job.result || {}, error: job.error || "" });
         }
       } catch {
         failures += 1;
@@ -788,11 +802,14 @@ function pollTestpointJob(jobId: number): Promise<Record<string, any>> {
 async function handleBulkResult(result: Record<string, any>, ids: number[]) {
   const succeeded = result.succeeded ?? 0;
   const failed = result.failed ?? 0;
+  const degraded = result.degraded ?? 0;
   const skipped = result.skipped ?? 0;
-  if (succeeded === 0 && skipped > 0) {
+  if (result.status === "partial_succeeded") {
+    ElMessage.warning(`批量生成部分完成：成功 ${succeeded}，降级（仅模板点）${degraded}，失败 ${failed}，跳过 ${skipped}——详见失败明细，可对降级项重新生成重试`);
+  } else if (succeeded === 0 && skipped > 0) {
     ElMessage.warning(`未生成任何测试点：成功 0，跳过 ${skipped}，失败 ${failed}（待复核需求需先审核通过）`);
-  } else if (failed > 0 || skipped > 0) {
-    ElMessage.warning(`生成完成：成功 ${succeeded} 个需求，失败 ${failed}，跳过 ${skipped}`);
+  } else if (failed > 0 || degraded > 0 || skipped > 0) {
+    ElMessage.warning(`生成完成：成功 ${succeeded} 个需求，降级 ${degraded}，失败 ${failed}，跳过 ${skipped}`);
   } else {
     ElMessage.success(`生成完成：成功 ${succeeded} 个需求`);
   }
@@ -803,6 +820,8 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
         if (item.status === "stale") return `需求 #${item.requirement_id} 已失效，跳过`;
         if (item.status === "needs_review") return `需求 #${item.requirement_id} 待复核，已跳过`;
         if (item.status === "not_found") return `需求 #${item.requirement_id} 不存在`;
+        if (item.status === "degraded") return `需求 #${item.requirement_id} LLM 降级（仅模板点，可重试）`;
+        if (item.status === "llm_failed") return `需求 #${item.requirement_id} LLM 失败（无产出，可重试）`;
         return `需求 #${item.requirement_id} 失败：${item.message || "未知错误"}`;
       })
       .join("；");
@@ -864,7 +883,7 @@ async function bulkGeneratePoints() {
       await handleBulkResult(fired, ids);
       return;
     }
-    const result = await pollTestpointJob(fired.job_id);
+    const polled = await pollTestpointJob(fired.job_id);
     // P0 质量校验自动触发：批量测试点生成完成后执行一次测试点校验（幂等）
     runQualityCheck({
       project_id: projectId.value || null,
@@ -872,7 +891,7 @@ async function bulkGeneratePoints() {
       job_id: fired.job_id,
       trigger: "auto",
     }).catch(() => {});
-    await handleBulkResult(result, ids);
+    await handleBulkResult({ ...(polled.stats || {}), status: polled.status, error: polled.error }, ids);
   } catch (error: any) {
     ElMessage.error(error?.message || "批量生成失败");
   } finally {

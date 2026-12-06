@@ -1,0 +1,55 @@
+{
+  "project_id": 1,
+  "r2_v1": {
+    "explicit": "draft",
+    "inferred": "needs_review"
+  },
+  "r3_degrade": {
+    "degraded": 1,
+    "warning": "explicit_degraded"
+  },
+  "r1_points_partial": {
+    "status": "partial_succeeded",
+    "llm_errors": [
+      "GET /flaky: LLM 调用失败：BadRequestError"
+    ]
+  },
+  "r1_points_retry": {
+    "status": "succeeded"
+  },
+  "r1_case_failed": {
+    "status": "failed",
+    "error": "GET /flaky · GET /flaky flaky 业务补充场景: LLM 调用失败：BadRequestError"
+  },
+  "r1_case_retry": {
+    "status": "succeeded",
+    "to_insert": 1
+  },
+  "r8_gate": {
+    "case_status": "needs_review",
+    "reason": "upstream_uncertain",
+    "issues": "[\"requirement_unknown\"]"
+  },
+  "gated_point_id": 89,
+  "r1_reqtp_partial": {
+    "status": "partial_succeeded",
+    "error": "LLM 不可用/生成失败（LLM 调用失败：BadRequestError），仅产出模板测试点，请人工复核"
+  },
+  "r1_reqtp_retry": {
+    "status": "succeeded"
+  },
+  "r2_queue": {
+    "inferred_total": 8,
+    "unknown_total": 99
+  },
+  "doc_a": 9,
+  "doc_b": 10,
+  "flaky_point_ids": [
+    88
+  ],
+  "req_id": 3633,
+  "req_title": "员工入职审批",
+  "req_doc_id": 9,
+  "req_project_id": 1,
+  "doc_a_v3_ready": true
+}
