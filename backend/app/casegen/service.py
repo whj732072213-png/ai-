@@ -10,7 +10,7 @@ from app.core import jobs as job_governance
 from app.core import fingerprint
 from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
-from app.models import AiJob, Document, TestCase, TestCaseVersion, TestPoint
+from app.models import AiJob, Clarification, Document, Requirement, TestCase, TestCaseVersion, TestPoint
 
 PROTECTED_STATUSES = {"approved", "rejected"}
 
@@ -67,6 +67,10 @@ def generate_cases_and_store(
         "to_deferred": 0,
         "to_stale": 0,
         "dry_run": dry_run,
+        # R1（复核报告）：LLM 降级可见性——失败接口清单与聚合状态，finalize 据此落任务状态
+        "llm_errors": [],
+        "llm_status": "ok",
+        "llm_skipped": 0,
     }
     apis = list(document.specs)
     if prefix:
@@ -113,10 +117,54 @@ def generate_cases_and_store(
     total_points = len(points)
     # P2-1：规划阶段（LLM 调用）逐点汇报进度，避免慢 LLM 期间 0/0 空窗
     plans = []
+    llm_errors: list[str] = []
+    llm_called = 0
+    llm_failed = 0
+    llm_failed_points: set[int] = set()
+    # R8（复核报告）：上游需求未确认（unknown）或存在未解决冲突 → 用例不得为可直接使用草稿
+    gate_issues_by_point: dict[int, list[str]] = {}
     for index, point in enumerate(points, start=1):
-        plans.append((point, generate_for_point(point, point.spec, use_llm=use_llm)))
+        status_out: dict = {}
+        rows = generate_for_point(point, point.spec, use_llm=use_llm, status_out=status_out)
+        if status_out.get("called"):
+            llm_called += 1
+            if status_out.get("status") in ("unavailable", "error"):
+                llm_failed += 1
+                llm_failed_points.add(point.id)
+                label = f"{point.spec.method.upper()} {point.spec.path} · {point.title}"
+                llm_errors.append(f"{label}: {status_out.get('error') or status_out.get('status')}")
+        plans.append((point, rows))
+        if point.requirement_id:
+            issues = []
+            requirement = db.get(Requirement, point.requirement_id)
+            if requirement is not None and requirement.reasoning_type == "unknown":
+                issues.append("requirement_unknown")
+            conflicts = (
+                db.query(Clarification)
+                .filter(
+                    Clarification.requirement_id == point.requirement_id,
+                    Clarification.kind.in_(("inconsistency", "conflict")),
+                    or_(Clarification.status.is_(None), Clarification.status == "open"),
+                )
+                .count()
+            )
+            if conflicts:
+                issues.append("requirement_conflict")
+            if issues:
+                gate_issues_by_point[point.id] = issues
         if plan_progress_cb is not None:
             plan_progress_cb(index, total_points)
+    stats["llm_errors"] = llm_errors
+    stats["llm_status"] = (
+        "ok"
+        if llm_failed == 0
+        else "unavailable"
+        if use_llm and llm_called > 0 and llm_failed == llm_called
+        else "partial"
+        if llm_failed > 0
+        else "skipped"
+    )
+    stats["llm_skipped"] = len(llm_failed_points)
 
     processed = 0
     # P2-6：dry-run 批内去重——正式写入分支逐条 flush 后同指纹候选可被查询命中（计入 to_skip_same），
@@ -144,6 +192,13 @@ def generate_cases_and_store(
                 )
                 row["fingerprint"] = value
             row.setdefault("batch_id", point.batch_id or 0)
+            # R8：上游需求未确认/存在未解决冲突 → 用例必须待复核，不得作为可直接使用草稿流转
+            if point.id in gate_issues_by_point and row.get("status", "draft") == "draft":
+                row["status"] = "needs_review"
+                row["review_reason"] = "upstream_uncertain"
+                row["quality_issues"] = list(dict.fromkeys(
+                    (row.get("quality_issues") or []) + gate_issues_by_point[point.id]
+                ))
             seen.append(value)
 
             status = row.get("status", "draft")
@@ -202,6 +257,10 @@ def generate_cases_and_store(
                     existing.level = row["level"]
                     existing.source_ref = row.get("source_ref", existing.source_ref)
                     existing.batch_id = row.get("batch_id", existing.batch_id)
+                    # R8：重新生成时同步门禁状态（上游未确认/契约未验证 → needs_review 不得被旧 draft 掩盖）
+                    existing.status = row.get("status", existing.status)
+                    existing.review_reason = row.get("review_reason", existing.review_reason)
+                    existing.quality_issues = row.get("quality_issues", existing.quality_issues)
                     existing.stale = False  # 重新生成复活失效资产
                     db.flush()
                     db.add(
@@ -241,14 +300,27 @@ def generate_cases_and_store(
 def finalize_generation_job(job: AiJob, stats: dict) -> None:
     produced = int(stats.get("to_insert") or 0) + int(stats.get("to_update") or 0)
     failed = len(stats.get("errors") or [])
+    llm_status = stats.get("llm_status")
     if failed > 0 and produced == 0:
         job.status = "failed"
         job.error = "; ".join(
             item.get("message") or item.get("error_code") or "生成失败"
             for item in (stats.get("errors") or [])[:3]
         ) or "全部生成失败"
-    elif failed > 0:
+    elif llm_status in ("unavailable", "error") and produced == 0 and failed == 0:
+        # R1：LLM 全挂且无任何用例产出不得报成功
+        job.status = "failed"
+        job.error = "; ".join((stats.get("llm_errors") or [])[:3]) or "LLM 不可用且无任何用例产出"
+    elif failed > 0 or llm_status in ("partial", "unavailable", "error"):
         job.status = "partial_succeeded"
+        parts = []
+        if failed > 0:
+            parts.append(f"{failed} 个测试点生成失败")
+        if llm_status in ("unavailable", "error"):
+            parts.append("LLM 不可用/失败（无 LLM 用例产出）")
+        elif llm_status == "partial":
+            parts.append(f"{len(stats.get('llm_errors') or [])} 个接口 LLM 生成失败")
+        job.error = "；".join(parts)
     else:
         job.status = "succeeded"
     job.progress = 100

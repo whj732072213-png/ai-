@@ -244,6 +244,7 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
         priority = item.priority if item.priority in {"P0", "P1", "P2", "P3"} else "P2"
         category = item.category or "business"
         reasoning = item.reasoning_type if item.reasoning_type in ("explicit", "inferred", "unknown") else "inferred"
+        expected = (item.expected_behavior or "").strip()
         review_status = "draft" if reasoning == "explicit" else "needs_review"
         review_reason = (
             "AI 依据未知（模型未能说明推导依据）"
@@ -252,14 +253,22 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
             if reasoning == "inferred"
             else None
         )
+        if not expected:
+            # R8（复核报告）：预期结果缺失/不可判定的测试点必须待复核，不得当可直接使用资产
+            review_status = "needs_review"
+            review_reason = review_reason or "预期结果缺失，需人工补充"
+        # R5（复核报告）：规则关联精确化——只允许「完整规则名（≥4 字）恰好出现在标题」且
+        # 唯一命中才挂接；短名/子串/多规则同名一律空关联（未验证），禁止首命中错挂。
+        exact_matches = [
+            rule for rule in rules
+            if rule.name and len(rule.name.strip()) >= 4 and rule.name.strip() in title
+        ]
         refs: list[dict] = []
-        for rule in rules:
-            rule_text = f"{rule.name or ''} {rule.description or ''}"
-            if rule.name and (rule.name in title or title in rule.name or any(part in rule_text for part in title.split("，")[:2] if part in rule_text)):
-                refs.append(
-                    {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
-                )
-                break
+        if len(exact_matches) == 1:
+            rule = exact_matches[0]
+            refs.append(
+                {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
+            )
         # docs/plans/17 阶段一：LLM 未精确命中任何规则时保持空关联，不得兜底全关联
         # （否则一个不相关的 LLM 点会虚报覆盖全部规则）。
         points.append(
@@ -281,7 +290,7 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
                 "evidence": [],
                 "rule_refs": refs,
                 "reasoning_type": reasoning,
-                "expected_behavior": item.expected_behavior or "",
+                "expected_behavior": expected,
                 "fingerprint": fingerprint.llm_key(owner=owner, category=category, title=title),
             }
         )
@@ -492,6 +501,26 @@ def regenerate_for_requirement(
     return stats
 
 
+def finalize_requirement_testpoint_job(job: AiJob, stats: dict) -> None:
+    """R1（复核报告）：需求测试点任务降级语义——LLM 失败且无产出→failed；
+    有模板产出但 LLM 失败→partial_succeeded（可见降级）；全成功→succeeded。"""
+    produced = int(stats.get("inserted") or 0) + int(stats.get("updated") or 0)
+    llm = stats.get("llm") or {}
+    status = llm.get("status") or "skipped"
+    if status in ("unavailable", "error"):
+        if produced == 0:
+            job.status = "failed"
+            job.error = f"LLM 不可用且无模板测试点产出：{llm.get('error') or '未知错误'}"
+        else:
+            job.status = "partial_succeeded"
+            job.error = f"LLM 不可用/生成失败（{llm.get('error') or ''}），仅产出模板测试点，请人工复核"
+    else:
+        job.status = "succeeded"
+    job.progress = 100
+    job.result = stats
+    job.finished_at = datetime.utcnow()
+
+
 def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
     """后台线程执行单需求测试点生成（1 次 LLM 调用），进度/结果写 AiJob 供前端轮询。"""
     from app.core.db import SessionLocal
@@ -511,14 +540,11 @@ def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
         job.result = {"stage": "generating", "done": 0, "total": 1, "elapsed_ms": 0, "eta_ms": None}
         db.commit()
         stats = regenerate_for_requirement(db, requirement_id)
-        job.status = "succeeded"
-        job.progress = 100
-        job.heartbeat_at = datetime.utcnow()
         elapsed_ms = int((time.monotonic() - started) * 1000)
         result = dict(stats)
         result.update({"stage": "done", "done": 1, "total": 1, "elapsed_ms": elapsed_ms, "eta_ms": 0})
-        job.result = result
-        job.finished_at = datetime.utcnow()
+        stats = result
+        finalize_requirement_testpoint_job(job, stats)
         db.commit()
     except job_governance.JobCancelled:
         db.rollback()

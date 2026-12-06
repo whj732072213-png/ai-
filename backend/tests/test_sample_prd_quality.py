@@ -101,7 +101,11 @@ def test_sample_prd_key_facts_all_covered(monkeypatch):
 
     assert stats["requirements_inserted"] >= 2
     assert stats["chunks_failed"] == 0
-    assert stats["quality_warnings"] == []
+    # R3（复核报告拍板）：explicit→inferred 降级现在保留旧内容并写 quality_warnings（此前静默 return）；
+    # 本测试的常量 fake 让同一需求在多个块重复出现，后续块证据不匹配即触发该告警——属预期新语义。
+    assert all(
+        warning.get("kind") == "explicit_degraded" for warning in stats["quality_warnings"]
+    ), "除降级可见性告警外不得出现其他质量告警"
 
     requirements = db.query(Requirement).all()
     assert {item.module_name for item in requirements} == {"员工入职管理", "请假管理"}

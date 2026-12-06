@@ -38,6 +38,12 @@
       <span class="muted">
         当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
       </span>
+      <!-- 分层复核队列（复核报告 R2 拍板）：推断产出独立队列，与「信息不足」分开，避免全部混为阻塞 -->
+      <el-radio-group v-model="reasoningFilter" size="small" @change="loadRequirements">
+        <el-radio-button value="">全部待复核</el-radio-button>
+        <el-radio-button value="inferred">推断（AI 推测）</el-radio-button>
+        <el-radio-button value="unknown">信息不足</el-radio-button>
+      </el-radio-group>
     </div>
 
     <el-alert v-if="analyzeMessage" :title="analyzeMessage" type="info" show-icon :closable="true" style="margin-bottom: 12px" />
@@ -522,7 +528,10 @@ const projectId = ref<number | null>(null);
 const documentId = ref<number | null>(null);
 const reviewStatus = ref(
   typeof route.query.review_status === "string" ? route.query.review_status : "needs_review",
-);const staleFilter = ref<number | null>(null);
+);
+// 分层复核队列（复核报告 R2 拍板）：待复核视图内按依据类型分子队列
+const reasoningFilter = ref<"" | "inferred" | "unknown">("");
+const staleFilter = ref<number | null>(null);
 const requirements = ref<Requirement[]>([]);
 const requirementPage = ref(1);
 const requirementPageSize = ref(20);
@@ -909,6 +918,9 @@ let requirementsReqSeq = 0;
 /** docs/17 体验优化 B：默认减负视图——一键切换「仅看待复核 / 全部」 */
 function togglePendingOnly() {
   reviewStatus.value = reviewStatus.value === "needs_review" ? "" : "needs_review";
+  if (reviewStatus.value !== "needs_review") {
+    reasoningFilter.value = ""; // 退出待复核视图时清空子队列
+  }
 }
 
 async function loadRequirements() {
@@ -919,6 +931,7 @@ async function loadRequirements() {
       project_id: projectId.value === 0 ? undefined : projectId.value || undefined,
       document_id: documentId.value || undefined,
       review_status: reviewStatus.value || undefined,
+      reasoning_type: reviewStatus.value === "needs_review" ? reasoningFilter.value || undefined : undefined,
       stale: staleFilter.value === null ? undefined : staleFilter.value === 1,
       page: requirementPage.value,
       size: requirementPageSize.value,

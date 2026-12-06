@@ -82,7 +82,7 @@ def _from_structured_point(point: TestPoint) -> list[dict]:
     return [_to_row(point, model, "draft")]
 
 
-def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
+def _from_llm_point(point: TestPoint, api: ApiSpec, status_out: dict | None = None) -> list[dict]:
     system, user = case_prompt(
         json.dumps(_spec_payload(api), ensure_ascii=False),
         f"{point.title}\n{point.description}",
@@ -97,10 +97,16 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
             spec_hash=api.spec_hash,
             operation_id=f"{api.operation_id}:case:{content_fp}:{point.id}",
         )
-    except LLMUnavailableError:
+    except LLMUnavailableError as exc:
+        if status_out is not None:
+            status_out.update({"called": True, "status": "unavailable", "error": str(exc)[:200]})
         return []
-    except LLMGenerationError:
+    except LLMGenerationError as exc:
+        if status_out is not None:
+            status_out.update({"called": True, "status": "error", "error": str(exc)[:200]})
         return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
+    if status_out is not None:
+        status_out.update({"called": True, "status": "ok", "error": ""})
 
     rows: list[dict] = []
     for case in result.cases:
@@ -126,7 +132,11 @@ def _from_llm_point(point: TestPoint, api: ApiSpec) -> list[dict]:
     return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
 
 
-def generate_for_point(point: TestPoint, api: ApiSpec, *, use_llm: bool = True) -> list[dict]:
+def generate_for_point(
+    point: TestPoint, api: ApiSpec, *, use_llm: bool = True, status_out: dict | None = None
+) -> list[dict]:
+    if status_out is not None:
+        status_out.update({"called": False, "status": "skipped", "error": ""})
     if point.review_status == "rejected":
         return []
     if point.review_status == "needs_review":
@@ -138,4 +148,4 @@ def generate_for_point(point: TestPoint, api: ApiSpec, *, use_llm: bool = True) 
         return _from_structured_point(point)
     if not use_llm:
         return []
-    return _from_llm_point(point, api)
+    return _from_llm_point(point, api, status_out=status_out)

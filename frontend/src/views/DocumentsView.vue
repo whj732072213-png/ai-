@@ -859,11 +859,18 @@ async function showGenJobSummary(kind: "points" | "cases", docId: number, partia
         brief.points_by_source?.schemathesis || 0
       } / LLM ${brief.points_by_source?.llm || 0}）`
     );
-  } else if (partial) {
+  } else if (partial || stats.llm_status === "partial" || stats.llm_status === "unavailable" || stats.llm_status === "error") {
+    const llmFailed = Array.isArray(stats.llm_errors) ? stats.llm_errors : [];
+    const llmText =
+      stats.llm_status === "unavailable" || stats.llm_status === "error"
+        ? "LLM 不可用/生成失败：本次无 LLM 用例产出"
+        : llmFailed.length > 0
+          ? `${llmFailed.length} 个接口 LLM 生成失败：${llmFailed.slice(0, 2).join("；")}`
+          : "";
     ElMessage.warning(
-      `用例生成（部分失败）：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，失败 ${
-        (stats.errors || []).length
-      } 条，建议对失败项重试（详细错误记录在后端日志）`
+      `用例生成部分完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}${
+        (stats.errors || []).length > 0 ? `，失败 ${(stats.errors || []).length} 条` : ""
+      }${llmText ? `；${llmText}` : ""}。结构化/规则用例已保留，可重试（不会重复插入已有用例）`
     );
   } else {
     ElMessage.success(

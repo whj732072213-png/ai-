@@ -344,7 +344,7 @@ def test_case_generation_plan_progress_cb(monkeypatch):
     db.add(point)
     db.commit()
     calls: list[tuple] = []
-    monkeypatch.setattr(casegen_service, "generate_for_point", lambda point, api, use_llm=True: [])
+    monkeypatch.setattr(casegen_service, "generate_for_point", lambda point, api, use_llm=True, status_out=None: [])
     casegen_service.generate_cases_and_store(
         db, document, use_llm=False, plan_progress_cb=lambda done, total: calls.append(("plan", done, total))
     )
@@ -362,7 +362,7 @@ def test_casegen_dry_run_dedupes_same_fingerprint_batch(monkeypatch):
     db.add(point)
     db.commit()
 
-    def fake_rows(point, api, use_llm=True):
+    def fake_rows(point, api, use_llm=True, status_out=None):
         return [
             {"test_point_id": point.id, "name": "同指纹用例", "request": {"method": "GET"}, "assertions": [], "level": "P1"},
             {"test_point_id": point.id, "name": "同指纹用例", "request": {"method": "GET"}, "assertions": [], "level": "P1"},

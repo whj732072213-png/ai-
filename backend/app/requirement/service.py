@@ -1475,7 +1475,10 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
     if reasoning == "explicit" and (not valid_evidence or dropped_evidence):
         reasoning = "inferred"
         confidence = min(confidence, 0.5)
-    needs_review = reasoning == "unknown" or (original_reasoning == "explicit" and not valid_evidence)
+    # 分层复核（docs/reviews/2026-12-06 复核报告 R2，产品拍板）：
+    # inferred 与 unknown 一律进入待复核独立队列，「未经人工确认不算已审核」；
+    # 明确来自原文的 explicit 仍按现有流程落 draft。
+    needs_review = reasoning in ("unknown", "inferred") or (original_reasoning == "explicit" and not valid_evidence)
 
     existing = (
         db.query(Requirement)
@@ -1509,6 +1512,17 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
         db.flush()
     else:
         if existing.reasoning_type == "explicit" and reasoning != "explicit":
+            # R3（复核报告）：本轮证据降级不得静默丢需求——保留旧 explicit 内容、
+            # 计入 touched（防止差异收尾误置 stale），并写质量告警供人工复核。
+            stats["requirements_skipped_degraded"] = stats.get("requirements_skipped_degraded", 0) + 1
+            stats["quality_warnings"].append(
+                {
+                    "requirement_id": existing.id,
+                    "kind": "explicit_degraded",
+                    "message": f"需求「{existing.title}」本轮未获得原文依据（降级为 {reasoning}），保留上一轮明确依据内容待人工确认",
+                }
+            )
+            stats.setdefault("_touched_requirement_ids", []).append(existing.id)
             return
         stats["requirements_updated"] += 1
         if not needs_review and existing.review_status == "needs_review":
@@ -1659,6 +1673,7 @@ def list_requirements(
     project_id: int | None = None,
     document_id: int | None = None,
     review_status: str | None = None,
+    reasoning_type: str | None = None,
     page: int = 1,
     size: int = 20,
     stale: bool | None = None,
@@ -1671,6 +1686,9 @@ def list_requirements(
         query = query.filter(Requirement.document_id == document_id)
     if review_status:
         query = query.filter(Requirement.review_status == review_status)
+    if reasoning_type:
+        # 分层复核队列：inferred/unknown/explicit 子队列筛选（复核报告 R2 拍板）
+        query = query.filter(Requirement.reasoning_type == reasoning_type)
     if stale is not None:
         query = query.filter(Requirement.stale == stale)
     if ids:

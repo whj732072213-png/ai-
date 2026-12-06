@@ -4,6 +4,24 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 · 复核报告阶段 1 实施 + 金标基准启动（pytest 672 passed）
+
+**修改**
+- 分层复核（产品拍板）：inferred/unknown 需求默认 `needs_review`（未经确认不算已审核）；explicit 仍落 draft。explicit→inferred 降级保留旧内容 + 写 `explicit_degraded` 质量告警（不再静默丢需求）。
+- 降级统一可见：需求测试点（单条/批量）与接口用例链任务状态映射——LLM 失败且无产出→failed；部分失败/全挂有结构化产出→partial_succeeded，`result.llm_errors` 列出失败接口。
+- 上游门禁：需求 unknown 或存在未解决冲突/歧义时，接口用例自动 `needs_review`（`upstream_uncertain`）；预期结果缺失的 LLM 测试点自动待复核。
+- LLM 测试点规则关联精确化：完整规则名唯一命中才挂接，短名/多同名保持空关联（未验证），不再首命中错挂。
+
+**新增**
+- `GET /requirements` 支持 `reasoning_type=explicit/inferred/unknown`（分层复核队列筛选；非法值 400）。
+- `python -m app.cli golden-export`：金标 AI 预标注工作簿导出（冲突/歧义 > unknown > inferred > explicit 分层 + 文档轮转均衡抽样，上限 `--limit`）。
+- `docs/plans/25-金标基准与日常收益-阶段二计划.md`（标注协议/指标/一周排期）。
+- 测试 `tests/test_stage1_review_policy.py`（9 例）。
+
+**兼容性说明**：`generate_for_point`（casegen）新增可选 `status_out` 参数（加性，旧调用不变）；inferred 新分析产物审核状态由 draft 改为 needs_review（需求语义变化，`test_sample_prd_quality.py` 一处断言同步更新）；用例更新路径同步门禁状态。pytest **672 passed, 1 warning**；前端 build 通过。
+
+---
+
 ## 2026-12-06 · 平台风险与日常收益复核（文档，零代码变更）
 
 - 新增 `docs/reviews/2026-12-06-平台风险与日常收益复核报告.md`：当前代码（HEAD `7229a41`）只读复核——浏览器/部署验证边界、12 项残余风险表（高 3/中 5/低 4，均带文件:行号证据）、质量判断、三阶段迭代路线与量化验收标准、下一轮 5 项任务、5 个待确认问题。

@@ -11,7 +11,7 @@ from app.casegen.service import generate_cases_and_store
 from app.core.backfill import backfill
 from app.core.config import settings
 from app.core.db import SessionLocal, init_db
-from app.models import Document, Environment, LlmCallLog, TestCase, TestPoint
+from app.models import BusinessRule, Clarification, Document, Environment, Evidence, LlmCallLog, Requirement, TestCase, TestPoint
 from app.parsers.openapi import parse_document
 from app.requirement.service import recover_stalled_jobs
 from app.runner.service import run_execution
@@ -215,6 +215,142 @@ def cmd_restore(args) -> None:
     print(f"恢复完成：{db_path} ← {source}（请重启平台生效）")
 
 
+def cmd_golden_export(args) -> None:
+    """金标基准预标注导出（docs/plans/25）：AI 预标注关键样本工作簿，供业务负责人确认、测试人员复核口径。
+
+    抽样优先级：未解决冲突/歧义 > 信息不足(unknown) > 推断(inferred) > 明确(explicit，分层补齐)；
+    每桶内按文档轮转抽样保证文档覆盖均衡，总数受 --limit 约束。
+    """
+    from collections import defaultdict
+
+    from openpyxl import Workbook
+
+    from app.casegen.exporter import _safe_output
+
+    db = SessionLocal()
+    doc_ids = [int(part) for part in (args.doc_ids or "").split(",") if part.strip()] if args.doc_ids else None
+    base = db.query(Requirement).filter(Requirement.deleted_at.is_(None))
+    if doc_ids:
+        base = base.filter(Requirement.document_id.in_(doc_ids))
+    requirements = base.order_by(Requirement.id).all()
+
+    clar_by_req: dict[int, list] = defaultdict(list)
+    for row in db.query(Clarification).filter(Clarification.requirement_id.in_([r.id for r in requirements])).all():
+        clar_by_req[row.requirement_id].append(row)
+    open_conflict = [r for r in requirements if any(c.kind in ("inconsistency", "conflict") and (c.status or "open") == "open" for c in clar_by_req.get(r.id, []))]
+    unknown = [r for r in requirements if r.reasoning_type == "unknown" and r.id not in {x.id for x in open_conflict}]
+    inferred = [r for r in requirements if r.reasoning_type == "inferred" and r.id not in {x.id for x in open_conflict + unknown}]
+    explicit = [r for r in requirements if r.reasoning_type == "explicit" and r.id not in {x.id for x in open_conflict + unknown + inferred}]
+
+    def balanced(bucket: list, quota: int) -> list:
+        """按文档轮转抽样，保证文档覆盖均衡；文档缺失时按 id 顺序。"""
+        by_doc: dict[int, list] = defaultdict(list)
+        for item in bucket:
+            by_doc[item.document_id].append(item)
+        picked: list = []
+        while len(picked) < quota and by_doc:
+            for doc_id in list(by_doc):
+                if len(picked) >= quota:
+                    break
+                if by_doc[doc_id]:
+                    picked.append(by_doc[doc_id].pop(0))
+                else:
+                    by_doc.pop(doc_id)
+        return picked
+
+    limit = max(1, int(args.limit or 100))
+    selected = []
+    for bucket in (open_conflict, unknown, inferred, explicit):
+        if len(selected) >= limit:
+            break
+        selected.extend(balanced(bucket, limit - len(selected)))
+    selected = selected[:limit]
+
+    evidence_by_req: dict[int, list] = defaultdict(list)
+    for row in db.query(Evidence).filter(Evidence.target_id.in_([r.id for r in selected]), Evidence.target_type == "requirement").all():
+        evidence_by_req[row.target_id].append(row.quote or "")
+    rules_by_req: dict[int, list] = defaultdict(list)
+    for row in db.query(BusinessRule).filter(BusinessRule.requirement_id.in_([r.id for r in selected]), BusinessRule.stale.is_(False)).all():
+        rules_by_req[row.requirement_id].append(row)
+    rule_evidence: dict[int, list] = defaultdict(list)
+    rule_ids = [rule.id for rows in rules_by_req.values() for rule in rows]
+    if rule_ids:
+        for row in db.query(Evidence).filter(Evidence.target_id.in_(rule_ids), Evidence.target_type == "business_rule").all():
+            rule_evidence[row.target_id].append(row.quote or "")
+    points_by_req: dict[int, list] = defaultdict(list)
+    for row in db.query(TestPoint).filter(TestPoint.requirement_id.in_([r.id for r in selected]), TestPoint.deleted_at.is_(None)).all():
+        points_by_req[row.requirement_id].append(row)
+
+    doc_names = {item.id: item.name for item in db.query(Document).filter(Document.id.in_({r.document_id for r in selected})).all()}
+
+    workbook = Workbook()
+
+    readme = workbook.active
+    readme.title = "标注说明"
+    readme.append(["金标基准预标注工作簿（AI 预标注初稿）"])
+    readme.append(["流程", "AI 预标注（本表已填列）→ 业务负责人确认关键需求/规则与歧义真伪 → 测试人员复核「应有测试场景/预期可判定」口径 → 争议项由第二人仲裁"])
+    readme.append(["人工投入", "首轮上限 1 人日（约 8 小时）；优先覆盖约 100 条关键需求/规则，包含已知冲突和歧义；超出上限再按实际收益扩样"])
+    readme.append(["抽样", f"本次导出 {len(selected)} 条需求 + 关联规则/澄清/测试点抽样；优先级：未解决冲突/歧义 > 信息不足 > 推断 > 明确"])
+    readme.append(["文档范围", ", ".join(f"#{doc_id} {doc_names.get(doc_id, '')}" for doc_id in sorted({r.document_id for r in selected}))])
+
+    sheet = workbook.create_sheet("需求预标注")
+    sheet.append([
+        "文档ID", "文档名", "需求ID", "模块", "标题", "描述", "依据类型", "审核状态", "证据引文(AI预标注)", "规则数",
+        "澄清问题(AI预标注)", "人工:是否关键需求(是/否/争议)", "人工:需求表述是否正确(是/否/需改)", "人工:备注", "仲裁:备注",
+    ])
+    for r in selected:
+        sheet.append([
+            r.document_id, doc_names.get(r.document_id, ""), r.id, r.module_name or "", r.title, (r.description or "")[:300],
+            r.reasoning_type, r.review_status, " | ".join(evidence_by_req.get(r.id, [])[:3])[:400],
+            len(rules_by_req.get(r.id, [])),
+            " | ".join((c.question or "")[:120] for c in clar_by_req.get(r.id, [])[:5]),
+            "", "", "", "",
+        ])
+
+    rules_sheet = workbook.create_sheet("规则预标注")
+    rules_sheet.append([
+        "需求ID", "规则ID", "规则名", "规则描述", "是否明确", "证据引文(AI预标注)",
+        "人工:是否关键规则(是/否/争议)", "人工:规则是否正确(是/否/需改)", "人工:应有测试场景", "仲裁:备注",
+    ])
+    for r in selected:
+        for rule in rules_by_req.get(r.id, []):
+            rules_sheet.append([
+                r.id, rule.id, rule.name or "", (rule.description or "")[:300],
+                "是" if (rule.is_explicit and not rule.needs_confirmation) else "否",
+                " | ".join(rule_evidence.get(rule.id, [])[:3])[:400], "", "", "", "",
+            ])
+
+    conflict_sheet = workbook.create_sheet("冲突与歧义预标注")
+    conflict_sheet.append([
+        "需求ID", "澄清ID", "类型", "问题", "原因", "状态",
+        "人工:是否真冲突/歧义(是/否/误报)", "人工:歧义类型(矛盾/边界口径/接口数量/其他)", "人工:备注", "仲裁:备注",
+    ])
+    for r in selected:
+        for c in clar_by_req.get(r.id, []):
+            conflict_sheet.append([
+                r.id, c.id, c.kind, (c.question or "")[:300], (c.reason or "")[:200], c.status or "open",
+                "", "", "", "",
+            ])
+
+    points_sheet = workbook.create_sheet("测试点抽样预标注")
+    points_sheet.append([
+        "需求ID", "测试点ID", "标题", "预期", "关联规则(AI预标注)",
+        "人工:是否关键测试场景(是/否/争议)", "人工:预期是否可判定(是/否/需改)", "人工:备注",
+    ])
+    for r in selected:
+        for p in points_by_req.get(r.id, [])[:5]:
+            points_sheet.append([
+                r.id, p.id, p.title, (p.expected_behavior or "")[:200],
+                " | ".join(str(ref.get("rule_id")) for ref in (p.rule_refs or [])),
+                "", "", "",
+            ])
+
+    output = _safe_output(args.output) if args.output else "storage/pilot/golden-prestudy.xlsx"
+    workbook.save(output)
+    db.close()
+    print(f"金标预标注工作簿已导出：{output}（需求 {len(selected)} 条）")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="autotest")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -280,6 +416,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("recover-jobs")
     p.add_argument("--doc-id", type=int, default=None)
     p.set_defaults(func=cmd_recover_jobs)
+
+    p = sub.add_parser("golden-export")
+    p.add_argument("--doc-ids", default=None, help="逗号分隔的文档 ID；不传=全部文档")
+    p.add_argument("--limit", type=int, default=100, help="需求抽样上限（默认 100，对应约 1 人日标注量）")
+    p.add_argument("--output", default=None, help="输出 xlsx 路径（默认 storage/pilot/golden-prestudy.xlsx）")
+    p.set_defaults(func=cmd_golden_export)
 
     return parser
 

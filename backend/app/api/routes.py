@@ -2197,6 +2197,7 @@ def list_requirements(
     project_id: int | None = None,
     document_id: int | None = None,
     review_status: str | None = None,
+    reasoning_type: str | None = None,
     stale: bool | None = None,
     ids: str | None = None,
     page: int = 1,
@@ -2204,6 +2205,8 @@ def list_requirements(
     db: Session = Depends(get_db),
 ):
     page, size = _paginate(page, size)
+    if reasoning_type is not None and reasoning_type not in ("explicit", "inferred", "unknown"):
+        raise HTTPException(status_code=400, detail="reasoning_type 仅支持 explicit/inferred/unknown")
     id_list: list[int] | None = None
     if ids:
         try:
@@ -2215,6 +2218,7 @@ def list_requirements(
         project_id=project_id,
         document_id=document_id,
         review_status=review_status,
+        reasoning_type=reasoning_type,
         stale=stale,
         ids=id_list,
         page=page,
@@ -2741,7 +2745,7 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
             return
         total = len(ids)
         results = []
-        succeeded = failed = skipped = 0
+        succeeded = failed = skipped = degraded = 0
         for index, rid in enumerate(ids):
             # v1.2 T1-4：协作式取消（逐需求边界检查）
             if job_governance.is_cancelled(db, job_id):
@@ -2761,8 +2765,19 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
                 continue
             try:
                 stats = requirement_rules.regenerate_for_requirement(db, rid)
-                results.append({"requirement_id": rid, "status": "ok", "stats": stats})
-                succeeded += 1
+                # R1：批量任务同样区分降级——LLM 失败但模板点有产出=degraded；无产出=llm_failed
+                produced = int(stats.get("inserted") or 0) + int(stats.get("updated") or 0)
+                llm_status = (stats.get("llm") or {}).get("status")
+                if llm_status in ("unavailable", "error"):
+                    if produced == 0:
+                        results.append({"requirement_id": rid, "status": "llm_failed", "stats": stats})
+                        failed += 1
+                    else:
+                        results.append({"requirement_id": rid, "status": "degraded", "stats": stats})
+                        degraded += 1
+                else:
+                    results.append({"requirement_id": rid, "status": "ok", "stats": stats})
+                    succeeded += 1
             except Exception as exc:  # noqa: BLE001
                 db.rollback()
                 results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
@@ -2776,23 +2791,26 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
                 "total": total,
                 "succeeded": succeeded,
                 "failed": failed,
+                "degraded": degraded,
                 "skipped": skipped,
             }
             db.commit()
 
-        if failed == 0:
+        if failed == 0 and degraded == 0:
             job.status = "succeeded"
-        elif succeeded == 0:
+        elif succeeded == 0 and degraded == 0:
             job.status = "failed"
             job.error = "全部需求生成失败"
         else:
             job.status = "partial_succeeded"
+            job.error = f"部分需求 LLM 降级或失败（失败 {failed}、降级 {degraded}），请查看结果清单"
         job.progress = 100
         job.result = {
             "stage": "done",
             "results": results,
             "succeeded": succeeded,
             "failed": failed,
+            "degraded": degraded,
             "skipped": skipped,
         }
         job.finished_at = datetime.utcnow()
