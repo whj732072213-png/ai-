@@ -168,6 +168,10 @@ class Execution(Base):
     error_code: Mapped[str] = mapped_column(String(64), default="")
     return_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_summary: Mapped[str] = mapped_column(Text, default="")
+    # docs/reviews/2026-12-06 P1-2/P2-4：创建时落库的服务端动态超时（秒，前端轮询上限以它为准）与
+    # 失效用例跳过数（启动提示/结果摘要披露「跳过失效 M 条」，区分未执行与执行失败）
+    timeout_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    skipped_stale: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     results: Mapped[list["ExecutionResult"]] = relationship(back_populates="execution", cascade="all, delete-orphan")
 

@@ -4,6 +4,36 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-06 · 核心场景浏览器走查清单修复（P0×2 / P1×3 / P2×6）
+
+**修复**
+- P0-1：Schemathesis 测试点纳入 stale 清理口径——契约/fuzz 策略变化后本轮未再生成的未保护 fuzz 点置失效；受保护资产不失效、不覆盖；同指纹重新出现复活。
+- P0-2：接口 LLM 部分失败任务落 `partial_succeeded`（`result.llm_errors` 列出失败接口），前端展示失败接口清单与重试入口，规则/fuzz 资产保留。
+- P1-1：完整且成功的文档重分析做差异收尾——本轮未出现的未受保护旧需求及下游规则/测试点/用例置失效（`absent_staled/absent_protected_skipped` 计数）；部分失败/取消/子集重跑不触发；稳定指纹复活。
+- P1-2：执行创建/详情/列表返回服务端动态超时 `timeout_seconds`；前端轮询上限与后端一致（历史行回退本地公式）；停止等待提示明确「任务仍在后台运行」。
+- P1-3：执行并发闸——同时 running 的执行数超 `ATP_EXECUTION_MAX_CONCURRENCY`（默认 1）时新执行 429，取消/完成/异常自动释放。
+- P2-1：生成任务规划/LLM 阶段纳入进度（`stage=planning`），消除 0/0 空窗。
+- P2-2：同文档测试点/用例生成互斥升级为后端权威保证（跨标签页/API 生效）：跨类型 409、同参数幂等复用、异参 409；跨文档并行保持。
+- P2-3：失效测试点禁用「生成用例」入口并提示重新生成。
+- P2-4：执行启动提示/完成摘要披露失效用例跳过数（`skipped_stale`）。
+- P2-6：casegen dry-run 按 `(test_point_id, fingerprint)` 批内去重，预览与正式落库统计口径一致。
+
+**新增**
+- 迁移 **0021**：`execution` 加 `timeout_seconds`（Integer，可空）与 `skipped_stale`（Integer，可空）；可 downgrade。
+- 配置项 `ATP_EXECUTION_MAX_CONCURRENCY`（默认 1）。
+- 测试 `tests/test_walkthrough_fixes.py`（15 用例）；更新 `tests/test_ai_job_api.py`。
+
+**修改（兼容性）**
+- `POST /executions` 与 `GET /executions/{id}`、`GET /executions` 响应新增 `timeout_seconds/skipped_stale`（加性字段；历史行为 NULL）。
+- 同文档第二类生成任务由 200 幂等复用改为 **409**（P2-2 语义变化，前端 A2 已适配；`tests/test_ai_job_api.py` 相应更新）。
+- 接口测试点生成任务在 LLM 部分失败时状态由 `succeeded` 改为 `partial_succeeded`（P0-2）。
+- 需求重分析新增文档级 stale 收尾（仅完整成功时生效）。
+- `POST /executions` 在并发满时由正常创建改为 429（P1-3）。
+
+**测试**：pytest **663 passed, 1 warning**（648+15）；前端 build 通过；迁移 0021 在真实库副本 upgrade/downgrade 往返验证。
+
+---
+
 ## 2026-12-06 · 核心场景复核与风险清单（文档）
 
 - 新增 `docs/reviews/2026-12-06-核心场景浏览器走查与高优先级问题清单.md`：记录最新 HEAD 的关键浏览器增量回归、此前 29/29 报告的版本边界，以及 P0/P1/P2 代码风险和可复制给 DeepSeek 的复核提示。

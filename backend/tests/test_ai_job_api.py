@@ -172,6 +172,12 @@ def test_document_points_and_cases_async(monkeypatch):
     from app.testpoint import service as testpoint_service
 
     client, session_factory, document_id = _setup()
+    # P2-2：同文档生成任务后端互斥——case_gen 入口需要另一份文档验证 spawn 逻辑
+    # （内容必须不同，否则 parse_document 按 content_hash 去重返回同一文档）
+    db = session_factory()
+    second_document, _ = parse_document(db, "sample2", RAW.replace("version: 1.0.0", "version: 1.0.1"))
+    second_document_id = second_document.id
+    db.close()
     captured = []
 
     class DummyThread:
@@ -191,8 +197,17 @@ def test_document_points_and_cases_async(monkeypatch):
     assert points.json()["status"] == "running"
     point_job = points.json()["job_id"]
 
-    cases = client.post(
+    # P2-2：同一文档上 point_gen 运行期间发起 case_gen → 409 明确提示，不创建任务
+    blocked = client.post(
         f"/api/documents/{document_id}/cases",
+        json={"use_llm": False, "wait": False},
+    )
+    assert blocked.status_code == 409
+    assert "互斥" in blocked.json()["detail"]
+    assert len(captured) == 1, "被拦截的请求不得启动任何后台线程"
+
+    cases = client.post(
+        f"/api/documents/{second_document_id}/cases",
         json={"use_llm": False, "wait": False},
     )
     assert cases.status_code == 200
@@ -202,5 +217,5 @@ def test_document_points_and_cases_async(monkeypatch):
     assert captured[0][0] is testpoint_service.run_generation_job
     assert captured[0][1] == (point_job, document_id)
     assert captured[1][0] is casegen_service.run_generation_job
-    assert captured[1][1] == (case_job, document_id)
+    assert captured[1][1] == (case_job, second_document_id)
     app.dependency_overrides.clear()

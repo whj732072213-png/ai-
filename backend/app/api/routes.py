@@ -365,15 +365,7 @@ def gen_points(document_id: int, payload: GenPointsIn, db: Session = Depends(get
         )
     _ensure_job_capacity(db)
     params = {**payload.model_dump(), "document_id": document.id}
-    job, created = job_governance.create_job(
-        db,
-        job_type="point_gen",
-        params=params,
-        resource_type="document",
-        resource_id=document.id,
-        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
-        prompt_version=get_prompt_version(),
-    )
+    job, created = _create_document_generation_job(db, document=document, job_type="point_gen", params=params)
     if not created:
         return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
     _spawn_runner(job)
@@ -395,15 +387,7 @@ def gen_cases(document_id: int, payload: GenCasesIn, db: Session = Depends(get_d
         )
     _ensure_job_capacity(db)
     params = {**payload.model_dump(), "document_id": document.id}
-    job, created = job_governance.create_job(
-        db,
-        job_type="case_gen",
-        params=params,
-        resource_type="document",
-        resource_id=document.id,
-        input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
-        prompt_version=get_prompt_version(),
-    )
+    job, created = _create_document_generation_job(db, document=document, job_type="case_gen", params=params)
     if not created:
         return {"job_id": job.id, "status": "running", "stats": {}, "reused": True}
     _spawn_runner(job)
@@ -545,20 +529,8 @@ def list_environments(db: Session = Depends(get_db)):
 
 
 def _fixup_stale_executions(db: Session) -> None:
-    """docs/plans/24 C1 僵尸执行兜底：不再用固定 15 分钟误判慢批次。
-
-    判定 = 后台线程与 pytest 子进程均不存活（进程重启/异常退出导致无人收敛）；
-    进程仍在运行但暂未产生新结果的不动（由动态超时在子进程侧收敛）。
-    """
-    running = db.query(Execution).filter(Execution.status == "running").all()
-    for execution in running:
-        if runner_service.execution_alive(execution.id):
-            continue
-        execution.status = "failed"
-        execution.error_code = "stalled"
-        execution.error_summary = "任务可能已中断（平台重启或任务进程异常退出）"
-        execution.finished_at = execution.finished_at or datetime.utcnow()
-    db.commit()
+    """docs/plans/24 C1 僵尸执行兜底：判定与修复收敛到 runner service（并发闸/列表/详情共用）。"""
+    runner_service._fixup_stale_executions(db)
 
 
 @router.get("/executions")
@@ -591,6 +563,9 @@ def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)
                 "allure_dir": item.allure_dir,
                 "error_code": item.error_code,
                 "error_summary": item.error_summary,
+                # P1-2/P2-4：服务端动态超时与失效跳过数（历史行 NULL，前端回退本地公式）
+                "timeout_seconds": item.timeout_seconds,
+                "skipped_stale": item.skipped_stale,
             }
             for item in items
         ],
@@ -602,11 +577,17 @@ def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)
 
 @router.post("/executions")
 def create_execution(payload: RunIn, db: Session = Depends(get_db)):
-    if payload.wait:
-        return run_execution(db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses))
-    return runner_service.start_execution(
-        db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses)
-    )
+    try:
+        if payload.wait:
+            return run_execution(
+                db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses)
+            )
+        return runner_service.start_execution(
+            db, environment_id=payload.environment_id, levels=payload.levels, statuses=tuple(payload.statuses)
+        )
+    except runner_service.ExecutionConcurrencyError as exc:
+        # P1-3：执行并发闸已满——明确 429，不创建空转执行
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
 
 
 @router.get("/executions/{execution_id}")
@@ -647,6 +628,9 @@ def get_execution(
             "error_code": execution.error_code,
             "return_code": execution.return_code,
             "error_summary": execution.error_summary,
+            # P1-2/P2-4：前端轮询上限与跳过数披露使用服务端值
+            "timeout_seconds": execution.timeout_seconds,
+            "skipped_stale": execution.skipped_stale,
         },
         "total_results": total_results,
         "results": [
@@ -1456,6 +1440,67 @@ def _job_fingerprint(payload_text: str) -> str:
     return sha256(payload_text)[:64]
 
 
+# P2-2：同文档生成任务互斥（后端权威保证，前端单页 guard 只能覆盖当前页面实例）。
+# 检查 + 幂等创建在同一把进程锁内串行化（SQLite 单进程约束），消除跨标签页/API 的先查后插竞争窗口。
+_GENERATION_CLAIM_LOCK = threading.Lock()
+_GENERATION_JOB_TYPES = {"point_gen", "case_gen"}
+
+
+def _active_document_generation(db: Session, document_id: int) -> AiJob | None:
+    """返回该文档当前活跃的生成任务（point_gen/case_gen），无则 None。调用方须持有 _GENERATION_CLAIM_LOCK。"""
+    return (
+        db.query(AiJob)
+        .filter(
+            AiJob.resource_type == "document",
+            AiJob.resource_id == document_id,
+            AiJob.type.in_(_GENERATION_JOB_TYPES),
+            AiJob.status.in_(("running", "queued", "pending")),
+        )
+        .order_by(AiJob.id.asc())
+        .first()
+    )
+
+
+def _create_document_generation_job(
+    db: Session,
+    *,
+    document: Document,
+    job_type: str,
+    params: dict,
+) -> tuple[AiJob, bool]:
+    """P2-2：同文档生成任务互斥创建。返回 (job, created)。
+
+    - 同文档已有另一类型任务 → HTTPException 409（明确可重试提示，不创建）；
+    - 同类型同参数重放 → 幂等复用（created=False）；
+    - 同类型但参数不同且旧任务仍活跃 → 409（不产生第二个并行生成任务）；
+    - 不同文档互不影响（跨文档并行保持）。
+    """
+    with _GENERATION_CLAIM_LOCK:
+        active = _active_document_generation(db, document.id)
+        if active is not None and active.type != job_type:
+            kind_label = "用例生成" if active.type == "case_gen" else "测试点生成"
+            raise HTTPException(
+                status_code=409,
+                detail=f"该文档已有{kind_label}任务进行中（任务 #{active.id}），测试点与用例生成互斥，请等待完成后再发起",
+            )
+        fingerprint_value = _job_fingerprint(json.dumps(params, sort_keys=True))
+        if active is not None and active.type == job_type and active.input_fingerprint != fingerprint_value:
+            raise HTTPException(
+                status_code=409,
+                detail=f"该文档已有生成任务进行中（任务 #{active.id}），请等待完成或取消后再发起新的生成参数",
+            )
+        job, created = job_governance.create_job(
+            db,
+            job_type=job_type,
+            params=params,
+            resource_type="document",
+            resource_id=document.id,
+            input_fingerprint=fingerprint_value,
+            prompt_version=get_prompt_version(),
+        )
+    return job, created
+
+
 def _spawn_runner(job: AiJob) -> None:
     """v1.2 T1-3/T1-5：统一注册并启动后台 runner（全部 AiJob 任务线程注册进 jobs 注册表）。"""
     params = job.params or {}
@@ -1605,6 +1650,11 @@ def generate_points_job(payload: GeneratePointsJob, db: Session = Depends(get_db
 
     _ensure_job_capacity(db)
     params = {**payload.model_dump(), "document_id": document.id}
+    if not payload.wait:
+        job, created = _create_document_generation_job(db, document=document, job_type="point_gen", params=params)
+        if created:
+            _spawn_runner(job)
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     job, created = job_governance.create_job(
         db,
         job_type="point_gen",
@@ -1614,10 +1664,6 @@ def generate_points_job(payload: GeneratePointsJob, db: Session = Depends(get_db
         input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
         prompt_version=get_prompt_version(),
     )
-    if not payload.wait:
-        if created:
-            _spawn_runner(job)
-        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     try:
         stats = generate_and_store(
             db,
@@ -1652,6 +1698,11 @@ def generate_cases_job(payload: GenerateCasesJob, db: Session = Depends(get_db))
 
     _ensure_job_capacity(db)
     params = {**payload.model_dump(), "document_id": document.id}
+    if not payload.wait:
+        job, created = _create_document_generation_job(db, document=document, job_type="case_gen", params=params)
+        if created:
+            _spawn_runner(job)
+        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     job, created = job_governance.create_job(
         db,
         job_type="case_gen",
@@ -1661,10 +1712,6 @@ def generate_cases_job(payload: GenerateCasesJob, db: Session = Depends(get_db))
         input_fingerprint=_job_fingerprint(json.dumps(params, sort_keys=True)),
         prompt_version=get_prompt_version(),
     )
-    if not payload.wait:
-        if created:
-            _spawn_runner(job)
-        return {"job_id": job.id, "status": "running", "stats": {}, "reused": not created}
     try:
         stats = generate_cases_and_store(
             db,

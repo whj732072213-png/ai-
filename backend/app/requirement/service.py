@@ -609,6 +609,12 @@ def analyze_document(
     for requirement_id in touched_ids:
         _expire_stale_rules(db, requirement_id, version.version)
     if not dry_run:
+        # P1-1：完整且成功的文档重分析做差异收尾——本轮未出现的旧需求置 stale 并失效下游资产，
+        # 消除「幽灵需求」；部分失败/取消/只分析部分块（retry 子集）时不误伤。
+        if retry_chunk_indexes is None and stats["chunks_failed"] == 0 and stats["chunks_succeeded"] > 0:
+            closed = _close_absent_requirements(db, document, touched_ids)
+            stats["absent_staled"] = closed["absent_staled"]
+            stats["absent_protected_skipped"] = closed["absent_protected_skipped"]
         _detect_duplicates(db, touched_ids)
         # DEF-004：文档级确定性歧义/冲突检测（无 LLM，安全幂等），产出 kind 化 Clarification
         doc_requirements = (
@@ -1380,6 +1386,83 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
         ).update({TestCase.stale: True}, synchronize_session=False)
 
 
+def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
+    """P1-1：需求被文档级收尾置 stale 后，下游未受保护资产按规则失效（不搬资产、不物理删）。
+
+    受保护资产（locked/manual_edited/approved/rejected）保持不动，与 merge/resplit 口径一致。
+    """
+    staled_rules = (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
+        .update({"stale": True}, synchronize_session=False)
+    )
+    points = (
+        db.query(TestPoint)
+        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
+        .all()
+    )
+    staled_point_ids: list[int] = []
+    for point in points:
+        if point.locked or point.manual_edited or point.review_status in PROTECTED_STATUSES:
+            continue
+        point.stale = True
+        staled_point_ids.append(point.id)
+    staled_cases = 0
+    if staled_point_ids:
+        staled_cases = (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(staled_point_ids),
+                TestCase.deleted_at.is_(None),
+                or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
+                or_(TestCase.locked.is_(False), TestCase.locked.is_(None)),
+                or_(TestCase.manual_edited.is_(False), TestCase.manual_edited.is_(None)),
+                ~TestCase.status.in_(["approved", "rejected"]),
+            )
+            .update({TestCase.stale: True}, synchronize_session=False)
+        )
+    return {"rules": staled_rules, "points": len(staled_point_ids), "cases": staled_cases}
+
+
+def _close_absent_requirements(db: Session, document: Document, touched_ids: set[int]) -> dict:
+    """P1-1：完整成功重分析后，本轮未出现的旧需求置 stale（可解释的差异统计 + 受保护跳过）。
+
+    只处理未软删、未失效、未受保护的缺席需求；受保护需求整体跳过（不失效、不碰下游）。
+    重新出现的稳定指纹会在 _persist_requirement 中复活（stale 需求内容更新时被覆盖为有效）。
+    """
+    query = db.query(Requirement).filter(
+        Requirement.document_id == document.id,
+        Requirement.deleted_at.is_(None),
+        or_(Requirement.stale.is_(False), Requirement.stale.is_(None)),
+    )
+    if touched_ids:
+        query = query.filter(~Requirement.id.in_(touched_ids))
+    absent = query.all()
+    staled = 0
+    protected_skipped = 0
+    downstream = {"rules": 0, "points": 0, "cases": 0}
+    for requirement in absent:
+        if requirement.locked or requirement.manual_edited or requirement.review_status in PROTECTED_STATUSES:
+            protected_skipped += 1
+            continue
+        requirement.stale = True
+        meta = dict(requirement.meta or {})
+        meta["stale_reason"] = "document_reanalysis_absent"
+        requirement.meta = meta
+        staled += 1
+        changed = _stale_requirement_downstream(db, requirement.id)
+        downstream["rules"] += changed["rules"]
+        downstream["points"] += changed["points"]
+        downstream["cases"] += changed["cases"]
+    if staled:
+        db.commit()
+    return {
+        "absent_staled": staled,
+        "absent_protected_skipped": protected_skipped,
+        "downstream": downstream,
+    }
+
+
 def _persist_requirement(db: Session, document: Document, version: DocumentVersion, chunk, data, stats: dict) -> None:
     fp = _requirement_fp(document.id, data.module_name, data.title)
 
@@ -1432,6 +1515,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             existing.review_status = "draft"
         existing.document_version_id = version.id
         existing.module_name = data.module_name or existing.module_name
+        existing.stale = False  # P1-1：稳定指纹重新出现即复活（此前被差异收尾置 stale 的需求）
         existing.description = data.description or existing.description
         existing.preconditions = list(data.preconditions or [])
         existing.postconditions = list(data.postconditions or [])

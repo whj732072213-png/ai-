@@ -14,7 +14,9 @@ from app.parsers.openapi import load_spec
 from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
 
 PROTECTED_STATUSES = {"approved", "rejected"}
-DETERMINISTIC_SOURCES = {"rule", "llm"}
+# P0-1：Schemathesis 产物与 rule/llm 同为「确定性生成源」，本轮未再生成的未保护点必须置 stale，
+# 否则契约变化后旧 fuzz 点持续残留为有效资产（docs/reviews/2026-12-06 P0-1）
+DETERMINISTIC_SOURCES = {"rule", "llm", "schemathesis"}
 
 
 def _merge(points: list[dict]) -> list[dict]:
@@ -116,6 +118,7 @@ def generate_and_store(
     method: str | None = None,
     limit: int | None = None,
     progress_cb=None,
+    plan_progress_cb=None,
 ) -> dict:
     apis = list(document.specs)
     if prefix:
@@ -165,11 +168,17 @@ def generate_and_store(
     allow_fuzz = use_schemathesis and (document.doc_type or "") == "openapi"
     llm_errors: list[str] = []
     plans = []
+    total_apis = len(apis)
+    planned = 0
     for api in apis:
         points, llm_status = collect_points(api, spec_dict, use_schemathesis=allow_fuzz, use_llm=use_llm)
         if llm_status.get("status") in ("unavailable", "error"):
             llm_errors.append(f"{api.method.upper()} {api.path}: {llm_status.get('error')}")
         plans.append((api, points))
+        # P2-1：规划/LLM 调用阶段也纳入进度（此前只有落库阶段有回调，慢 LLM 期间显示 0/0 空窗）
+        planned += 1
+        if plan_progress_cb is not None:
+            plan_progress_cb(planned, total_apis)
     stats["llm_errors"] = llm_errors
     stats["llm_status"] = (
         "ok"
@@ -180,7 +189,6 @@ def generate_and_store(
         if llm_errors
         else "skipped"
     )
-    total_apis = len(apis)
     processed = 0
     for api, points in plans:
         produced: set[str] = set()
@@ -285,6 +293,12 @@ def finalize_generation_job(job: AiJob, stats: dict) -> None:
     elif llm_status == "unavailable" and produced == 0:
         job.status = "failed"
         job.error = "; ".join((stats.get("llm_errors") or [])[:3]) or "LLM 不可用且无规则测试点产出"
+    elif llm_status == "partial":
+        # P0-2：部分接口 LLM 失败不得被普通成功提示掩盖——任务落 partial_succeeded，
+        # 规则/fuzz 资产保留，失败接口清单在 result.llm_errors 中可查（前端展示并引导重试）
+        job.status = "partial_succeeded"
+        failed_count = len(stats.get("llm_errors") or [])
+        job.error = f"部分接口 LLM 生成失败（{failed_count} 个），规则/fuzz 测试点已保留"
     else:
         # 规则/fuzz 点照常产出时，LLM 不可用只降级不算失败（前端按 llm_status 提示）
         job.status = "succeeded"
@@ -325,7 +339,7 @@ def run_generation_job(
             apis = apis[:limit]
         total = len(apis)
 
-        def progress(done: int, phase_total: int) -> None:
+        def emit_progress(stage: str, stage_label: str, done: int, phase_total: int) -> None:
             # v1.2 T1-4/T1-5：协作式取消（条目边界检查）+ 独立心跳
             if job_governance.is_cancelled(db, job_id):
                 raise job_governance.JobCancelled(f"job {job_id} cancelled")
@@ -333,14 +347,22 @@ def run_generation_job(
             job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
             job.result = {
-                "stage": "generating",
+                "stage": stage,
+                "stage_label": stage_label,
                 "done": done,
                 "total": phase_total,
                 "elapsed_ms": elapsed_ms,
                 "avg_chunk_ms": int(elapsed_ms / done) if done > 0 else None,
-                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, "generating"),
+                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, stage),
             }
             db.commit()
+
+        def progress(done: int, phase_total: int) -> None:
+            emit_progress("generating", "生成测试点", done, phase_total)
+
+        def plan_progress(done: int, phase_total: int) -> None:
+            # P2-1：规划/LLM 调用阶段可见进度；0 个完成时也显示真实阶段而不是 0/0 空窗
+            emit_progress("planning", "接口规划与 LLM 调用", done, phase_total)
 
         stats = generate_and_store(
             db,
@@ -352,6 +374,7 @@ def run_generation_job(
             method=method,
             limit=limit,
             progress_cb=progress,
+            plan_progress_cb=plan_progress,
         )
         finalize_generation_job(job, stats)
         elapsed_ms = int((time.monotonic() - started) * 1000)

@@ -18,7 +18,8 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 EXECUTION_TIMEOUT_SECONDS = 600
 
 # docs/plans/24 C1：执行域进程/线程注册表——取消（终止 pytest 进程组）与僵尸判定（线程/进程存活）共用
-_EXECUTION_LOCK = threading.Lock()
+# P1-3：并发闸在同一把锁内完成「僵尸修复→计数→建行」，故锁须可重入（fixup 内部复用 execution_alive）
+_EXECUTION_LOCK = threading.RLock()
 _EXECUTION_PROCESSES: dict[int, subprocess.Popen] = {}
 _EXECUTION_THREADS: dict[int, threading.Thread] = {}
 
@@ -93,8 +94,13 @@ def _prepare_execution(
     environment_id: int | None = None,
     levels: list[str] | None = None,
     statuses: tuple[str, ...] = ("approved",),
+    case_timeout: float | None = None,
 ) -> tuple[Execution, int]:
-    """筛选可执行用例并创建 running 状态的 Execution 记录。"""
+    """筛选可执行用例并创建 running 状态的 Execution 记录。
+
+    docs/reviews/2026-12-06 P1-2/P2-4：创建时把服务端动态超时（秒）与失效用例跳过数落库，
+    前端轮询上限/启动提示直接使用服务端值。
+    """
     base_filter = (
         TestCase.status.in_(statuses),
         TestCase.deleted_at.is_(None),
@@ -117,6 +123,8 @@ def _prepare_execution(
         total=len(cases),
         case_ids=[case.id for case in cases],
         started_at=datetime.utcnow(),
+        timeout_seconds=_execution_timeout(len(cases), case_timeout),
+        skipped_stale=skipped_stale,
     )
     db.add(execution)
     db.commit()
@@ -277,6 +285,30 @@ def cancel_execution(db: Session, execution_id: int) -> dict:
     return {"cancelled": True, "execution_id": execution_id, "status": "cancelled"}
 
 
+class ExecutionConcurrencyError(RuntimeError):
+    """docs/reviews/2026-12-06 P1-3：执行并发闸已满，由 API 层转为 429。"""
+
+
+def _fixup_stale_executions(db: Session) -> int:
+    """僵尸执行兜底（docs/plans/24 C1）：后台线程与 pytest 子进程均不存活 → 落 failed(stalled)。
+
+    由列表/详情读取与并发闸计数前调用；返回修复条数。
+    """
+    running = db.query(Execution).filter(Execution.status == "running").all()
+    fixed = 0
+    for execution in running:
+        if execution_alive(execution.id):
+            continue
+        execution.status = "failed"
+        execution.error_code = "stalled"
+        execution.error_summary = "任务可能已中断（平台重启或任务进程异常退出）"
+        execution.finished_at = execution.finished_at or datetime.utcnow()
+        fixed += 1
+    if fixed:
+        db.commit()
+    return fixed
+
+
 def _environment_case_timeout(db: Session, environment_id: int | None) -> float | None:
     """docs/plans/24 C1：单用例超时取执行环境 timeout；未配置回退全局 request_timeout。"""
     if environment_id is None:
@@ -292,11 +324,21 @@ def run_execution(
     levels: list[str] | None = None,
     statuses: tuple[str, ...] = ("approved",),
 ) -> dict:
-    """同步执行（wait=true）：创建记录 → 请求内跑子进程 → 返回汇总。"""
+    """同步执行（wait=true）：创建记录 → 请求内跑子进程 → 返回汇总。
+
+    P1-3：与后台执行共用并发闸（计数 + 建行在同一把锁内，SQLite 单进程约束）。
+    """
     case_timeout = _environment_case_timeout(db, environment_id)
-    execution, skipped_stale = _prepare_execution(
-        db, environment_id=environment_id, levels=levels, statuses=statuses
-    )
+    with _EXECUTION_LOCK:
+        _fixup_stale_executions(db)
+        active = db.query(Execution).filter(Execution.status == "running").count()
+        if active >= settings.execution_max_concurrency:
+            raise ExecutionConcurrencyError(
+                f"执行并发已达上限（{settings.execution_max_concurrency}），请等待当前执行结束后再发起"
+            )
+        execution, skipped_stale = _prepare_execution(
+            db, environment_id=environment_id, levels=levels, statuses=statuses, case_timeout=case_timeout
+        )
     if not (execution.case_ids or []):
         _run_subprocess_and_finalize(db, execution, case_timeout=case_timeout)
         return {
@@ -308,6 +350,7 @@ def run_execution(
             "returncode": 0,
             "stdout": "no cases matched",
             "skipped_stale": skipped_stale,
+            "timeout_seconds": execution.timeout_seconds,
         }
     returncode = _run_subprocess_and_finalize(db, execution, case_timeout=case_timeout)
     db.refresh(execution)
@@ -322,6 +365,7 @@ def run_execution(
         "returncode": returncode if returncode is not None else 0,
         "stdout": f"status={execution.status}",
         "skipped_stale": skipped_stale,
+        "timeout_seconds": execution.timeout_seconds,
     }
 
 
@@ -362,22 +406,47 @@ def start_execution(
     levels: list[str] | None = None,
     statuses: tuple[str, ...] = ("approved",),
 ) -> dict:
-    """后台执行（wait=false）：创建记录并立即返回，前端轮询详情看进度。"""
+    """后台执行（wait=false）：创建记录并立即返回，前端轮询详情看进度。
+
+    docs/reviews/2026-12-06 P1-3：进程内执行并发闸——僵尸修复、计数与建行在同一把锁内完成
+    （SQLite 单进程约束，无先查后插竞争窗口）；超限抛 ExecutionConcurrencyError（API 层转 429），
+    不创建空转执行。线程启动失败/异常/取消/完成路径均会释放 running 行占用。
+    """
     case_timeout = _environment_case_timeout(db, environment_id)
-    execution, skipped_stale = _prepare_execution(
-        db, environment_id=environment_id, levels=levels, statuses=statuses
-    )
-    thread = threading.Thread(
-        target=run_execution_background,
-        args=(execution.id, None, case_timeout),
-        daemon=True,
-    )
     with _EXECUTION_LOCK:
+        _fixup_stale_executions(db)
+        active = db.query(Execution).filter(Execution.status == "running").count()
+        if active >= settings.execution_max_concurrency:
+            raise ExecutionConcurrencyError(
+                f"执行并发已达上限（{settings.execution_max_concurrency}），请等待当前执行结束后再发起"
+            )
+        execution, skipped_stale = _prepare_execution(
+            db, environment_id=environment_id, levels=levels, statuses=statuses, case_timeout=case_timeout
+        )
+        thread = threading.Thread(
+            target=run_execution_background,
+            args=(execution.id, None, case_timeout),
+            daemon=True,
+        )
         _EXECUTION_THREADS[execution.id] = thread
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        # 线程启动失败必须落失败状态，避免 running 行空占并发额度
+        with _EXECUTION_LOCK:
+            _EXECUTION_THREADS.pop(execution.id, None)
+        execution = db.get(Execution, execution.id)
+        if execution is not None and execution.status == "running":
+            execution.status = "failed"
+            execution.error_code = "start_failed"
+            execution.error_summary = "执行线程启动失败"
+            execution.finished_at = datetime.utcnow()
+            db.commit()
+        raise
     return {
         "execution_id": execution.id,
         "status": "running",
         "total": execution.total,
         "skipped_stale": skipped_stale,
+        "timeout_seconds": execution.timeout_seconds,
     }

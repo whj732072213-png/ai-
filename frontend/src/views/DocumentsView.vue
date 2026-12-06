@@ -141,8 +141,20 @@
           <div v-if="genJobsByDoc.get(row.id)" style="margin-top: 4px">
             <el-progress :percentage="genJobsByDoc.get(row.id)?.progress ?? 0" :stroke-width="6" />
             <div class="muted">
-              {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }}：{{ genJobsByDoc.get(row.id)?.done ?? 0 }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} ·
-              已用时 {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }} · 预计剩余 {{ formatMs(genJobsByDoc.get(row.id)?.etaMs ?? null) }}
+              <!-- P2-1：规划阶段（0 完成）显示真实阶段与处理对象，不再显示 0/0 空窗 -->
+              <template v-if="genJobsByDoc.get(row.id)?.stage === 'planning'">
+                {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }} · {{
+                  genJobsByDoc.get(row.id)?.stageLabel || "规划中"
+                }}（{{ genJobsByDoc.get(row.id)?.done ?? 0 }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} 个接口）· 已用时
+                {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }}
+              </template>
+              <template v-else>
+                {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }}：{{
+                  genJobsByDoc.get(row.id)?.done ?? 0
+                }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} · 已用时
+                {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }} · 预计剩余
+                {{ formatMs(genJobsByDoc.get(row.id)?.etaMs ?? null) }}
+              </template>
               <el-button link type="warning" size="small" @click="cancelGenJob(genJobsByDoc.get(row.id))">取消</el-button>
             </div>
           </div>
@@ -604,6 +616,8 @@ interface GenJobState {
   elapsedMs: number | null;
   etaMs: number | null;
   status: string;
+  stage: string; // P2-1：后端汇报的当前阶段（planning/generating），规划期不再显示 0/0 空窗
+  stageLabel: string;
 }
 
 const genJobs = ref<Map<number, GenJobState>>(new Map());
@@ -671,6 +685,8 @@ async function restartGenJob(oldJobId: number, kind: "points" | "cases", docId: 
       elapsedMs: null,
       etaMs: null,
       status: "running",
+      stage: "",
+      stageLabel: "",
     });
     startGenPolling();
   } catch {
@@ -738,6 +754,8 @@ function buildGenJobState(
     elapsedMs: typeof result.elapsed_ms === "number" ? result.elapsed_ms : null,
     etaMs: typeof result.eta_ms === "number" ? result.eta_ms : null,
     status,
+    stage: String(result.stage ?? ""),
+    stageLabel: String(result.stage_label ?? ""),
   };
 }
 
@@ -768,6 +786,8 @@ async function pollOneGenTask(taskId: number) {
   state.elapsedMs = typeof result.elapsed_ms === "number" ? result.elapsed_ms : null;
   state.etaMs = typeof result.eta_ms === "number" ? result.eta_ms : null;
   state.status = job.status;
+  state.stage = String(result.stage ?? state.stage);
+  state.stageLabel = String(result.stage_label ?? state.stageLabel);
 
   if (job.status === "running" && job.is_stalled) {
     await removeGenTask(taskId);
@@ -806,15 +826,33 @@ async function pollOneGenTask(taskId: number) {
   }
 }
 
-/** 生成任务成功/部分成功的汇总提示（沿用原 pollGenJob 的统计口径） */
+/** 生成任务成功/部分成功的汇总提示（沿用原 pollGenJob 的统计口径）
+ *  P0-2：llm_status=partial 时明确展示失败接口数与路径，不再只显示普通成功；
+ *  规则/fuzz 资产已保留，并给出重试入口（点击重新生成，重试不重复插入已有指纹点）。 */
 async function showGenJobSummary(kind: "points" | "cases", docId: number, partial: boolean, result: Record<string, any>) {
   const stats: any = result;
   if (kind === "points") {
-    ElMessage[partial ? "warning" : "success"](
-      `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
-        stats.to_skip_protected || 0
-      }${partial ? `（部分失败 ${(stats.errors || []).length} 条）` : ""}`
-    );
+    const llmPartial = stats.llm_status === "partial";
+    const failedApis: string[] = Array.isArray(stats.llm_errors) ? stats.llm_errors : [];
+    if (llmPartial) {
+      ElMessage.warning(
+        `测试点生成部分完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
+          stats.to_skip_protected || 0
+        }；${failedApis.length} 个接口 LLM 生成失败：${failedApis.slice(0, 3).join("；")}${
+          failedApis.length > 3 ? " 等" : ""
+        }。规则/fuzz 测试点已保留，可点击「生成测试点」重试（不会重复插入已有测试点）`
+      );
+    } else if (partial) {
+      ElMessage.warning(
+        `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
+          stats.to_skip_protected || 0
+        }（部分失败 ${(stats.errors || []).length} 条）`
+      );
+    } else {
+      ElMessage.success(
+        `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
+      );
+    }
     const brief: any = await documentStats(docId);
     ElMessage.info(
       `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${

@@ -203,19 +203,23 @@ function stopExecPolling() {
   }
 }
 
-function pollExecution(executionId: number) {
+function pollExecution(executionId: number, serverTimeoutSeconds?: number | null) {
   stopExecPolling();
   execProgress.value = { done: 0, total: 0, percent: 0 };
   let failures = 0;
   const startedAt = Date.now();
-  // 超时上限按用例数动态放大：后端 = 用例数 × (请求超时 30s + 5s) + 120s，前端对齐再留余量
-  let capMs = 660_000;
+  // P1-2：轮询上限使用服务端动态超时（后端 = 用例数×(环境超时+5)+120，上限 7200s），加 60s 网络余量；
+  // 服务端值缺失（历史执行行）才回退本地 37 秒/用例公式。
+  let capMs: number | null =
+    serverTimeoutSeconds != null && serverTimeoutSeconds > 0 ? (serverTimeoutSeconds + 60) * 1000 : null;
   execPollTimer = window.setInterval(async () => {
-    if (Date.now() - startedAt > capMs) {
-      // 超过动态上限仍未收敛视为异常
+    if (capMs !== null && Date.now() - startedAt > capMs) {
+      // 超过动态上限仍未收敛：任务仍在后台运行，不得报执行失败
       stopExecPolling();
       running.value = false;
-      ElMessage.error(`执行超过 ${Math.round(capMs / 60_000)} 分钟仍未完成，已停止等待，请稍后刷新查看结果`);
+      ElMessage.warning(
+        `已停止本页等待：执行仍在后台运行（后台最长约 ${Math.max(11, Math.round((capMs - 60_000) / 60_000))} 分钟），可在列表点击「详情」继续查看或取消`,
+      );
       await load();
       return;
     }
@@ -224,7 +228,12 @@ function pollExecution(executionId: number) {
       failures = 0;
       const execution = detailData.execution;
       const done = detailData.total_results ?? (detailData.results || []).length;
-      capMs = Math.max(660_000, (execution.total || 0) * 37_000 + 120_000);
+      const serverTimeout = execution.timeout_seconds;
+      if (typeof serverTimeout === "number" && serverTimeout > 0) {
+        capMs = (serverTimeout + 60) * 1000;
+      } else if (capMs === null) {
+        capMs = Math.max(660_000, (execution.total || 0) * 37_000 + 120_000);
+      }
       execProgress.value = {
         done,
         total: execution.total || 0,
@@ -242,7 +251,10 @@ function pollExecution(executionId: number) {
           ElMessage.error(execution.error_summary ? `执行失败：${execution.error_summary}` : "执行失败，请打开详情查看错误");
           return;
         }
-        runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}`;
+        const skipped = execution.skipped_stale ?? 0;
+        runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}${
+          skipped > 0 ? `（另有 ${skipped} 条失效用例已跳过）` : ""
+        }`;
         runResultType.value = execution.failed > 0 ? "warning" : "success";
         const row = executions.value.find((item) => item.id === executionId);
         if (row) {
@@ -332,23 +344,35 @@ async function run() {
     if ((result.total ?? 0) === 0) {
       // 无 approved 接口用例时后端仍会建一条空执行记录，前端不能提示“已开始”误导用户
       running.value = false;
-      ElMessage.warning("没有可执行的用例：请先确认接口用例已审核通过，并在「环境管理」配置执行环境");
+      const skipped = result.skipped_stale ?? 0;
+      ElMessage.warning(
+        skipped > 0
+          ? `没有可执行的用例：${skipped} 条失效用例已安全跳过，请确认剩余用例已审核通过且未失效`
+          : "没有可执行的用例：请先确认接口用例已审核通过，并在「环境管理」配置执行环境",
+      );
       page.value = 1;
       await load();
       return;
     }
     if (result.status === "running" && result.execution_id) {
-      ElMessage.success(`执行已开始（后台）：共 ${result.total} 条用例`);
+      // P2-4：启动提示披露失效用例跳过数，区分「未执行」与「执行失败」
+      const skipped = result.skipped_stale ?? 0;
+      ElMessage.success(
+        `执行已开始（后台）：共 ${result.total} 条用例${skipped > 0 ? `，跳过失效 ${skipped} 条` : ""}`,
+      );
       page.value = 1;
       await load();
-      pollExecution(result.execution_id);
+      pollExecution(result.execution_id, result.timeout_seconds);
       return;
     }
     // 同步兜底（wait 路径）
     if (result.status === "failed") {
       ElMessage.error("执行失败，请打开详情查看错误");
     } else {
-      runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}`;
+      const skipped = result.skipped_stale ?? 0;
+      runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}${
+        skipped > 0 ? `（另有 ${skipped} 条失效用例已跳过）` : ""
+      }`;
       runResultType.value = (result.failed ?? 0) > 0 ? "warning" : "success";
     }
     running.value = false;

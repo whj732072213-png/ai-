@@ -128,7 +128,22 @@
       <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-          <el-button link type="primary" :disabled="generatingCases || caseJobRunning" @click="generateCases([row.id])">生成用例</el-button>
+          <!-- P2-3：失效（stale）测试点不可发起用例生成（后端也会过滤），禁用并给出原因与指引 -->
+          <el-tooltip
+            :disabled="!row.stale"
+            content="已失效测试点不会生成任何用例：请先在文档中心重新生成测试点，或查看失效原因"
+            placement="top"
+          >
+            <span>
+              <el-button
+                link
+                type="primary"
+                :disabled="generatingCases || caseJobRunning || row.stale"
+                @click="generateCases([row.id])"
+                >生成用例</el-button
+              >
+            </span>
+          </el-tooltip>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="danger" @click="remove(row)">删除</el-button>
         </template>

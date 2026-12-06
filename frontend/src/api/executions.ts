@@ -14,6 +14,10 @@ export interface ExecutionSummary {
   allure_dir: string;
   error_code?: string;
   error_summary?: string;
+  /** P1-2：服务端动态超时（秒，历史行为 NULL，前端回退本地公式） */
+  timeout_seconds?: number | null;
+  /** P2-4：筛选范围内被安全跳过的失效用例数（历史行为 NULL） */
+  skipped_stale?: number | null;
 }
 
 export interface ExecutionResult {
@@ -39,6 +43,8 @@ export interface ExecutionDetail {
     error_code?: string;
     return_code?: number | null;
     error_summary?: string;
+    timeout_seconds?: number | null;
+    skipped_stale?: number | null;
   };
   results: ExecutionResult[];
 }
@@ -70,6 +76,10 @@ export function createExecution(data: Record<string, unknown>) {
     allure_dir?: string;
     returncode?: number;
     stdout?: string;
+    /** P1-2：服务端动态超时（秒），前端轮询上限使用该值 */
+    timeout_seconds?: number | null;
+    /** P2-4：失效用例跳过数 */
+    skipped_stale?: number | null;
   }>;
 }
 

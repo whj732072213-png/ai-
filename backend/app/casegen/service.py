@@ -51,6 +51,7 @@ def generate_cases_and_store(
     method: str | None = None,
     limit: int | None = None,
     progress_cb=None,
+    plan_progress_cb=None,
 ) -> dict:
     stats = {
         "draft": 0,
@@ -109,10 +110,18 @@ def generate_cases_and_store(
     # 不在任何未提交事务期间等待模型响应（WAL 下避免长事务占用连接/回滚放大）
     db.commit()
 
-    plans = [(point, generate_for_point(point, point.spec, use_llm=use_llm)) for point in points]
-
     total_points = len(points)
+    # P2-1：规划阶段（LLM 调用）逐点汇报进度，避免慢 LLM 期间 0/0 空窗
+    plans = []
+    for index, point in enumerate(points, start=1):
+        plans.append((point, generate_for_point(point, point.spec, use_llm=use_llm)))
+        if plan_progress_cb is not None:
+            plan_progress_cb(index, total_points)
+
     processed = 0
+    # P2-6：dry-run 批内去重——正式写入分支逐条 flush 后同指纹候选可被查询命中（计入 to_skip_same），
+    # dry-run 不落库，必须以 (test_point_id, fingerprint) 在本批内去重，保证预览与正式统计口径一致
+    batch_fps: set[tuple[int, str]] = set()
     for point, rows in plans:
         if not rows:
             stats["skipped"] += 1
@@ -151,6 +160,12 @@ def generate_cases_and_store(
                 .first()
             )
             if existing is None:
+                batch_key = (point.id, value)
+                if dry_run and batch_key in batch_fps:
+                    # P2-6：dry-run 不落库，同批同指纹候选重复计数（正式写入会经 flush 命中并按 to_skip_same 收敛）
+                    stats["to_skip_same"] += 1
+                    continue
+                batch_fps.add(batch_key)
                 stats["to_insert"] += 1
                 if not dry_run:
                     case = TestCase(**row)
@@ -281,7 +296,7 @@ def run_generation_job(
             query = query.filter(TestPoint.id.in_(point_ids))
         total = query.count()
 
-        def progress(done: int, phase_total: int) -> None:
+        def emit_progress(stage: str, stage_label: str, done: int, phase_total: int) -> None:
             # v1.2 T1-4/T1-5：协作式取消（条目边界检查）+ 独立心跳
             if job_governance.is_cancelled(db, job_id):
                 raise job_governance.JobCancelled(f"job {job_id} cancelled")
@@ -289,14 +304,22 @@ def run_generation_job(
             job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
             job.result = {
-                "stage": "generating",
+                "stage": stage,
+                "stage_label": stage_label,
                 "done": done,
                 "total": phase_total,
                 "elapsed_ms": elapsed_ms,
                 "avg_chunk_ms": int(elapsed_ms / done) if done > 0 else None,
-                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, "generating"),
+                "eta_ms": estimate_eta(elapsed_ms, done, phase_total, stage),
             }
             db.commit()
+
+        def progress(done: int, phase_total: int) -> None:
+            emit_progress("generating", "生成用例", done, phase_total)
+
+        def plan_progress(done: int, phase_total: int) -> None:
+            # P2-1：规划/LLM 调用阶段可见进度；0 个完成时也显示真实阶段而不是 0/0 空窗
+            emit_progress("planning", "用例规划与 LLM 调用", done, phase_total)
 
         stats = generate_cases_and_store(
             db,
@@ -308,6 +331,7 @@ def run_generation_job(
             method=method,
             limit=limit,
             progress_cb=progress,
+            plan_progress_cb=plan_progress,
         )
         finalize_generation_job(job, stats)
         elapsed_ms = int((time.monotonic() - started) * 1000)
