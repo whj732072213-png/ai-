@@ -1,0 +1,82 @@
+[
+  {
+    "step": "B2-失效测试点勾选框禁用",
+    "ok": true,
+    "detail": "disabled=true"
+  },
+  {
+    "step": "B2-仅可勾选有效条目（已选 1 条）",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "B2-批量通过提示实际数（通过 1 条，跳过失效 0 条）",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "A7-列表显示「已锁定」标记",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "A7-单条审核确认文案（通过将锁定）",
+    "ok": true,
+    "detail": "open=true clicked=true btns=[\"保存修改\",\"通过并锁定\",\"驳回\"]"
+  },
+  {
+    "step": "B4-导出范围确认弹窗（审核状态+排除说明）",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "B4-导出附件流成功提示（导出 1 条，跳过失效 1 条）",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "C1-列表显示「已取消」状态与「执行范围」标题",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "C1-取消执行详情状态为已取消",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "C1-失败详情展示错误码/退出码/脱敏摘要",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "C1-僵尸兜底详情展示 stalled 与中断说明",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N1-网络含 bulk-review 请求",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N2-网络含 export-excel 附件请求",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N3-0 未捕获 JS 异常",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N4-0 console error",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N5-0 HTTP>=400",
+    "ok": true,
+    "detail": "[]"
+  }
+]

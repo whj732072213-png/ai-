@@ -1,0 +1,67 @@
+[
+  {
+    "step": "R1-全部视图下可见已锁定需求行",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "§2-受保护需求显示「重新开放并拆分」按钮",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "§2-预览弹窗含候选（≥2 条）",
+    "ok": true,
+    "detail": "rows=2"
+  },
+  {
+    "step": "§2-二次确认弹窗出现",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "§2-提交成功 Toast",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "§2-抽屉显示原需求已失效",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "B1-拆分后出现「查看子需求」入口",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "B1-子需求抽屉含两条子需求及失效标记",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "无证据需求点击后明确报错",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N1-reopen 请求含 reopen=true",
+    "ok": true,
+    "detail": ""
+  },
+  {
+    "step": "N2-0 未捕获 JS 异常",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N3-0 console error",
+    "ok": true,
+    "detail": "count=0"
+  },
+  {
+    "step": "N4-0 HTTP>=400",
+    "ok": true,
+    "detail": "[]"
+  }
+]

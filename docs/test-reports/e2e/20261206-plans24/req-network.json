@@ -1,0 +1,40 @@
+{
+  "requests": [
+    {
+      "method": "GET",
+      "url": "/api/requirements/3634",
+      "postData": ""
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3634/resplit?wait=true",
+      "postData": "{\"dry_run\":true,\"note\":\"\",\"reopen\":true}"
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3634/resplit?wait=false",
+      "postData": "{\"dry_run\":false,\"note\":\"reopen_resplit\",\"reopen\":true}"
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3634",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3635",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/requirements/3638",
+      "postData": ""
+    },
+    {
+      "method": "POST",
+      "url": "/api/requirements/3638/resplit?wait=true",
+      "postData": "{\"dry_run\":true,\"note\":\"\",\"reopen\":false}"
+    }
+  ],
+  "badResponses": []
+}

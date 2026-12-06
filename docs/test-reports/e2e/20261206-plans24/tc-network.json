@@ -1,0 +1,50 @@
+{
+  "requests": [
+    {
+      "method": "POST",
+      "url": "/api/testpoints/bulk-review",
+      "postData": "{\"ids\":[82],\"action\":\"approve\",\"reviewer\":\"ui\",\"reason\":\"approve\",\"dry_run\":true}"
+    },
+    {
+      "method": "POST",
+      "url": "/api/testpoints/bulk-review",
+      "postData": "{\"ids\":[82],\"action\":\"approve\",\"reviewer\":\"ui\",\"reason\":\"approve\"}"
+    },
+    {
+      "method": "POST",
+      "url": "/api/testcases/export-excel",
+      "postData": "{\"project_id\":1,\"test_point_id\":81,\"case_type\":\"functional\"}"
+    },
+    {
+      "method": "GET",
+      "url": "/executions",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/assets/executions-D4pAAYVz.js",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/executions?page=1&size=20",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/executions/3?page=1&size=50",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/executions/2?page=1&size=50",
+      "postData": ""
+    },
+    {
+      "method": "GET",
+      "url": "/api/executions/1?page=1&size=50",
+      "postData": ""
+    }
+  ],
+  "badResponses": []
+}

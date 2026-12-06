@@ -121,7 +121,7 @@ export async function exportTestcasesExcelStream(data: Record<string, unknown>):
   let disposition = "";
   let countHeader = "";
   let skippedHeader = "";
-  const blob = (await http.post("/exports", data, {
+  const blob = (await http.post("/testcases/export-excel", data, {
     responseType: "blob",
     timeout: 300000,
     transformResponse: [
