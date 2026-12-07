@@ -39,8 +39,9 @@ from app.requirement.chunker import (
     chunk_fingerprint,
     estimate_output_potential,
 )
+from app.core.conflict import add_conflict
 from app.core.protection import is_protected_obj
-from app.core.stale import MANUAL_STALE_REASONS
+from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_MERGED, STALE_REASON_UPSTREAM
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -1001,35 +1002,79 @@ def merge_requirement(db: Session, source_id: int, target_id: int) -> dict:
     if source.project_id and target.project_id and source.project_id != target.project_id:
         return {"merged": False, "error": "仅允许合并同一项目的需求"}
 
+    # D3/B3：受保护源需求默认拒绝（对齐 resplit guard，不静默失效人工确认资产）
+    if is_protected_obj(source):
+        return {"merged": False, "error": "源需求已锁定或人工确认，受保护不可合并；如需合并请先人工处理"}
+
+    _now = datetime.utcnow()
     source.stale = True
+    source.stale_reason = STALE_REASON_MERGED
+    source.stale_at = _now
     meta = dict(source.meta or {})
     meta["superseded_by"] = target_id
     source.meta = meta
     staled_rules = (
         db.query(BusinessRule)
         .filter(BusinessRule.requirement_id == source_id, BusinessRule.stale.is_(False))
-        .update({"stale": True, "superseded_by": target_id}, synchronize_session=False)
+        .update(
+            {"stale": True, "superseded_by": target_id, "stale_reason": STALE_REASON_UPSTREAM, "stale_at": _now},
+            synchronize_session=False,
+        )
     )
     points = (
         db.query(TestPoint)
         .filter(TestPoint.requirement_id == source_id, TestPoint.deleted_at.is_(None))
         .all()
     )
-    point_ids = []
+    point_ids: list[int] = []  # 实际置 stale 的点
+    conflict_points = 0
     for point in points:
-        point.stale = True
-        point_ids.append(point.id)
-    staled_cases = 0
-    if point_ids:
-        staled_cases = (
-            db.query(TestCase)
-            .filter(
-                TestCase.test_point_id.in_(point_ids),
-                TestCase.deleted_at.is_(None),
-                TestCase.stale.is_(False),
-            )
-            .update({TestCase.stale: True}, synchronize_session=False)
+        if is_protected_obj(point):
+            _point_extra = dict(point.extra or {})
+            point.extra = {
+                **_point_extra,
+                "conflicts": add_conflict(
+                    _point_extra.get("conflicts"),
+                    asset_type="test_point", asset_id=point.id,
+                    source_type="requirement_merged", source_id=target_id,
+                    reason=f"上游需求合并到 #{target_id}",
+                ),
+            }
+            conflict_points += 1
+        else:
+            point.stale = True
+            point.stale_reason = STALE_REASON_UPSTREAM
+            point.stale_at = _now
+            point_ids.append(point.id)
+    # 用例：覆盖所有点的用例，受保护→冲突，非保护→失效（逐条，级联语义与点一致；NULL stale 视为可失效）
+    cases = (
+        db.query(TestCase)
+        .filter(
+            TestCase.test_point_id.in_([p.id for p in points]),
+            TestCase.deleted_at.is_(None),
         )
+        .all()
+    )
+    staled_cases = 0
+    conflict_cases = 0
+    for case in cases:
+        if is_protected_obj(case):
+            _case_meta = dict(case.meta or {})
+            case.meta = {
+                **_case_meta,
+                "conflicts": add_conflict(
+                    _case_meta.get("conflicts"),
+                    asset_type="test_case", asset_id=case.id,
+                    source_type="requirement_merged", source_id=target_id,
+                    reason=f"上游需求合并到 #{target_id}",
+                ),
+            }
+            conflict_cases += 1
+        elif case.stale is not True:
+            case.stale = True
+            case.stale_reason = STALE_REASON_UPSTREAM
+            case.stale_at = _now
+            staled_cases += 1
     # 破坏性操作必须写审计记录（AGENTS.md 硬约束 4e）
     record_review(
         db,
@@ -1044,6 +1089,8 @@ def merge_requirement(db: Session, source_id: int, target_id: int) -> dict:
             "staled_rules": staled_rules,
             "staled_points": len(point_ids),
             "staled_cases": staled_cases,
+            "conflict_points": conflict_points,
+            "conflict_cases": conflict_cases,
         },
         reviewer="system",
         reason=f"merged_into_{target_id}",
@@ -1056,6 +1103,8 @@ def merge_requirement(db: Session, source_id: int, target_id: int) -> dict:
         "staled_points": len(point_ids),
         "staled_cases": staled_cases,
         "staled_rules": staled_rules,
+        "conflict_points": conflict_points,
+        "conflict_cases": conflict_cases,
     }
 
 

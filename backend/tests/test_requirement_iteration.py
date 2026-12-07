@@ -90,6 +90,37 @@ def test_merge_requirement_stales_source_and_downstream():
     assert case.stale is True
 
 
+def test_merge_rejects_protected_source_and_conflicts_protected_downstream():
+    """D3/B3：受保护源需求拒绝合并；受保护下游点写冲突不失效（v3.2 B3）。"""
+    db = _session()
+    requirement, rule, point, case = _seed_chain(db)
+    target = Requirement(document_id=1, project_id=1, title="保留需求", description="x", fingerprint="req-target")
+    db.add(target)
+    db.commit()
+
+    # 受保护源需求 → 拒绝
+    requirement.review_status = "approved"
+    requirement.locked = True
+    db.commit()
+    result = requirement_service.merge_requirement(db, requirement.id, target.id)
+    assert result["merged"] is False
+    assert "受保护" in result["error"]
+
+    # 源需求恢复 draft，下游点受保护 → 点写冲突不失效
+    requirement.review_status = "draft"
+    requirement.locked = False
+    point.review_status = "approved"
+    point.locked = True
+    db.commit()
+    result = requirement_service.merge_requirement(db, requirement.id, target.id)
+    assert result["merged"] is True
+    db.refresh(point)
+    assert not point.stale, "受保护下游点不失效"
+    conflicts = (point.extra or {}).get("conflicts", [])
+    assert conflicts and conflicts[0]["source_type"] == "requirement_merged"
+    assert result["conflict_points"] == 1
+
+
 def test_detect_duplicates_with_embedding(monkeypatch):
     db = _session()
     requirement_a = Requirement(document_id=1, project_id=1, title="请假提前一天提交", description="员工请假需提前一天提交。", fingerprint="req-a")
