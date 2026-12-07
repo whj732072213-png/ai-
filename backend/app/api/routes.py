@@ -1314,7 +1314,6 @@ def bulk_review_cases(payload: BulkReview, db: Session = Depends(get_db)):
 
 
 @router.get("/review-records")
-@router.get("/review-records")
 def list_review_records(
     target_type: str | None = None,
     target_id: int | None = None,
