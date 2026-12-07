@@ -18,13 +18,23 @@ from app.core.db import SessionLocal
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import evaluation_judge_prompt
 from app.evaluation import metrics
-from app.evaluation.schemas import API_METRICS, RULE_METRICS, EvaluationDatasetIn, EvaluationRunIn
+from app.evaluation.schemas import (
+    API_METRICS,
+    REQUIREMENT_METRICS,
+    RULE_METRICS,
+    TESTPOINT_METRICS,
+    EvaluationDatasetIn,
+    EvaluationRunIn,
+)
 from app.models import (
     ApiSpec,
+    BusinessRule,
+    Document,
     EvaluationDataset,
     EvaluationDatasetSample,
     EvaluationRun,
     EvaluationSampleResult,
+    Evidence,
     Project,
     Requirement,
     TestCase,
@@ -76,6 +86,96 @@ def _case_snapshot(case: TestCase, api_spec_id: int | None = None) -> dict:
         "assertions": list(case.assertions or []) if case.case_type == "api" else None,
         "api_spec_id": api_spec_id,
     }
+
+
+def _requirement_snapshot(db: Session, requirement: Requirement) -> dict:
+    """docs/plans/29 阶段 1：需求链评测快照（标题/描述/证据引文/依据类型/审核状态/文档引用）。"""
+    evidence = [
+        item.quote
+        for item in db.query(Evidence)
+        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id)
+        .all()
+    ]
+    return {
+        "requirement_id": requirement.id,
+        "title": requirement.title,
+        "module_name": requirement.module_name or "",
+        "description": requirement.description or "",
+        "priority": requirement.priority,
+        "reasoning_type": requirement.reasoning_type,
+        "review_status": requirement.review_status,
+        "document_id": requirement.document_id,
+        "document_version_id": requirement.document_version_id,
+        "project_id": requirement.project_id,
+        "evidence": [q for q in evidence if q],
+    }
+
+
+def _testpoint_snapshot(db: Session, point: TestPoint) -> dict:
+    """docs/plans/29 阶段 1：测试点链评测快照。"""
+    return {
+        "test_point_id": point.id,
+        "title": point.title,
+        "category": point.category,
+        "priority": point.priority,
+        "expected_behavior": point.expected_behavior or "",
+        "requirement_id": point.requirement_id,
+        "project_id": point.project_id,
+        "rule_refs": list(point.rule_refs or []),
+        "reasoning_type": point.reasoning_type,
+        "review_status": point.review_status,
+    }
+
+
+def _resolve_asset_targets(db: Session, payload: EvaluationRunIn):
+    """docs/plans/29 阶段 1：需求/测试点目标的解析（manual_selection / document / requirement / generation_batch）。
+
+    返回 (items, error)；items 为 Requirement 或 TestPoint 列表。
+    """
+    is_requirement = payload.target_type == "requirement"
+    model = Requirement if is_requirement else TestPoint
+    query = db.query(model).filter(
+        model.project_id == payload.project_id,
+        model.deleted_at.is_(None),
+        model.stale.is_(False),
+    )
+    if payload.source_type == "manual_selection":
+        if not payload.case_ids:
+            return [], "手动选择至少需要一条目标"
+        query = query.filter(model.id.in_(payload.case_ids))
+    elif payload.source_type == "document":
+        try:
+            document_id = int(str(payload.source_ref or "").split(":")[-1])
+        except (ValueError, IndexError):
+            return [], "document 来源需要有效文档编号"
+        if db.get(Document, document_id) is None:
+            return [], "文档不存在"
+        query = query.filter(model.document_id == document_id)
+    elif payload.source_type == "requirement":
+        if is_requirement:
+            return [], "需求链不支持按需求过滤（请用 document 或手动选择）"
+        try:
+            requirement_id = int(str(payload.source_ref or "").split(":")[-1])
+        except (ValueError, IndexError):
+            return [], "requirement 来源需要有效需求编号"
+        if db.get(Requirement, requirement_id) is None:
+            return [], "需求不存在"
+        query = query.filter(model.requirement_id == requirement_id)
+    elif payload.source_type == "generation_batch":
+        if is_requirement:
+            return [], "需求链不支持按生成批次过滤（需求无批次概念）"
+        try:
+            batch_id = int(str(payload.source_ref or "").split(":")[-1])
+        except (ValueError, IndexError):
+            return [], "generation_batch 来源需要有效批次编号"
+        query = query.filter(model.batch_id == batch_id)
+    elif payload.source_type == "dataset":
+        return [], "需求/测试点链的金标数据集对照将在后续阶段支持"
+    items = query.order_by(model.id).limit(max(1, min(payload.sample_limit, 500))).all()
+    return items, None
+
+
+
 
 
 def _case_type_filter(target_type: str) -> str:
@@ -172,6 +272,8 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
     _restore_stale_running(db)
     if db.get(Project, payload.project_id) is None:
         return None, "项目不存在"
+    if payload.target_type in ("requirement", "testpoint"):
+        return _create_asset_run(db, payload)
     # docs/plans/17 阶段三：指标白名单按用例类型校验（API 评测需契约类指标；金标对照 reference_match 始终有效）
     allowed = (API_METRICS if payload.target_type == "api_testcase" else RULE_METRICS) + ("reference_match",)
     if not any(payload.metrics.get(code) for code in allowed):
@@ -220,6 +322,42 @@ def create_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | N
             _case_snapshot(case, spec_id_by_point.get(case.test_point_id)) for case in cases
         ],
         total_samples=len(cases),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    return run, None
+
+
+def _create_asset_run(db: Session, payload: EvaluationRunIn) -> tuple[EvaluationRun | None, str | None]:
+    """docs/plans/29 阶段 1：需求/测试点链评测任务创建。"""
+    is_requirement = payload.target_type == "requirement"
+    allowed = REQUIREMENT_METRICS if is_requirement else TESTPOINT_METRICS
+    # 未显式勾选该链指标时按全量默认启用；全部显式关闭才拒绝
+    explicitly_disabled = [code for code in allowed if payload.metrics.get(code) is False]
+    if explicitly_disabled and set(explicitly_disabled) == set(allowed):
+        return None, "至少开启一项该类型的评测指标"
+    metrics_config = {code: bool(payload.metrics.get(code, True)) for code in allowed}
+    items, error = _resolve_asset_targets(db, payload)
+    if error:
+        return None, error
+    if not items:
+        label = "需求" if is_requirement else "测试点"
+        return None, f"没有匹配到可评测的{label}（仅纳入未删除、未失效资产）"
+    snapshots = [
+        _requirement_snapshot(db, item) if is_requirement else _testpoint_snapshot(db, item)
+        for item in items
+    ]
+    run = EvaluationRun(
+        project_id=payload.project_id,
+        name=payload.name or f"{'需求' if is_requirement else '测试点'}质量评测-{datetime.utcnow().isoformat(timespec='seconds')}",
+        target_type=payload.target_type,
+        source_type=payload.source_type,
+        source_ref=payload.source_ref,
+        status="pending",
+        config_snapshot={"metrics": metrics_config, "judge": {"enabled": False}},
+        target_snapshot=snapshots,
+        total_samples=len(items),
     )
     db.add(run)
     db.commit()
@@ -292,6 +430,10 @@ def _judge_sample(snapshot: dict, reference: dict | None) -> dict:
 
 
 def _execute_samples(db: Session, run: EvaluationRun) -> None:
+    # docs/plans/29 阶段 1：需求/测试点链走独立指标集（LLM 评审与金标对照阶段 3/4 接入）
+    if run.target_type in ("requirement", "testpoint"):
+        _execute_asset_samples(db, run)
+        return
     snapshots = list(run.target_snapshot or [])
     config = run.config_snapshot or {}
     enabled = config.get("metrics") or {}
@@ -401,6 +543,102 @@ def _execute_samples(db: Session, run: EvaluationRun) -> None:
     # duplicate_detection 是布尔标记非 dict 结果，功能评测启用时保持历史 summary 口径
     if not is_api and enabled.get("duplicate_detection", True) and "duplicate_detection" not in produced_codes:
         produced_codes.append("duplicate_detection")
+    run.metric_summary = _metric_summary(payloads, len(snapshots), produced_codes)
+    run.status = "completed"
+    run.finished_at = datetime.utcnow()
+    db.commit()
+
+
+def _execute_asset_samples(db: Session, run: EvaluationRun) -> None:
+    """docs/plans/29 阶段 1：需求/测试点链硬检查执行（确定性指标，无 LLM）。"""
+    snapshots = list(run.target_snapshot or [])
+    enabled = (run.config_snapshot or {}).get("metrics") or {}
+    is_requirement = run.target_type == "requirement"
+
+    if is_requirement:
+        doc_ids = {s.get("document_id") for s in snapshots if s.get("document_id")}
+        doc_texts = {
+            doc.id: doc.raw or ""
+            for doc in db.query(Document).filter(Document.id.in_(doc_ids)).all()
+        }
+        dup_groups = metrics.metric_requirement_duplicate(snapshots)["groups"]
+    else:
+        valid_requirement_ids = {
+            r.id
+            for r in db.query(Requirement)
+            .filter(Requirement.project_id == run.project_id, Requirement.deleted_at.is_(None))
+            .all()
+        }
+        req_ids = {s.get("requirement_id") for s in snapshots if s.get("requirement_id")}
+        rule_ids_by_req: dict[int, set[int]] = {}
+        for rule in (
+            db.query(BusinessRule)
+            .filter(BusinessRule.requirement_id.in_(req_ids), BusinessRule.stale.is_(False))
+            .all()
+        ):
+            rule_ids_by_req.setdefault(rule.requirement_id, set()).add(rule.id)
+        dup_groups = metrics.metric_testpoint_duplicate(snapshots)["groups"]
+    dup_indexes = {group["sample_index"] for group in dup_groups}
+
+    for index, snapshot in enumerate(snapshots):
+        rule_results: dict = {}
+        issue_codes: list[str] = []
+        if is_requirement:
+            if enabled.get("structure", True):
+                rule_results["structure"] = metrics.metric_requirement_structure(snapshot)
+            if enabled.get("evidence_traceable", True):
+                rule_results["evidence_traceable"] = metrics.metric_requirement_evidence(snapshot, doc_texts)
+            if enabled.get("state_consistency", True):
+                rule_results["state_consistency"] = metrics.metric_requirement_state(snapshot)
+            if enabled.get("duplicate", True):
+                rule_results["duplicate_candidate"] = index in dup_indexes
+                if index in dup_indexes:
+                    issue_codes.append("duplicate_candidate")
+        else:
+            if enabled.get("structure", True):
+                rule_results["structure"] = metrics.metric_testpoint_structure(snapshot)
+            if enabled.get("association", True):
+                rule_results["association"] = metrics.metric_testpoint_association(
+                    snapshot, valid_requirement_ids, rule_ids_by_req
+                )
+            if enabled.get("expected_verifiable", True):
+                rule_results["expected_verifiable"] = metrics.metric_testpoint_expected(snapshot)
+            if enabled.get("duplicate", True):
+                rule_results["duplicate_candidate"] = index in dup_indexes
+                if index in dup_indexes:
+                    issue_codes.append("duplicate_candidate")
+        for item in rule_results.values():
+            if isinstance(item, dict) and item.get("issues"):
+                issue_codes.extend(item["issues"])
+        status = metrics.overall_status(
+            [item for item in rule_results.values() if isinstance(item, dict) and "status" in item]
+        )
+        db.add(
+            EvaluationSampleResult(
+                run_id=run.id,
+                target_ref=(
+                    f"requirement:{snapshot.get('requirement_id')}"
+                    if is_requirement
+                    else f"testpoint:{snapshot.get('test_point_id')}"
+                ),
+                target_snapshot=snapshot,
+                rule_results=rule_results,
+                overall_status=status,
+                issue_codes=sorted(set(issue_codes)),
+            )
+        )
+        run.completed_samples = index + 1
+        if status == "failed":
+            run.failed_samples = (run.failed_samples or 0) + 1
+        elif status == "skipped":
+            run.skipped_samples = (run.skipped_samples or 0) + 1
+        db.commit()
+
+    results = db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run.id).all()
+    payloads = [{**(item.rule_results or {})} for item in results]
+    produced_codes = sorted(
+        {code for payload in payloads for code in payload.keys() if isinstance(payload.get(code), dict)}
+    )
     run.metric_summary = _metric_summary(payloads, len(snapshots), produced_codes)
     run.status = "completed"
     run.finished_at = datetime.utcnow()

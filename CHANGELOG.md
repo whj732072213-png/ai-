@@ -4,6 +4,19 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · 方案 29 阶段 1：评测对象通用化（pytest 680 passed）
+
+**新增**
+- 评测中心支持「需求分析」「需求测试点」评测：`target_type=requirement/testpoint`；来源 `document/requirement/generation_batch/manual_selection`；需求链指标 `structure/evidence_traceable/state_consistency/duplicate`，测试点链指标 `structure/association/expected_verifiable/duplicate`（未勾选默认全量启用，全部显式关闭才拒绝）。
+- 迁移 **0022**：`evaluation_dataset.is_anchor`（锚点集）、`evaluation_sample_result.human_review_minutes`（抽检实测耗时）。
+- 口径定义 `docs/plans/30-评测口径定义.md`；用户手册 v1.4 增补 **4.8.2 评测流程详解**（六步，标注已上线/规划中）。
+
+**修改（兼容性）**
+- `EvaluationRunIn.target_type` 扩展四类、`source_type` 增加 `document`（加性）；`EvaluationReviewIn` 增加可选 `duration_minutes`；人工复核端点落库该字段。
+- 测试 **680 passed, 1 warning**（+4）；前端 build 通过；生产已自动重启部署（PID 94815，迁移 0022 生效）。
+
+---
+
 ## 2026-12-07 · 采纳方案 27 + 用户手册 v1.4 重写（文档，零代码变更）
 
 - 方案 27 正式采纳（产品拍板）：取代 `docs/plans/26`，解除「100 条金标前置」（降为候选资料池；首轮校准 15–20 条短约束 ≈1.5h）；`docs/plans/25/26` 已加取代/修订标注。

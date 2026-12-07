@@ -98,6 +98,94 @@ def overall_status(results: list[dict]) -> str:
     return "passed"
 
 
+# ---------------------------------------------------------------- docs/plans/29 阶段 1：需求/测试点链指标
+
+VAGUE_EXPECTED_HINTS = ("待定", "TBD", "视情况", "按需", "酌情", "相关处理", "适当")
+
+
+def _norm_quote_in(quote: str, text: str) -> bool:
+    normalized_quote = re.sub(r"\s+", "", quote)
+    return bool(normalized_quote) and normalized_quote in re.sub(r"\s+", "", text or "")
+
+
+def metric_requirement_structure(snapshot: dict) -> dict:
+    title = (snapshot.get("title") or "").strip()
+    description = (snapshot.get("description") or "").strip()
+    priority = snapshot.get("priority")
+    if not title or not description:
+        return {"code": "structure", "status": "failed", "issues": ["title_or_description_empty"]}
+    if priority is not None and priority not in {"P0", "P1", "P2", "P3"}:
+        return {"code": "structure", "status": "failed", "issues": ["priority_invalid"]}
+    return {"code": "structure", "status": "passed", "issues": []}
+
+
+def metric_requirement_evidence(snapshot: dict, doc_texts: dict[int, str]) -> dict:
+    quotes = [q for q in (snapshot.get("evidence") or []) if isinstance(q, str) and q.strip()]
+    if not quotes:
+        return {"code": "evidence_traceable", "status": "needs_review", "issues": ["no_evidence"]}
+    doc_id = snapshot.get("document_id")
+    text = doc_texts.get(doc_id, "") if doc_id is not None else ""
+    missing = [q for q in quotes if not _norm_quote_in(q, text)]
+    if missing:
+        return {"code": "evidence_traceable", "status": "failed", "issues": ["quote_not_in_source"]}
+    return {"code": "evidence_traceable", "status": "passed", "issues": []}
+
+
+def metric_requirement_state(snapshot: dict) -> dict:
+    reasoning = snapshot.get("reasoning_type")
+    review_status = snapshot.get("review_status")
+    if reasoning in ("inferred", "unknown") and review_status != "needs_review":
+        return {"code": "state_consistency", "status": "failed", "issues": ["state_inconsistent"]}
+    return {"code": "state_consistency", "status": "passed", "issues": []}
+
+
+def metric_testpoint_structure(snapshot: dict) -> dict:
+    if not (snapshot.get("title") or "").strip():
+        return {"code": "structure", "status": "failed", "issues": ["title_empty"]}
+    return {"code": "structure", "status": "passed", "issues": []}
+
+
+def metric_testpoint_association(snapshot: dict, valid_requirement_ids: set, rule_ids_by_requirement: dict) -> dict:
+    rid = snapshot.get("requirement_id")
+    if not rid or rid not in valid_requirement_ids:
+        return {"code": "association", "status": "failed", "issues": ["no_association"]}
+    valid_rules = rule_ids_by_requirement.get(rid, set())
+    for ref in snapshot.get("rule_refs") or []:
+        rule_id = ref.get("rule_id") if isinstance(ref, dict) else None
+        if not isinstance(rule_id, int) or rule_id not in valid_rules:
+            return {"code": "association", "status": "failed", "issues": ["rule_refs_invalid"]}
+    return {"code": "association", "status": "passed", "issues": []}
+
+
+def metric_testpoint_expected(snapshot: dict) -> dict:
+    expected = (snapshot.get("expected_behavior") or "").strip()
+    if not expected:
+        return {"code": "expected_verifiable", "status": "needs_review", "issues": ["empty_expected"]}
+    if any(hint in expected for hint in VAGUE_EXPECTED_HINTS):
+        return {"code": "expected_verifiable", "status": "needs_review", "issues": ["vague_expected"]}
+    return {"code": "expected_verifiable", "status": "passed", "issues": []}
+
+
+def _duplicate_by_key(snapshots: list[dict], key_fn) -> dict:
+    first: dict[str, int] = {}
+    duplicates: list[dict] = []
+    for index, snapshot in enumerate(snapshots):
+        key = key_fn(snapshot)
+        if key in first:
+            duplicates.append({"sample_index": index, "primary_index": first[key]})
+        else:
+            first[key] = index
+    return {"code": "duplicate", "count": len(duplicates), "groups": duplicates}
+
+
+def metric_requirement_duplicate(snapshots: list[dict]) -> dict:
+    return _duplicate_by_key(snapshots, lambda s: _norm((s.get("title") or "") + "|" + _norm(s.get("module_name") or "")))
+
+
+def metric_testpoint_duplicate(snapshots: list[dict]) -> dict:
+    return _duplicate_by_key(snapshots, lambda s: _norm(str(s.get("requirement_id") or "") + "|" + _norm(s.get("title") or "")))
+
+
 # ---------------------------------------------------------------- docs/plans/17 阶段三：API 用例 + 金标对照
 
 

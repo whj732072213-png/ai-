@@ -4,17 +4,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-SOURCE_TYPES = ("generation_batch", "requirement", "manual_selection", "dataset")
+SOURCE_TYPES = ("generation_batch", "requirement", "manual_selection", "dataset", "document")
 RULE_METRICS = ("structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability")
 API_METRICS = ("contract_conformance", "request_completeness", "association", "traceability")
-TARGET_TYPES = ("functional_testcase", "api_testcase")
+# docs/plans/29 阶段 1：评测对象通用化——需求/测试点接入同一评测框架
+TARGET_TYPES = ("functional_testcase", "api_testcase", "requirement", "testpoint")
+REQUIREMENT_METRICS = ("structure", "evidence_traceable", "state_consistency", "duplicate")
+TESTPOINT_METRICS = ("structure", "association", "expected_verifiable", "duplicate")
 
 
 class EvaluationRunIn(BaseModel):
     name: str = ""
     project_id: int
-    target_type: Literal["functional_testcase", "api_testcase"] = "functional_testcase"
-    source_type: Literal["generation_batch", "requirement", "manual_selection", "dataset"]
+    target_type: Literal["functional_testcase", "api_testcase", "requirement", "testpoint"] = "functional_testcase"
+    source_type: Literal["generation_batch", "requirement", "manual_selection", "dataset", "document"]
     source_ref: str | None = None
     case_ids: list[int] = Field(default_factory=list)
     metrics: dict[str, bool] = Field(
@@ -36,7 +39,7 @@ class EvaluationDatasetIn(BaseModel):
     name: str = ""
     description: str = ""
     project_id: int
-    target_type: Literal["functional_testcase", "api_testcase"] = "functional_testcase"
+    target_type: Literal["functional_testcase", "api_testcase", "requirement", "testpoint"] = "functional_testcase"
     case_ids: list[int] = Field(default_factory=list)
     sample_limit: int = 500
 
@@ -44,6 +47,8 @@ class EvaluationDatasetIn(BaseModel):
 class EvaluationReviewIn(BaseModel):
     human_review_status: Literal["approved", "misreport", "missed_report", "needs_info"]
     note: str = ""
+    # docs/plans/29 阶段 2：抽检实测耗时（分钟，可选）
+    duration_minutes: int | None = None
 
 
 class EvaluationSampleBrief(BaseModel):

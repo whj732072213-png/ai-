@@ -541,6 +541,8 @@ class EvaluationDataset(Base):
     target_type: Mapped[str] = mapped_column(String(32), default="functional_testcase")
     version: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(32), default="active")
+    # docs/plans/29 阶段 1：锚点集标记——固定校准样本防退化，不参与滚动替换
+    is_anchor: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now)
 
@@ -604,6 +606,8 @@ class EvaluationSampleResult(Base):
     issue_codes: Mapped[list | None] = mapped_column(JSON, default=list)
     human_review_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     human_review_note: Mapped[str | None] = mapped_column(Text, default="")
+    # docs/plans/29 阶段 2：抽检实测耗时（分钟）——不用 ReviewRecord 墙钟时间冒充人工工时
+    human_review_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now)
 

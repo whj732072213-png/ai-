@@ -865,6 +865,9 @@ def review_evaluation_sample(run_id: int, result_id: int, payload: EvaluationRev
         raise HTTPException(status_code=404, detail="样本结果不存在")
     row.human_review_status = payload.human_review_status
     row.human_review_note = payload.note
+    if payload.duration_minutes is not None:
+        # docs/plans/29 阶段 2：抽检实测耗时（分钟），不用 ReviewRecord 墙钟时间冒充人工工时
+        row.human_review_minutes = payload.duration_minutes
     from app.core.audit import record
 
     record(
@@ -873,7 +876,11 @@ def review_evaluation_sample(run_id: int, result_id: int, payload: EvaluationRev
         target_id=row.id,
         action="review",
         before={},
-        after={"human_review_status": payload.human_review_status, "note": payload.note},
+        after={
+            "human_review_status": payload.human_review_status,
+            "note": payload.note,
+            "duration_minutes": payload.duration_minutes,
+        },
         reviewer="ui",
         reason="evaluation_review",
     )

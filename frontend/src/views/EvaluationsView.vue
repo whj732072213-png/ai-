@@ -119,7 +119,7 @@
           <el-table-column prop="id" label="ID" width="60" />
           <el-table-column prop="name" label="名称" min-width="180" show-overflow-tooltip />
           <el-table-column label="类型" width="90">
-            <template #default="{ row }">{{ row.target_type === "api_testcase" ? "接口" : "功能" }}</template>
+            <template #default="{ row }">{{ targetTypeLabel(row.target_type) }}</template>
           </el-table-column>
           <el-table-column prop="sample_count" label="样本数" width="80" />
           <el-table-column label="操作" width="90">
@@ -221,19 +221,38 @@
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="用例类型" required>
+        <el-form-item label="评测对象" required>
           <el-radio-group v-model="createForm.target_type">
             <el-radio value="functional_testcase">功能用例</el-radio>
             <el-radio value="api_testcase">接口用例</el-radio>
+            <el-radio value="requirement">需求分析</el-radio>
+            <el-radio value="testpoint">需求测试点</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="评测来源" required>
           <el-radio-group v-model="createForm.source_type">
-            <el-radio value="generation_batch" :disabled="createForm.target_type === 'api_testcase'">生成批次</el-radio>
-            <el-radio value="requirement">按需求</el-radio>
-            <el-radio value="manual_selection">手动选择用例</el-radio>
-            <el-radio value="dataset">金标数据集</el-radio>
+            <template v-if="createForm.target_type === 'requirement'">
+              <el-radio value="document">按文档</el-radio>
+              <el-radio value="manual_selection">手动选择需求</el-radio>
+            </template>
+            <template v-else-if="createForm.target_type === 'testpoint'">
+              <el-radio value="requirement">按需求</el-radio>
+              <el-radio value="document">按文档</el-radio>
+              <el-radio value="generation_batch">生成批次</el-radio>
+              <el-radio value="manual_selection">手动选择测试点</el-radio>
+            </template>
+            <template v-else>
+              <el-radio value="generation_batch" :disabled="createForm.target_type === 'api_testcase'">生成批次</el-radio>
+              <el-radio value="requirement">按需求</el-radio>
+              <el-radio value="manual_selection">手动选择用例</el-radio>
+              <el-radio value="dataset">金标数据集</el-radio>
+            </template>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="createForm.source_type === 'document' && ['requirement', 'testpoint'].includes(createForm.target_type)" label="文档">
+          <el-select v-model="createForm.source_ref" placeholder="选择文档" clearable style="width: 100%">
+            <el-option v-for="item in documents" :key="item.id" :label="item.name" :value="`doc:${item.id}`" />
+          </el-select>
         </el-form-item>
         <el-form-item v-if="createForm.source_type === 'generation_batch'" label="生成批次">
           <el-select v-model="createForm.batch_id" placeholder="选择生成批次" clearable style="width: 100%">
@@ -248,15 +267,17 @@
             <el-option v-for="item in requirements" :key="item.id" :label="item.title" :value="`requirement:${item.id}`" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="createForm.source_type === 'manual_selection'" label="选择用例">
+        <el-form-item v-if="createForm.source_type === 'manual_selection'" :label="createForm.target_type === 'requirement' ? '选择需求' : createForm.target_type === 'testpoint' ? '选择测试点' : '选择用例'">
           <el-select
             v-model="createForm.case_ids"
             multiple
             filterable
             style="width: 100%"
-            :placeholder="`仅显示未删除、未失效的${createForm.target_type === 'api_testcase' ? '接口' : '功能'}用例`"
+            :placeholder="`仅显示未删除、未失效的${
+              createForm.target_type === 'api_testcase' ? '接口' : createForm.target_type === 'functional_testcase' ? '功能' : createForm.target_type === 'requirement' ? '需求' : '测试点'
+            }`"
           >
-            <el-option v-for="item in caseOptions" :key="item.id" :label="item.name" :value="item.id" />
+            <el-option v-for="item in caseOptions" :key="item.id" :label="item.label" :value="item.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="createForm.source_type === 'dataset'" label="金标数据集">
@@ -282,16 +303,28 @@
               <el-checkbox value="traceability">需求追溯</el-checkbox>
               <el-checkbox v-if="createForm.source_type === 'dataset'" value="reference_match">金标对照</el-checkbox>
             </template>
-            <template v-else>
+            <template v-else-if="createForm.target_type === 'api_testcase'">
               <el-checkbox value="contract_conformance">接口契约一致性</el-checkbox>
               <el-checkbox value="request_completeness">请求完整性</el-checkbox>
               <el-checkbox value="association">需求/测试点关联</el-checkbox>
               <el-checkbox value="traceability">需求追溯</el-checkbox>
               <el-checkbox v-if="createForm.source_type === 'dataset'" value="reference_match">金标对照</el-checkbox>
             </template>
+            <template v-else-if="createForm.target_type === 'requirement'">
+              <el-checkbox value="structure">结构完整（标题/描述）</el-checkbox>
+              <el-checkbox value="evidence_traceable">证据可追溯（引文在原文中）</el-checkbox>
+              <el-checkbox value="state_consistency">状态一致性（推断/信息不足须待复核）</el-checkbox>
+              <el-checkbox value="duplicate">重复候选</el-checkbox>
+            </template>
+            <template v-else>
+              <el-checkbox value="structure">结构完整（标题）</el-checkbox>
+              <el-checkbox value="association">需求/规则关联有效</el-checkbox>
+              <el-checkbox value="expected_verifiable">预期可判定</el-checkbox>
+              <el-checkbox value="duplicate">重复候选</el-checkbox>
+            </template>
           </el-checkbox-group>
         </el-form-item>
-        <el-form-item label="LLM 评审">
+        <el-form-item v-if="!['requirement', 'testpoint'].includes(createForm.target_type)" label="LLM 评审">
           <el-switch v-model="createForm.judge_enabled" />
           <div class="muted" style="margin-left: 8px; line-height: 1.6">
             开启后调用大模型对比目标与金标，结论仅作<strong>复核建议</strong>（必须携带逐字原文依据），不自动批准任何用例；需真实 LLM 调用。
@@ -419,8 +452,10 @@ import {
   type EvaluationSample,
 } from "@/api/evaluations";
 import { listProjects, type Project } from "@/api/projects";
+import { listProjectDocuments } from "@/api/documents";
 import { listRequirements } from "@/api/requirements";
 import { listTestcases } from "@/api/testcases";
+import { listTestpoints } from "@/api/testpoints";
 import { formatDateTime } from "@/utils/datetime";
 import { humanReviewStatusLabel, issueCodeLabel } from "@/utils/labels";
 
@@ -430,6 +465,8 @@ const projectId = ref<number | null>(null);
 const requirements = ref<any[]>([]);
 const functionalCases = ref<any[]>([]);
 const apiCases = ref<any[]>([]);
+const documents = ref<any[]>([]);
+const testpoints = ref<any[]>([]);
 const batches = ref<{ id: number; sample_count: number; started_at: string | null }[]>([]);
 const runs = ref<EvaluationRunSummary[]>([]);
 const loading = ref(false);
@@ -452,6 +489,22 @@ const issueDistribution = ref<Record<string, number>>({});
 
 const FUNCTIONAL_METRICS = ["structure_completeness", "association", "expected_verifiability", "duplicate_detection", "traceability"];
 const API_METRICS = ["contract_conformance", "request_completeness", "association", "traceability"];
+const REQUIREMENT_METRICS = ["structure", "evidence_traceable", "state_consistency", "duplicate"];
+const TESTPOINT_METRICS = ["structure", "association", "expected_verifiable", "duplicate"];
+
+function metricsFor(type: string): string[] {
+  if (type === "api_testcase") return API_METRICS;
+  if (type === "requirement") return REQUIREMENT_METRICS;
+  if (type === "testpoint") return TESTPOINT_METRICS;
+  return FUNCTIONAL_METRICS;
+}
+
+function targetTypeLabel(type: string): string {
+  if (type === "api_testcase") return "接口用例";
+  if (type === "requirement") return "需求分析";
+  if (type === "testpoint") return "需求测试点";
+  return "功能用例";
+}
 
 const createForm = ref<any>({
   project_id: null,
@@ -484,6 +537,11 @@ const METRIC_LABELS: Record<string, string> = {
   contract_conformance: "接口契约一致率",
   request_completeness: "请求完整率",
   reference_match: "金标对照一致率",
+  structure: "结构完整率",
+  evidence_traceable: "证据可追溯率",
+  state_consistency: "状态一致率",
+  expected_verifiable: "预期可判定率",
+  duplicate: "重复候选率",
 };
 
 function statusLabel(status: string): string {
@@ -635,6 +693,31 @@ async function loadRequirements() {
   requirements.value = page.items;
 }
 
+async function loadDocuments() {
+  if (!createForm.value.project_id) {
+    documents.value = [];
+    return;
+  }
+  try {
+    documents.value = await listProjectDocuments(createForm.value.project_id);
+  } catch {
+    documents.value = [];
+  }
+}
+
+async function loadTestpoints() {
+  if (!createForm.value.project_id) {
+    testpoints.value = [];
+    return;
+  }
+  try {
+    const page = await listTestpoints({ project_id: createForm.value.project_id, page: 1, size: 500 });
+    testpoints.value = page.items;
+  } catch {
+    testpoints.value = [];
+  }
+}
+
 async function loadBatches() {
   if (!createForm.value.project_id) {
     batches.value = [];
@@ -643,8 +726,7 @@ async function loadBatches() {
   batches.value = await listEvaluationBatches(createForm.value.project_id);
 }
 
-async function loadFunctionalCases() {
-  if (!createForm.value.project_id) {
+async function loadFunctionalCases() {  if (!createForm.value.project_id) {
     functionalCases.value = [];
     return;
   }
@@ -661,9 +743,14 @@ async function loadApiCases() {
   apiCases.value = page.items;
 }
 
-const caseOptions = computed(() =>
-  createForm.value.target_type === "api_testcase" ? apiCases.value : functionalCases.value,
-);
+const caseOptions = computed(() => {
+  if (createForm.value.target_type === "api_testcase") return apiCases.value;
+  if (createForm.value.target_type === "requirement")
+    return requirements.value.map((item) => ({ ...item, label: item.title }));
+  if (createForm.value.target_type === "testpoint")
+    return testpoints.value.map((item) => ({ ...item, label: item.title }));
+  return functionalCases.value;
+});
 
 async function loadDatasets() {
   if (!datasetProjectId.value) {
@@ -716,6 +803,8 @@ watch(
     void loadFunctionalCases();
     void loadApiCases();
     void loadDatasets();
+    void loadDocuments();
+    void loadTestpoints();
   },
 );
 
@@ -729,9 +818,12 @@ async function submitCreate(executeAfter = false) {
     return;
   }
   const metrics: Record<string, boolean> = {};
-  const available = createForm.value.target_type === "api_testcase" ? API_METRICS : FUNCTIONAL_METRICS;
-  for (const code of [...available, "reference_match"]) {
+  const available = metricsFor(createForm.value.target_type);
+  for (const code of available) {
     metrics[code] = createForm.value.metrics_list.includes(code);
+  }
+  if (createForm.value.source_type === "dataset") {
+    metrics.reference_match = createForm.value.metrics_list.includes("reference_match");
   }
   creating.value = true;
   try {
@@ -918,10 +1010,17 @@ watch(sampleFilter, () => {
 watch(
   () => createForm.value.target_type,
   (type) => {
-    createForm.value.metrics_list = [...(type === "api_testcase" ? API_METRICS : FUNCTIONAL_METRICS)];
-    if (type === "api_testcase" && createForm.value.source_type === "generation_batch") {
-      createForm.value.source_type = "manual_selection";
+    createForm.value.metrics_list = [...metricsFor(type)];
+    const sources: Record<string, string[]> = {
+      requirement: ["document", "manual_selection"],
+      testpoint: ["requirement", "document", "generation_batch", "manual_selection"],
+      functional_testcase: ["generation_batch", "requirement", "manual_selection", "dataset"],
+      api_testcase: ["requirement", "manual_selection", "dataset"],
+    };
+    if (!sources[type].includes(createForm.value.source_type)) {
+      createForm.value.source_type = type === "requirement" ? "document" : type === "testpoint" ? "requirement" : "generation_batch";
     }
+    createForm.value.metrics_list = createForm.value.metrics_list.filter((code) => code !== "reference_match");
   },
 );
 watch(
