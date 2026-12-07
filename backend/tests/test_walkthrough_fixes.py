@@ -306,6 +306,44 @@ def test_absent_requirement_revives_by_fingerprint(monkeypatch):
     assert db.get(Requirement, target_id).stale is False, "稳定指纹重新出现必须复活"
 
 
+def test_manual_stale_requirement_not_revived_by_reanalysis(monkeypatch):
+    """D2：人为失效（合并）需求禁止自动复活，写 revive_blocked 审计（v3.2 B9.2）。"""
+    from app.models import ReviewRecord
+
+    db = _session()
+    document = _ingest(db)
+
+    _analyze(
+        db, monkeypatch,
+        {"员工入职需要提交申请": _req("合并源需求"), "支持新增部门": _req("部门需求", module="部门管理", quote="支持新增部门与调整部门负责人")},
+        document,
+    )
+    target = db.query(Requirement).filter(Requirement.title == "合并源需求").first()
+    target_id = target.id
+    # 模拟 merge 的人为失效标记：meta.superseded_by + stale=True
+    target.meta = {**target.meta, "superseded_by": 999}
+    target.stale = True
+    db.commit()
+
+    # 第二轮指纹复现：人为失效必须保持失效，不复活
+    _analyze(
+        db, monkeypatch,
+        {"员工入职需要提交申请": _req("合并源需求"), "支持新增部门": _req("部门需求", module="部门管理", quote="支持新增部门与调整部门负责人")},
+        document,
+    )
+    db.expire_all()
+    refreshed = db.get(Requirement, target_id)
+    assert refreshed.stale is True, "人为失效（合并）需求禁止自动复活"
+    assert (refreshed.meta or {}).get("superseded_by") == 999
+
+    rec = db.query(ReviewRecord).filter(
+        ReviewRecord.target_type == "requirement",
+        ReviewRecord.target_id == target_id,
+        ReviewRecord.action == "revive_blocked",
+    ).first()
+    assert rec is not None, "必须写 revive_blocked 审计"
+
+
 # ================================================================ P2-1
 
 def test_point_generation_plan_progress_cb(monkeypatch):

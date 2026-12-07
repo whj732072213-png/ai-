@@ -40,6 +40,7 @@ from app.requirement.chunker import (
     estimate_output_potential,
 )
 from app.core.protection import is_protected_obj
+from app.core.stale import MANUAL_STALE_REASONS
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -1560,6 +1561,23 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                     "message": f"需求「{existing.title}」本轮未获得原文依据（降级为 {reasoning}），保留上一轮明确依据内容待人工确认",
                 }
             )
+            stats.setdefault("_touched_requirement_ids", []).append(existing.id)
+            return
+        # D2：人为失效（合并/拆分）禁止自动复活（v3.2 B9.2；否则重分析/resume 会复活拆分源需求）
+        _meta = existing.meta or {}
+        if existing.stale and (
+            _meta.get("superseded_by") or _meta.get("split_into") or existing.stale_reason in MANUAL_STALE_REASONS
+        ):
+            record_review(
+                db,
+                target_type="requirement",
+                target_id=existing.id,
+                action="revive_blocked",
+                before={"stale": True, "stale_reason": existing.stale_reason},
+                after={"stale": True},
+                reason="人为失效（合并/拆分）禁止自动复活",
+            )
+            stats["revive_blocked"] = stats.get("revive_blocked", 0) + 1
             stats.setdefault("_touched_requirement_ids", []).append(existing.id)
             return
         stats["requirements_updated"] += 1
