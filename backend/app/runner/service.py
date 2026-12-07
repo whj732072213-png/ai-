@@ -11,6 +11,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.conflict import obj_has_unresolved
 from app.models import Environment, Execution, ExecutionResult, TestCase
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -95,11 +96,12 @@ def _prepare_execution(
     levels: list[str] | None = None,
     statuses: tuple[str, ...] = ("approved",),
     case_timeout: float | None = None,
-) -> tuple[Execution, int]:
+) -> tuple[Execution, int, int]:
     """筛选可执行用例并创建 running 状态的 Execution 记录。
 
     docs/reviews/2026-12-06 P1-2/P2-4：创建时把服务端动态超时（秒）与失效用例跳过数落库，
     前端轮询上限/启动提示直接使用服务端值。
+    B2/D3 §4.2.4：存在未解决冲突的用例不参与执行，统计为 skipped_conflict。
     """
     base_filter = (
         TestCase.status.in_(statuses),
@@ -114,7 +116,14 @@ def _prepare_execution(
     )
     if levels:
         query = query.filter(TestCase.level.in_(levels))
-    cases = query.order_by(TestCase.level, TestCase.id).all()
+    candidates = query.order_by(TestCase.level, TestCase.id).all()
+    skipped_conflict = 0
+    cases = []
+    for case in candidates:
+        if obj_has_unresolved(case):
+            skipped_conflict += 1
+        else:
+            cases.append(case)
 
     execution = Execution(
         environment_id=environment_id,
@@ -125,11 +134,12 @@ def _prepare_execution(
         started_at=datetime.utcnow(),
         timeout_seconds=_execution_timeout(len(cases), case_timeout),
         skipped_stale=skipped_stale,
+        skipped_conflict=skipped_conflict,
     )
     db.add(execution)
     db.commit()
     db.refresh(execution)
-    return execution, skipped_stale
+    return execution, skipped_stale, skipped_conflict
 
 
 def _finalize_if_running(db: Session, execution_id: int, **fields) -> bool:
@@ -367,7 +377,7 @@ def run_execution(
             raise ExecutionConcurrencyError(
                 f"执行并发已达上限（{settings.execution_max_concurrency}），请等待当前执行结束后再发起"
             )
-        execution, skipped_stale = _prepare_execution(
+        execution, skipped_stale, skipped_conflict = _prepare_execution(
             db, environment_id=environment_id, levels=levels, statuses=statuses, case_timeout=case_timeout
         )
     if not (execution.case_ids or []):
@@ -381,6 +391,7 @@ def run_execution(
             "returncode": 0,
             "stdout": "no cases matched",
             "skipped_stale": skipped_stale,
+            "skipped_conflict": skipped_conflict,
             "timeout_seconds": execution.timeout_seconds,
         }
     returncode = _run_subprocess_and_finalize(db, execution, case_timeout=case_timeout)
@@ -396,6 +407,7 @@ def run_execution(
         "returncode": returncode if returncode is not None else 0,
         "stdout": f"status={execution.status}",
         "skipped_stale": skipped_stale,
+        "skipped_conflict": skipped_conflict,
         "timeout_seconds": execution.timeout_seconds,
     }
 
@@ -451,7 +463,7 @@ def start_execution(
             raise ExecutionConcurrencyError(
                 f"执行并发已达上限（{settings.execution_max_concurrency}），请等待当前执行结束后再发起"
             )
-        execution, skipped_stale = _prepare_execution(
+        execution, skipped_stale, skipped_conflict = _prepare_execution(
             db, environment_id=environment_id, levels=levels, statuses=statuses, case_timeout=case_timeout
         )
         thread = threading.Thread(
@@ -479,5 +491,6 @@ def start_execution(
         "status": "running",
         "total": execution.total,
         "skipped_stale": skipped_stale,
+        "skipped_conflict": skipped_conflict,
         "timeout_seconds": execution.timeout_seconds,
     }

@@ -70,6 +70,34 @@ def has_unresolved(conflicts: list | None) -> bool:
     return any(not c.get("acked") for c in (conflicts or []))
 
 
+def get_conflicts(obj) -> list | None:
+    """对象级冲突读取：Requirement.meta / TestPoint.extra / TestCase.meta 顶层 conflicts。"""
+    for attr in ("meta", "extra"):
+        value = getattr(obj, attr, None)
+        if isinstance(value, dict) and "conflicts" in value:
+            return value.get("conflicts")
+    return None
+
+
+def obj_has_unresolved(obj) -> bool:
+    """对象级未解决冲突判定（生成/执行/导出拦截、B6 上游有效性共用）。"""
+    return has_unresolved(get_conflicts(obj))
+
+
+def set_conflicts(obj, conflicts: list) -> None:
+    """对象级冲突回写：Requirement/TestCase.meta 或 TestPoint.extra 顶层 conflicts（SQLAlchemy JSON 整字典回写）。"""
+    if hasattr(obj, "meta"):
+        meta = dict(obj.meta or {})
+        meta["conflicts"] = conflicts
+        obj.meta = meta
+    elif hasattr(obj, "extra"):
+        extra = dict(obj.extra or {})
+        extra["conflicts"] = conflicts
+        obj.extra = extra
+    else:
+        raise TypeError(f"对象无 meta/extra 承载冲突: {type(obj).__name__}")
+
+
 def unresolved_ids(conflicts: list | None) -> list[str]:
     """未确认冲突的 id 列表（供 warnings 定位）。"""
     return [c["id"] for c in (conflicts or []) if not c.get("acked")]

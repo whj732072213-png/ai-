@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.casegen import exporter as exporter_module
 from app.casegen.exporter import _safe_output
+from app.core.conflict import obj_has_unresolved
 from app.models import Requirement, TestCase, TestPoint
 
 
@@ -71,7 +72,15 @@ def export_cases_excel(
         *filters,
         or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
     )
-    cases = query.order_by(TestCase.id).all()
+    candidates = query.order_by(TestCase.id).all()
+    # D3 §4.2.4：存在未解决冲突的用例不进入交付 Excel，统计 skipped_conflict
+    skipped_conflict = 0
+    cases = []
+    for case in candidates:
+        if obj_has_unresolved(case):
+            skipped_conflict += 1
+        else:
+            cases.append(case)
 
     # 预加载关联映射：避免每导出行 2 次查询（N+1），同时过滤软删
     point_ids = {case.test_point_id for case in cases if case.test_point_id}
@@ -124,4 +133,4 @@ def export_cases_excel(
     output_path = _safe_output(output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output_path)
-    return {"output": str(output_path), "count": len(cases), "skipped_stale": skipped_stale}
+    return {"output": str(output_path), "count": len(cases), "skipped_stale": skipped_stale, "skipped_conflict": skipped_conflict}

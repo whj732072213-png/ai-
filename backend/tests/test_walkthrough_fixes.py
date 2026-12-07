@@ -570,6 +570,36 @@ def test_execution_returns_server_timeout_and_skipped_stale(client):
     assert item["timeout_seconds"] == body["timeout_seconds"]
 
 
+def test_execution_skips_conflicted_cases(client):
+    """D3 §4.2.4：存在未解决冲突的用例不参与执行，披露 skipped_conflict。"""
+    test_client, session_factory = client
+    _insert_approved_case(session_factory)
+    with session_factory() as db:
+        point = TestPoint(title="冲突点", source="rule", review_status="approved", locked=True)
+        db.add(point)
+        db.flush()
+        case = TestCase(
+            test_point_id=point.id,
+            name="冲突用例",
+            request={"method": "POST", "path": "/x"},
+            assertions=[{"type": "status_code", "expect": 200}],
+            level="P1",
+            status="approved",
+            locked=True,
+            case_type="api",
+            meta={"conflicts": [{"id": "cf_x", "source_type": "upstream_invalid", "source_id": 1, "acked": False, "reason": "r", "at": "x"}]},
+        )
+        db.add(case)
+        db.commit()
+
+    response = test_client.post("/api/executions", json={"statuses": ["approved"], "wait": False})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["skipped_conflict"] == 1, "启动响应必须披露冲突跳过数"
+    assert body["skipped_stale"] == 0
+    assert body["total"] == 1, "只有非冲突用例参与执行"
+
+
 def test_execution_concurrency_gate_returns_429(client):
     test_client, session_factory = client
     _insert_approved_case(session_factory)

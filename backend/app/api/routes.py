@@ -1,5 +1,6 @@
 import json
 import threading
+import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -27,12 +28,15 @@ from app.evaluation.schemas import (
     RegressionPatchIn,
 )
 from app.core import jobs as job_governance
+from app.core import review as review_guard
 from app.core import settings_store
 from app.core.audit import record as record_review
 from app.core.cache import sha256
 from app.core.config import settings
+from app.core.conflict import ack_conflict, get_conflicts, has_unresolved, set_conflicts
 from app.core.db import get_db
 from app.core.prompt import get_prompt_version
+from app.core.stale import STALE_REASON_UPSTREAM
 from app.models import (
     AiJob,
     AnalysisChunkCheckpoint,
@@ -1043,6 +1047,38 @@ class ResplitIn(BaseModel):
     dry_run: bool = True
     note: str = ""
     reopen: bool = False
+
+
+class ManualReviewIn(BaseModel):
+    """单条人工复核（D6/T15）：stale → 409；批量复核保持跳过语义。"""
+    action: str
+    reason: str = ""
+    reviewer: str = "system"
+
+
+class RestoreIn(BaseModel):
+    """单条恢复（D2/D13）：confirm=true + reason 必填；人为失效/受保护/NULL 原因需二次确认。"""
+    confirm: bool = False
+    reason: str = ""
+    reviewer: str = "system"
+
+
+class BulkRestoreIn(BaseModel):
+    ids: list[int]
+    confirm: bool = False
+    reason: str = ""
+    reviewer: str = "system"
+    dry_run: bool = False
+
+
+class ConflictAckIn(BaseModel):
+    """单个冲突确认（D3 §4.2.3）：conflict_id 或 (source_type, source_id) 二选一定位。"""
+    conflict_id: str | None = None
+    source_type: str | None = None
+    source_id: int | None = None
+    confirm: bool = False
+    reason: str = ""
+    reviewer: str = "system"
 
 
 def _point_brief(point: TestPoint) -> dict:
@@ -2489,6 +2525,327 @@ def bulk_review_requirements(payload: BulkReview, db: Session = Depends(get_db))
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ============================================================ B2 单条复核 / 恢复 / 冲突确认
+
+def _stale_state(obj) -> dict:
+    stale_at = getattr(obj, "stale_at", None)
+    return {
+        "stale": bool(getattr(obj, "stale", None)),
+        "stale_reason": getattr(obj, "stale_reason", None),
+        "stale_at": stale_at.isoformat() if stale_at else None,
+    }
+
+
+def _upstream_chain_for_point(db: Session, point: TestPoint) -> list:
+    if point.requirement_id is None:
+        return [None]  # 接口测试点无需求上游：链断裂 → 无法追溯
+    return [db.get(Requirement, point.requirement_id)]
+
+
+def _upstream_chain_for_case(db: Session, case: TestCase) -> list:
+    if case.test_point_id is None:
+        return [None]
+    point = db.get(TestPoint, case.test_point_id)
+    chain = [point]
+    if point is not None and point.requirement_id is not None:
+        chain.append(db.get(Requirement, point.requirement_id))
+    return chain
+
+
+def _chain_class(nodes: list) -> str:
+    """B6 上游链分类：按优先级返回第一个非 allowed 分类（deleted/链断 > manual > unresolved > conflict）。"""
+    for node in nodes:
+        cls = review_guard.upstream_classify(node)
+        if cls != review_guard.UPSTREAM_ALLOWED:
+            return cls
+    return review_guard.UPSTREAM_ALLOWED
+
+
+def _manual_review(db: Session, obj, *, asset_type: str, target_key: str, status_attr: str, action: str, reason: str, reviewer: str, brief_fn) -> dict:
+    review_guard.ensure_not_stale(obj, asset_type=asset_type)
+    before = brief_fn(obj)
+    setattr(obj, status_attr, "approved" if action == "approve" else "rejected")
+    if action == "approve":
+        obj.locked = True
+    record_review(
+        db,
+        target_type=target_key,
+        target_id=obj.id,
+        action=action,
+        before=before,
+        after=brief_fn(obj),
+        reviewer=reviewer,
+        reason=reason,
+    )
+    db.commit()
+    return brief_fn(obj)
+
+
+@router.post("/requirements/{requirement_id}/manual-review")
+def manual_review_requirement(requirement_id: int, payload: ManualReviewIn, db: Session = Depends(get_db)):
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="invalid action")
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    try:
+        return _manual_review(
+            db, requirement, asset_type="需求", target_key="requirement", status_attr="review_status",
+            action=payload.action, reason=payload.reason, reviewer=payload.reviewer,
+            brief_fn=_requirement_brief,
+        )
+    except review_guard.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/testpoints/{point_id}/manual-review")
+def manual_review_point(point_id: int, payload: ManualReviewIn, db: Session = Depends(get_db)):
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="invalid action")
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    try:
+        return _manual_review(
+            db, point, asset_type="测试点", target_key="test_point", status_attr="review_status",
+            action=payload.action, reason=payload.reason, reviewer=payload.reviewer,
+            brief_fn=_point_brief,
+        )
+    except review_guard.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/testcases/{case_id}/manual-review")
+def manual_review_case(case_id: int, payload: ManualReviewIn, db: Session = Depends(get_db)):
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="invalid action")
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    try:
+        return _manual_review(
+            db, case, asset_type="用例", target_key="test_case", status_attr="status",
+            action=payload.action, reason=payload.reason, reviewer=payload.reviewer,
+            brief_fn=_case_brief,
+        )
+    except review_guard.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _restore_single(db: Session, obj, *, asset_type: str, target_key: str, upstream_class: str, payload: RestoreIn, brief_fn) -> dict:
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="恢复需 confirm=true")
+    if not payload.reason.strip():
+        raise HTTPException(status_code=400, detail="恢复需填写 reason（人工核实说明）")
+    allowed, skip = review_guard.restore_eligibility(obj, upstream_class=upstream_class, allow_protected=True)
+    if not allowed:
+        raise HTTPException(status_code=409, detail=skip)
+    before = _stale_state(obj)
+    review_guard.apply_restore(obj)
+    record_review(
+        db, target_type=target_key, target_id=obj.id, action="restore",
+        before=before, after=_stale_state(obj), reviewer=payload.reviewer, reason=payload.reason,
+    )
+    db.commit()
+    return {"restored": True, "id": obj.id, "asset_type": asset_type}
+
+
+@router.post("/requirements/{requirement_id}/restore")
+def restore_requirement(requirement_id: int, payload: RestoreIn, db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    return _restore_single(
+        db, requirement, asset_type="requirement", target_key="requirement",
+        upstream_class=review_guard.UPSTREAM_ALLOWED, payload=payload, brief_fn=_requirement_brief,
+    )
+
+
+@router.post("/testpoints/{point_id}/restore")
+def restore_point(point_id: int, payload: RestoreIn, db: Session = Depends(get_db)):
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    upstream = review_guard.UPSTREAM_ALLOWED
+    if point.stale_reason == STALE_REASON_UPSTREAM:
+        upstream = _chain_class(_upstream_chain_for_point(db, point))
+    return _restore_single(
+        db, point, asset_type="test_point", target_key="test_point",
+        upstream_class=upstream, payload=payload, brief_fn=_point_brief,
+    )
+
+
+@router.post("/testcases/{case_id}/restore")
+def restore_case(case_id: int, payload: RestoreIn, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    upstream = review_guard.UPSTREAM_ALLOWED
+    if case.stale_reason == STALE_REASON_UPSTREAM:
+        upstream = _chain_class(_upstream_chain_for_case(db, case))
+    return _restore_single(
+        db, case, asset_type="test_case", target_key="test_case",
+        upstream_class=upstream, payload=payload, brief_fn=_case_brief,
+    )
+
+
+def _bulk_restore(db: Session, items: list, *, asset_type: str, target_key: str, chain_fn, payload: BulkRestoreIn, batch_id: str) -> dict:
+    unique_ids = list(dict.fromkeys(payload.ids))
+    skipped = {
+        "skipped_not_stale": 0, "skipped_manual": 0, "skipped_protected": 0,
+        "skipped_unverified": 0, "skipped_unresolved_upstream": 0,
+        "skipped_manual_upstream": 0, "skipped_conflict_upstream": 0,
+    }
+    not_found = 0
+    restored = 0
+    restored_ids = []
+    found = {item.id: item for item in items}
+    for asset_id in unique_ids:
+        obj = found.get(asset_id)
+        if obj is None or getattr(obj, "deleted_at", None) is not None:
+            not_found += 1
+            continue
+        upstream_class = review_guard.UPSTREAM_ALLOWED
+        if getattr(obj, "stale_reason", None) == STALE_REASON_UPSTREAM:
+            upstream_class = _chain_class(chain_fn(db, obj))
+        allowed, skip = review_guard.restore_eligibility(obj, upstream_class=upstream_class, allow_protected=False)
+        if payload.dry_run:
+            if allowed:
+                restored += 1
+            elif skip in skipped:
+                skipped[skip] += 1
+            else:
+                not_found += 1
+            continue
+        if not allowed:
+            if skip in skipped:
+                skipped[skip] += 1
+            continue
+        before = _stale_state(obj)
+        review_guard.apply_restore(obj)
+        record_review(
+            db, target_type=target_key, target_id=obj.id, action="batch_restore",
+            before=before, after={**_stale_state(obj), "batch_id": batch_id},
+            reviewer=payload.reviewer, reason=payload.reason,
+        )
+        restored += 1
+        restored_ids.append(obj.id)
+    if not payload.dry_run:
+        db.commit()
+    return {
+        "restored": restored,
+        "affected": restored,
+        "ids": restored_ids,
+        "requested": len(payload.ids),
+        "unique": len(unique_ids),
+        "not_found": not_found,
+        "dry_run": payload.dry_run,
+        "batch_id": batch_id,
+        **skipped,
+    }
+
+
+@router.post("/requirements/bulk-restore")
+def bulk_restore_requirements(payload: BulkRestoreIn, db: Session = Depends(get_db)):
+    if len(payload.ids) > 200:
+        raise HTTPException(status_code=400, detail="ids 超过上限 200")
+    if not payload.dry_run and (not payload.confirm or not payload.reason.strip()):
+        raise HTTPException(status_code=400, detail="正式恢复需 confirm=true 且 reason 非空")
+    requirements = db.query(Requirement).filter(Requirement.id.in_(payload.ids)).all()
+    return _bulk_restore(
+        db, requirements, asset_type="requirement", target_key="requirement",
+        chain_fn=lambda db, obj: [], payload=payload, batch_id=uuid.uuid4().hex,
+    )
+
+
+@router.post("/testpoints/bulk-restore")
+def bulk_restore_points(payload: BulkRestoreIn, db: Session = Depends(get_db)):
+    if len(payload.ids) > 200:
+        raise HTTPException(status_code=400, detail="ids 超过上限 200")
+    if not payload.dry_run and (not payload.confirm or not payload.reason.strip()):
+        raise HTTPException(status_code=400, detail="正式恢复需 confirm=true 且 reason 非空")
+    points = db.query(TestPoint).filter(TestPoint.id.in_(payload.ids)).all()
+    return _bulk_restore(
+        db, points, asset_type="test_point", target_key="test_point",
+        chain_fn=_upstream_chain_for_point, payload=payload, batch_id=uuid.uuid4().hex,
+    )
+
+
+@router.post("/testcases/bulk-restore")
+def bulk_restore_cases(payload: BulkRestoreIn, db: Session = Depends(get_db)):
+    if len(payload.ids) > 200:
+        raise HTTPException(status_code=400, detail="ids 超过上限 200")
+    if not payload.dry_run and (not payload.confirm or not payload.reason.strip()):
+        raise HTTPException(status_code=400, detail="正式恢复需 confirm=true 且 reason 非空")
+    cases = db.query(TestCase).filter(TestCase.id.in_(payload.ids)).all()
+    return _bulk_restore(
+        db, cases, asset_type="test_case", target_key="test_case",
+        chain_fn=_upstream_chain_for_case, payload=payload, batch_id=uuid.uuid4().hex,
+    )
+
+
+def _conflict_ack(db: Session, obj, *, asset_type: str, target_key: str, payload: ConflictAckIn) -> dict:
+    if not payload.confirm:
+        raise HTTPException(status_code=400, detail="确认冲突需 confirm=true")
+    conflicts = get_conflicts(obj) or []
+    if not conflicts:
+        raise HTTPException(status_code=409, detail="无冲突可确认")
+    target = None
+    if payload.conflict_id:
+        target = next((c for c in conflicts if c.get("id") == payload.conflict_id), None)
+    elif payload.source_type and payload.source_id:
+        target = next(
+            (c for c in conflicts if c.get("source_type") == payload.source_type and c.get("source_id") == payload.source_id),
+            None,
+        )
+    else:
+        raise HTTPException(status_code=400, detail="需提供 conflict_id 或 (source_type, source_id)")
+    if target is None:
+        raise HTTPException(status_code=409, detail="未找到指定冲突")
+    if target.get("acked"):
+        raise HTTPException(status_code=409, detail="冲突已确认（幂等：无操作）")
+    before_has_unresolved = has_unresolved(conflicts)
+    new_conflicts = ack_conflict(conflicts, target["id"])
+    set_conflicts(obj, new_conflicts)
+    record_review(
+        db, target_type=target_key, target_id=obj.id, action="conflict_acked",
+        before={"conflicts": conflicts}, after={"conflicts": new_conflicts},
+        reviewer=payload.reviewer, reason=payload.reason,
+    )
+    cleared = before_has_unresolved and not has_unresolved(new_conflicts)
+    if cleared:
+        record_review(
+            db, target_type=target_key, target_id=obj.id, action="conflict_cleared",
+            before={"conflicts": new_conflicts}, after={}, reviewer=payload.reviewer, reason="全部冲突已确认",
+        )
+    db.commit()
+    return {"acked": True, "conflict_id": target["id"], "cleared": cleared}
+
+
+@router.post("/requirements/{requirement_id}/conflict-ack")
+def conflict_ack_requirement(requirement_id: int, payload: ConflictAckIn, db: Session = Depends(get_db)):
+    requirement = db.get(Requirement, requirement_id)
+    if requirement is None or requirement.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="requirement not found")
+    return _conflict_ack(db, requirement, asset_type="requirement", target_key="requirement", payload=payload)
+
+
+@router.post("/testpoints/{point_id}/conflict-ack")
+def conflict_ack_point(point_id: int, payload: ConflictAckIn, db: Session = Depends(get_db)):
+    point = db.get(TestPoint, point_id)
+    if point is None or point.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test point not found")
+    return _conflict_ack(db, point, asset_type="test_point", target_key="test_point", payload=payload)
+
+
+@router.post("/testcases/{case_id}/conflict-ack")
+def conflict_ack_case(case_id: int, payload: ConflictAckIn, db: Session = Depends(get_db)):
+    case = db.get(TestCase, case_id)
+    if case is None or case.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="test case not found")
+    return _conflict_ack(db, case, asset_type="test_case", target_key="test_case", payload=payload)
 
 
 @router.get("/requirements/{requirement_id}/evidence")

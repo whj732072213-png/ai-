@@ -6,6 +6,7 @@ from jinja2 import FileSystemLoader
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.conflict import obj_has_unresolved
 from app.models import Environment, TestCase
 
 TEMPLATE_VERSION = "pytest-v1"
@@ -48,7 +49,15 @@ def export_pytest(
     )
     if case_ids:
         query = query.filter(TestCase.id.in_(case_ids))
-    cases = query.order_by(TestCase.id).all()
+    candidates = query.order_by(TestCase.id).all()
+    # D3 §4.2.4：存在未解决冲突的用例不进入交付脚本，统计 skipped_conflict
+    skipped_conflict = 0
+    cases = []
+    for case in candidates:
+        if obj_has_unresolved(case):
+            skipped_conflict += 1
+        else:
+            cases.append(case)
 
     environment = db.get(Environment, environment_id) if environment_id else None
     base_url = environment.base_url if environment else ""
@@ -84,4 +93,5 @@ def export_pytest(
         "cases": len(payload),
         "template_version": TEMPLATE_VERSION,
         "skipped_stale": skipped_stale,
+        "skipped_conflict": skipped_conflict,
     }

@@ -298,7 +298,7 @@ def test_run_execution_background_completes(client, monkeypatch):
     _insert_approved_case(session_factory, level="P2")
 
     with session_factory() as db:
-        execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
     class FakeProcess:
@@ -350,7 +350,7 @@ def test_run_execution_background_timeout_marks_failed(client, monkeypatch):
     _insert_approved_case(session_factory)
 
     with session_factory() as db:
-        execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
     class TimeoutProcess:
@@ -405,7 +405,7 @@ def test_run_execution_background_nonzero_returncode_marks_failed(client, monkey
     _insert_approved_case(session_factory)
 
     with session_factory() as db:
-        execution, _skipped = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
         execution_id = execution.id
 
     class NonzeroProcess:

@@ -86,6 +86,24 @@ def test_safe_cell_escapes_formula_prefixes():
     assert _safe_cell(123) == "123"
 
 
+def test_export_excludes_conflicted_case():
+    db = _session()
+    _seed(db)
+    case2 = TestCase(
+        test_point_id=db.query(TestPoint).first().id,
+        name="冲突用例",
+        case_type="functional",
+        status="approved",
+        meta={"conflicts": [{"id": "cf_x", "source_type": "upstream_invalid", "source_id": 1, "acked": False, "reason": "r", "at": "x"}]},
+    )
+    db.add(case2)
+    db.commit()
+    result = export_cases_excel(db, output="storage/exports/p1c_conflict.xlsx")
+    assert result["count"] == 1, "冲突用例不进入交付 Excel"
+    assert result["skipped_conflict"] == 1
+    pathlib.Path(result["output"]).unlink(missing_ok=True)
+
+
 def test_export_excludes_softdeleted_point_title():
     from datetime import datetime
 
