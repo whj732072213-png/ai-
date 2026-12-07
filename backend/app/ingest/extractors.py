@@ -1,5 +1,477 @@
 import io
 import re
+from html import unescape
+from html.parser import HTMLParser
+
+# HTML 静态解析上限（docs/plans/31 P0-4/§6）：防极端嵌套/超大页面放大内存与 LLM 输入。
+_HTML_MAX_NODES = 200_000
+_HTML_MAX_VISIBLE_CHARS = 1_000_000
+
+# 支持的声明编码白名单（docs/plans/31 P0-3 拍板：UTF-8/GBK/GB2312/GB18030）。
+_HTML_CHARSET_WHITELIST = {
+    "utf-8": "utf-8",
+    "utf8": "utf-8",
+    "gbk": "gbk",
+    "cp936": "gbk",
+    "gb2312": "gb2312",
+    "gb18030": "gb18030",
+}
+
+_HTML_META_CHARSET_RE = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([a-zA-Z0-9_-]+)", re.IGNORECASE)
+_HTML_META_HTTP_EQUIV_RE = re.compile(
+    rb"<meta[^>]+content\s*=\s*[\"'][^\"']*charset\s*=\s*([a-zA-Z0-9_-]+)", re.IGNORECASE
+)
+
+_HTML_INLINE_TAGS = {"span", "em", "i", "b", "strong", "u", "small", "sub", "sup", "code", "abbr", "mark"}
+_HTML_BLOCK_BREAK_TAGS = {
+    "p", "div", "section", "article", "header", "footer", "nav", "main", "aside",
+    "li", "dt", "dd", "td", "th", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
+    "ul", "ol", "table", "caption", "blockquote", "pre", "br", "hr",
+}
+_HTML_SKIP_TAGS = {"script", "style", "template", "noscript", "iframe", "svg", "canvas", "object", "embed"}
+_HTML_URL_ATTRS = {
+    "a": {"href"},
+    "img": {"src"},
+    "script": {"src"},
+    "link": {"href"},
+    "iframe": {"src"},
+    "form": {"action"},
+    "source": {"src"},
+    "video": {"src", "poster"},
+    "audio": {"src"},
+    "embed": {"src"},
+    "object": {"data"},
+}
+_HTML_TEXT_ATTRS = ("placeholder", "aria-label", "alt", "title")
+_HTML_CONSTRAINT_ATTRS = ("required", "minlength", "maxlength", "pattern", "min", "max", "step", "type")
+
+
+def _html_decode(data) -> tuple[str, str | None]:
+    """HTML 字符集解码链（docs/plans/31 P0-3）：
+    bytes → BOM(utf-8-sig) → 白名单内声明 charset → 严格 UTF-8 → 严格 GBK/GB18030；
+    str → 视为已解码源码（重解析路径），禁止再编码；全部失败 → 明确错误，不静默乱码。"""
+    if isinstance(data, str):
+        return data, None
+    raw = bytes(data)
+    declared = None
+    head = raw[:65536]
+    match = _HTML_META_CHARSET_RE.search(head) or _HTML_META_HTTP_EQUIV_RE.search(head)
+    if match:
+        declared = match.group(1).decode("ascii", "ignore").strip().lower()
+        if declared not in _HTML_CHARSET_WHITELIST:
+            raise ValueError(
+                f"HTML 声明了不支持的编码「{declared}」，仅支持 UTF-8/GBK/GB2312/GB18030；"
+                "请将文件另存为 UTF-8 后重新上传"
+            )
+    candidates: list[str] = []
+    if raw.startswith(b"\xef\xbb\xbf"):
+        candidates.append("utf-8-sig")
+    if declared:
+        candidates.append(_HTML_CHARSET_WHITELIST[declared])
+    candidates.append("utf-8")
+    if _HTML_CHARSET_WHITELIST.get(declared or "") not in {"gbk", "gb2312", "gb18030"}:
+        candidates.extend(["gbk", "gb18030"])
+    for encoding in candidates:
+        try:
+            return raw.decode(encoding, errors="strict"), (encoding if encoding != "utf-8-sig" else "utf-8")
+        except (UnicodeDecodeError, LookupError):
+            continue
+    raise ValueError("HTML 编码无法识别：不是有效的 UTF-8/GBK/GB2312/GB18030 文本，请另存为 UTF-8 后重新上传")
+
+
+class _HTMLStructureParser(HTMLParser):
+    """只读 DOM 语义的静态解析：提取可见文字、标题路径、表单控件、链接与原生约束；
+    跳过 script/style/template/隐藏子树；不执行任何代码、不访问任何资源。
+    模型上下文（unit.text）允许解析器生成的结构标记；evidence 条目只含原 HTML
+    可见文字与属性值（docs/plans/31 P0-2：证据按原子条目逐条匹配，拒绝跨控件拼接）。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title = ""
+        self.units: list[dict] = []
+        self.forms: list[dict] = []
+        self.links: list[dict] = []
+        self.heading_count = 0
+        self.link_count = 0
+        self.form_count = 0
+        self.control_count = 0
+        self.script_count_ignored = 0
+        self.external_resource_count_ignored = 0
+        self.visible_text_chars = 0
+        self.node_count = 0
+        self.truncated = False
+        self._heading_stack: list[tuple[int, str]] = []
+        self._seg: list[str] = []
+        self._skip_depth = 0
+        self._hidden_depth = 0
+        self._in_head = False
+        self._in_title = False
+        self._in_form = False
+        self._pending_label = ""
+        self._pending_select: dict | None = None
+        self._pending_options: list[str] = []
+        self._pending_option_value: str | None = None
+
+    # --- 基础设施 ---
+
+    def _seg_text(self) -> str:
+        return re.sub(r"\s+", " ", "".join(self._seg)).strip()
+
+    def _heading_path(self) -> list[str]:
+        return [text for _, text in self._heading_stack]
+
+    def _flush_seg(self) -> None:
+        text = self._seg_text()
+        self._seg = []
+        if not text:
+            return
+        if self.visible_text_chars >= _HTML_MAX_VISIBLE_CHARS:
+            self.truncated = True
+            return
+        self.visible_text_chars += len(text)
+        self.units.append({"kind": "text", "text": text, "heading_path": list(self._heading_path())})
+
+    def _capture_label_from_seg(self) -> bool:
+        """包裹式 <label>文案<input></label>：控件前的短文本视为标签（≤30 字启发式）。"""
+        text = self._seg_text()
+        if not self._pending_label and text and len(text) <= 30:
+            self._pending_label = text
+            self._seg = []
+            return True
+        return False
+
+    def _add_control(self, summary: str, evidence: list[str]) -> None:
+        self._flush_seg()
+        if self.truncated:
+            return
+        self.control_count += 1
+        self.units.append(
+            {
+                "kind": "control",
+                "text": summary,
+                "heading_path": list(self._heading_path()),
+                "evidence": evidence,
+            }
+        )
+        if self._in_form and self.forms:
+            self.forms[-1]["controls"].append(summary)
+
+    @staticmethod
+    def _attr(attrs: list[tuple[str, str | None]], name: str) -> str | None:
+        for key, value in attrs:
+            if key.lower() == name and value is not None:
+                return unescape(value)
+        return None
+
+    @staticmethod
+    def _has_attr(attrs: list[tuple[str, str | None]], name: str) -> bool:
+        return any(key.lower() == name for key, _value in attrs)
+
+    def _record_external(self, tag: str, attrs) -> None:
+        url_attrs = _HTML_URL_ATTRS.get(tag)
+        if not url_attrs:
+            return
+        for key, value in attrs:
+            if key.lower() in url_attrs and value and value.strip().startswith(("http://", "https://", "//")):
+                self.external_resource_count_ignored += 1
+
+    # --- 事件 ---
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if self._skip_depth:
+            self._skip_depth += 1
+            return
+        if self._hidden_depth:
+            self._hidden_depth += 1
+            return
+        self.node_count += 1
+        if self.node_count > _HTML_MAX_NODES:
+            raise ValueError(f"HTML 结构过大（超过 {_HTML_MAX_NODES} 个节点），已停止解析")
+        if tag in _HTML_SKIP_TAGS:
+            self._skip_depth = 1
+            self._flush_seg()
+            if tag == "script":
+                self.script_count_ignored += 1
+            self._record_external(tag, attrs)
+            return
+        if tag == "head":
+            self._flush_seg()
+            self._in_head = True
+            return
+        if self._in_head:
+            if tag == "title":
+                self._seg = []
+                self._in_title = True
+            return
+        if tag == "form":
+            self._flush_seg()
+            self.form_count += 1
+            self._in_form = True
+            self.forms.append({"heading_path": list(self._heading_path()), "controls": []})
+            self._record_external(tag, attrs)
+            return
+        if self._has_attr(attrs, "hidden") or (self._attr(attrs, "aria-hidden") or "").lower() == "true":
+            self._flush_seg()
+            self._hidden_depth = 1
+            return
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self._flush_seg()
+            self.heading_count += 1
+            return
+        if tag == "label":
+            self._flush_seg()
+            self._pending_label = ""
+            return
+        if tag in {"input", "textarea", "select"}:
+            self._capture_label_from_seg()
+            self._flush_seg()
+            self._handle_field(tag, attrs)
+            return
+        if tag == "button":
+            self._capture_label_from_seg()
+            self._flush_seg()
+            return
+        if tag == "option":
+            self._flush_seg()
+            self._pending_option_value = self._attr(attrs, "value")
+            return
+        if tag == "a":
+            self._flush_seg()
+            href = self._attr(attrs, "href") or ""
+            self._record_external(tag, attrs)
+            if href.strip():
+                self.link_count += 1
+                self.links.append({"text": "", "href": href})
+            return
+        if tag == "br":
+            self._flush_seg()
+            return
+        self._record_external(tag, attrs)
+        if tag in _HTML_BLOCK_BREAK_TAGS:
+            self._flush_seg()
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if self._skip_depth:
+            self._skip_depth -= 1
+            return
+        if self._hidden_depth:
+            self._hidden_depth -= 1
+            return
+        if tag == "head":
+            self._in_head = False
+            return
+        if self._in_head and tag == "title":
+            self._in_title = False
+            self.title = self._seg_text()
+            self._seg = []
+            return
+        if tag == "form":
+            self._flush_seg()
+            self._in_form = False
+            return
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            text = self._seg_text()
+            self._seg = []
+            level = int(tag[1])
+            while self._heading_stack and self._heading_stack[-1][0] >= level:
+                self._heading_stack.pop()
+            self._heading_stack.append((level, text))
+            if text:
+                if self.visible_text_chars < _HTML_MAX_VISIBLE_CHARS:
+                    self.visible_text_chars += len(text)
+                self.units.append(
+                    {
+                        "kind": "heading",
+                        "text": f"{'#' * level} {text}",
+                        "heading_path": list(self._heading_path()),
+                        "evidence": [text],
+                    }
+                )
+            return
+        if tag == "label":
+            self._pending_label = self._seg_text()
+            self._seg = []
+            return
+        if tag == "button":
+            text = self._seg_text()
+            self._seg = []
+            if text:
+                label = f"{self._pending_label} {text}".strip() if self._pending_label else text
+                self._add_control(f"按钮：{label}", [label, text])
+            self._pending_label = ""
+            return
+        if tag == "option":
+            text = self._seg_text()
+            self._seg = []
+            if self._pending_select is not None and text:
+                self._pending_options.append(text)
+                if self._pending_option_value and self._pending_option_value != text:
+                    self._pending_options.append(f"value={self._pending_option_value}")
+            self._pending_option_value = None
+            return
+        if tag == "select":
+            self._flush_select()
+            return
+        if tag == "a":
+            text = self._seg_text()
+            self._seg = []
+            if text and self.links and not self.links[-1]["text"]:
+                self.links[-1]["text"] = text
+                self.units.append(
+                    {
+                        "kind": "link",
+                        "text": f"链接「{text}」→ {self.links[-1]['href']}",
+                        "heading_path": list(self._heading_path()),
+                        "evidence": [text],
+                    }
+                )
+            return
+        if tag in _HTML_BLOCK_BREAK_TAGS:
+            self._flush_seg()
+
+    def handle_data(self, data):
+        if self._skip_depth or self._hidden_depth:
+            return
+        if self._in_title:
+            self._seg.append(data)
+            return
+        if self._in_head:
+            return
+        self._seg.append(data)
+
+    # --- 控件与收尾 ---
+
+    def _handle_field(self, tag: str, attrs) -> None:
+        if self._attr(attrs, "type") == "hidden":
+            self._pending_label = ""
+            return
+        name = self._attr(attrs, "name") or ""
+        placeholder = self._attr(attrs, "placeholder") or ""
+        label = self._pending_label
+        evidence: list[str] = [
+            value
+            for value in (placeholder, self._attr(attrs, "aria-label"), self._attr(attrs, "alt"), self._attr(attrs, "title"))
+            if value
+        ]
+        for attr_name in _HTML_CONSTRAINT_ATTRS:
+            if attr_name == "required":
+                if self._has_attr(attrs, "required"):
+                    evidence.append("required")
+            else:
+                value = self._attr(attrs, attr_name)
+                if value is not None:
+                    evidence.append(f"{attr_name}={value}")
+        if tag == "input":
+            field_type = self._attr(attrs, "type") or "text"
+            parts = [f"标签「{label}」" if label else "", f"输入框（{field_type}）", f"name={name}" if name else ""]
+            if placeholder:
+                parts.append(f"placeholder=「{placeholder}」")
+            if "required" in evidence:
+                parts.append("required")
+            for attr_name in ("minlength", "maxlength", "pattern", "min", "max", "step"):
+                value = self._attr(attrs, attr_name)
+                if value is not None:
+                    parts.append(f"{attr_name}={value}")
+            self._add_control("，".join(part for part in parts if part), evidence)
+            self._pending_label = ""
+            return
+        if tag == "textarea":
+            parts = [f"标签「{label}」" if label else "", "多行输入框", f"name={name}" if name else ""]
+            if placeholder:
+                parts.append(f"placeholder=「{placeholder}」")
+            if "required" in evidence:
+                parts.append("required")
+            for attr_name in ("minlength", "maxlength"):
+                value = self._attr(attrs, attr_name)
+                if value is not None:
+                    parts.append(f"{attr_name}={value}")
+            self._add_control("，".join(part for part in parts if part), evidence)
+            self._pending_label = ""
+            return
+        self._pending_select = {"label": label, "name": name, "required": "required" in evidence, "evidence": evidence}
+        self._pending_options = []
+        self._pending_label = ""
+
+    def _flush_select(self) -> None:
+        select = self._pending_select
+        if select is None:
+            return
+        options = list(self._pending_options)
+        parts = [f"标签「{select['label']}」" if select["label"] else "", "下拉框", f"name={select['name']}" if select["name"] else ""]
+        if select["required"]:
+            parts.append("required")
+        if options:
+            parts.append("选项：" + "、".join(options))
+        self._pending_select = None
+        self._pending_options = []
+        self._add_control("，".join(part for part in parts if part), list(select["evidence"]) + options)
+
+    def finalize(self) -> dict:
+        self._flush_seg()
+        self._flush_select()
+        sections: list[dict] = []
+        by_path: dict[tuple, dict] = {}
+        for unit in self.units:
+            key = tuple(unit.get("heading_path") or ())
+            section = by_path.get(key)
+            if section is None:
+                section = {"heading_path": list(key), "text": "", "evidence_text": []}
+                by_path[key] = section
+                sections.append(section)
+            section["text"] = f"{section['text']}\n{unit['text']}".strip() if section["text"] else unit["text"]
+            for entry in unit.get("evidence") or []:
+                if entry and entry not in section["evidence_text"]:
+                    section["evidence_text"].append(entry)
+        spa_shell_suspect = bool(
+            self.visible_text_chars < 100 and (self.script_count_ignored >= 3 or self.node_count > 100)
+        )
+        warnings = []
+        if self.truncated:
+            warnings.append("可见文字超过上限，已截断")
+        if spa_shell_suspect:
+            warnings.append("疑似客户端渲染原型：可读内容过少且脚本较多，请上传离线导出包/静态 HTML")
+        return {
+            "parser_version": "html-v1",
+            "title": self.title,
+            "text": "\n".join(
+                unit["text"] for unit in self.units if unit["kind"] in {"text", "heading", "control", "link"}
+            ),
+            "sections": sections,
+            "forms": self.forms,
+            "links": self.links,
+            "diagnosis": {
+                "title": self.title,
+                "visible_text_chars": self.visible_text_chars,
+                "heading_count": self.heading_count,
+                "link_count": self.link_count,
+                "form_count": self.form_count,
+                "control_count": self.control_count,
+                "script_count_ignored": self.script_count_ignored,
+                "external_resource_count_ignored": self.external_resource_count_ignored,
+                "spa_shell_suspect": spa_shell_suspect,
+                "warnings": warnings,
+            },
+        }
+
+
+def extract_html(data) -> dict:
+    """HTML 静态解析（docs/plans/31）：bytes→字符集探测链；str→已解码源码（重解析路径）；
+    只读 DOM 语义，不执行脚本、不联网、不渲染。返回解析投影（source 键供 raw 列）。"""
+    source, charset = _html_decode(data)
+    parser = _HTMLStructureParser()
+    parser.feed(source)
+    parser.close()
+    parsed = parser.finalize()
+    parsed["charset"] = charset
+    parsed["diagnosis"]["charset"] = charset
+    parsed["source"] = source
+    return parsed
 
 
 def _safe_cell(value):

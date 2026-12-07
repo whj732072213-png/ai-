@@ -33,6 +33,10 @@ class Chunk:
     paragraph_end: int | None
     text: str
     prev_tail: str = field(default="")
+    # docs/plans/31 P0-2：证据源原子条目列表（仅 HTML 分块写入）。
+    # None → 证据校验回退 chunk.text（其余格式零行为变化）；
+    # 非 None → _quote_ok 逐条目匹配，拒绝跨控件拼接引文；不落库、无迁移。
+    evidence_text: list[str] | None = field(default=None)
 
 
 _LIST_ITEM_RE = re.compile(
@@ -152,6 +156,12 @@ def build_document_outline(parsed: dict, doc_type: str, *, max_chars: int = 800)
                     headings.append((para.get("text") or "").strip())
     elif doc_type == "markdown":
         headings = [(s.get("title") or "").strip() for s in parsed.get("sections") or []]
+    elif doc_type == "html":
+        headings = [" > ".join(s.get("heading_path") or []) for s in parsed.get("sections") or []]
+        headings = [h for h in headings if h]
+        if not headings:
+            title = (parsed.get("title") or "").strip()
+            headings = [title] if title else []
     else:
         return ""
     headings = [h for h in headings if h]
@@ -540,6 +550,25 @@ def _text(parsed: dict, max_chars: int) -> list[Chunk]:
     return [Chunk(index, "", None, None, None, block) for index, block in enumerate(_split_blocks(text, max_chars))]
 
 
+def _html(parsed: dict, max_chars: int) -> list[Chunk]:
+    """docs/plans/31：按页面/标题路径（section）切块；块文本=模型上下文，
+    evidence_text=该节证据原子条目列表（跨块共享该节条目，校验按条目逐条匹配）。"""
+    chunks: list[Chunk] = []
+    title = (parsed.get("title") or "").strip()
+    for section in parsed.get("sections") or []:
+        path = section.get("heading_path") or []
+        section_name = " > ".join(path) if path else title
+        text = (section.get("text") or "").strip()
+        if not text:
+            continue
+        evidence = [entry for entry in (section.get("evidence_text") or []) if entry]
+        for block in _split_blocks(text, max_chars):
+            chunks.append(
+                Chunk(len(chunks), section_name, None, None, None, block, evidence_text=evidence or None)
+            )
+    return chunks
+
+
 def chunk_document(parsed: dict, doc_type: str, *, max_chars: int = 1200, min_chars: int = 200) -> list[Chunk]:
     if doc_type == "markdown":
         chunks = _markdown(parsed, max_chars)
@@ -549,6 +578,8 @@ def chunk_document(parsed: dict, doc_type: str, *, max_chars: int = 1200, min_ch
         chunks = _docx(parsed, max_chars)
     elif doc_type == "spreadsheet":
         chunks = _spreadsheet(parsed, max_chars)
+    elif doc_type == "html":
+        chunks = _html(parsed, max_chars)
     else:
         chunks = _text(parsed, max_chars)
     chunks = [chunk for chunk in chunks if chunk.text.strip()]

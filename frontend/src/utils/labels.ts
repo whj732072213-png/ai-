@@ -597,6 +597,7 @@ export const DOC_TYPE_MAP: Record<string, string> = {
   spreadsheet: "表格",
   image: "图片",
   db_schema: "数据库结构",
+  html: "HTML 原型",
 };
 
 export function docTypeLabel(value: string): string {

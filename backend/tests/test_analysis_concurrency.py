@@ -48,7 +48,7 @@ def _slow_extract(monkeypatch, sleep=0.05):
     lock = threading.Lock()
     active = {"n": 0, "peak": 0}
 
-    def fake(chunk, *, title="", spec_hash=""):
+    def fake(chunk, *, title="", spec_hash="", **kwargs):
         with lock:
             calls.append(chunk.index)
             active["n"] += 1
@@ -90,7 +90,7 @@ def test_single_chunk_failure_does_not_affect_others(monkeypatch):
     db = _session()
     document, _ = ingest_document(db, "prd.md", PRD_MULTI)
 
-    def fake(chunk, *, title="", spec_hash=""):
+    def fake(chunk, *, title="", spec_hash="", **kwargs):
         time.sleep(0.05)
         if chunk.index == 1:
             raise LLMGenerationError("boom")
@@ -111,7 +111,7 @@ def test_resume_retries_failed_after_concurrent_failure(monkeypatch):
     db = _session()
     document, _ = ingest_document(db, "prd.md", PRD_MULTI)
 
-    def failing(chunk, *, title="", spec_hash=""):
+    def failing(chunk, *, title="", spec_hash="", **kwargs):
         time.sleep(0.02)
         if chunk.index == 2:
             raise LLMGenerationError("boom")
@@ -124,7 +124,7 @@ def test_resume_retries_failed_after_concurrent_failure(monkeypatch):
 
     retry_calls = []
 
-    def ok_extract(chunk, *, title="", spec_hash=""):
+    def ok_extract(chunk, *, title="", spec_hash="", **kwargs):
         retry_calls.append(chunk.index)
         return _canned(chunk)
 

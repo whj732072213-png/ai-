@@ -96,6 +96,22 @@ def _quote_ok(quote: str, source: str) -> bool:
     return bool(quote_norm) and quote_norm in _normalize(source)
 
 
+def _evidence_targets(chunk) -> list[str]:
+    """docs/plans/31 P0-2：证据比对源。HTML 分块携带 evidence_text 原子条目列表
+    （单文本块/单属性值），逐条目匹配以拒绝跨控件拼接引文；其余格式回退 chunk.text。"""
+    entries = getattr(chunk, "evidence_text", None)
+    if entries:
+        return [entry for entry in entries if entry]
+    return [chunk.text or ""]
+
+
+def _quote_ok_in_chunk(quote: str, chunk) -> bool:
+    quote_norm = _normalize(quote)
+    if not quote_norm:
+        return False
+    return any(quote_norm in _normalize(target) for target in _evidence_targets(chunk))
+
+
 def _is_too_coarse(chunk_text: str, produced: list) -> bool:
     """拆解颗粒度判定（docs/plans/16 Q2 相对阈值）：以确定性「产出潜力」为基准，
     潜力 ≥2 且实际产出 < max(2, 0.3×潜力) 视为偏粗。
@@ -308,7 +324,7 @@ def analyze_document(
     # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏；
     # （原「拆得太粗」文档级强制细抽已移除：改为单条需求按需细拆 POST /requirements/{id}/resplit，
     # 粒度自动纠偏由下方 _is_too_coarse 质量门 + 同轮细粒度重抽承担。）
-    extract_kwargs = {"title": document.name, "spec_hash": document.content_hash}
+    extract_kwargs = {"title": document.name, "spec_hash": document.content_hash, "doc_type": document.doc_type or ""}
     if outline:
         extract_kwargs["outline"] = outline
     if not dry_run:
@@ -1049,11 +1065,11 @@ def _locate_requirement_chunk(document: Document, version: DocumentVersion, quot
     chunks = chunk_document(version.parsed or {}, document.doc_type or "")
     best, best_score = None, 0
     for chunk in chunks:
-        normalized = _normalize(chunk.text)
+        normalized_targets = [_normalize(target) for target in _evidence_targets(chunk)]
         score = 0
         for quote in quotes:
             quote_norm = _normalize(quote)
-            if quote_norm and quote_norm in normalized:
+            if quote_norm and any(quote_norm in target for target in normalized_targets):
                 score += len(quote_norm)
         if score > best_score:
             best, best_score = chunk, score
@@ -1090,7 +1106,7 @@ def _stale_downstream_for_split(db: Session, requirement_id: int) -> dict:
 
 
 def _resplit_candidate_brief(item, chunk) -> dict:
-    valid_evidence = [e.quote for e in (item.evidence or []) if _quote_ok(e.quote, chunk.text)]
+    valid_evidence = [e.quote for e in (item.evidence or []) if _quote_ok_in_chunk(e.quote, chunk)]
     return {
         "module_name": item.module_name or "",
         "title": item.title,
@@ -1481,7 +1497,7 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
 def _persist_requirement(db: Session, document: Document, version: DocumentVersion, chunk, data, stats: dict) -> None:
     fp = _requirement_fp(document.id, data.module_name, data.title)
 
-    valid_evidence = [item for item in data.evidence if _quote_ok(item.quote, chunk.text)]
+    valid_evidence = [item for item in data.evidence if _quote_ok_in_chunk(item.quote, chunk)]
     dropped_evidence = len(data.evidence) - len(valid_evidence)
 
     original_reasoning = data.reasoning_type
@@ -1592,7 +1608,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
         )
         # docs/plans/17 阶段一：规则级证据——复用 _quote_ok 逐字校验（与需求级证据同路径）；
         # 无有效引文的规则不得标 explicit，降级为待确认（历史/旧模型输出同样保守处理）。
-        valid_rule_evidence = [item for item in (rule.evidence or []) if _quote_ok(item.quote, chunk.text)]
+        valid_rule_evidence = [item for item in (rule.evidence or []) if _quote_ok_in_chunk(item.quote, chunk)]
         rule_reasoning = rule.reasoning_type
         if rule_reasoning == "explicit" and not valid_rule_evidence:
             rule_reasoning = "inferred"

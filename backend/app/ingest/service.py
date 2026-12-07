@@ -98,6 +98,16 @@ def _extract(doc_type: str, filename: str, data, text: str):
         diagnosis = {"line_count": parsed["line_count"], "section_count": len(parsed["sections"])}
         _ensure_has_content(doc_type, parsed, text)
         return parsed, diagnosis, diagnosis, text
+    if doc_type == "html":
+        # docs/plans/31：静态解析（bytes→字符集探测链；str=已解码源码，重解析路径禁止再编码）；
+        # raw 存解码后的原始源码（与 text/markdown 家族一致），parsed 存解析投影。
+        parsed = extractors.extract_html(data)
+        source = parsed.pop("source")
+        diagnosis = dict(parsed.get("diagnosis") or {})
+        # P0-4：空内容检查看解析投影（可见文字+可识别控件），不把源码/脚本当有效内容。
+        if not (diagnosis.get("visible_text_chars") or diagnosis.get("control_count")):
+            raise ValueError("文件为空或无可解析内容（无可见文字与可识别控件）")
+        return parsed, diagnosis, diagnosis, source
     parsed = extractors.extract_text(text)
     diagnosis = {"line_count": parsed["line_count"]}
     _ensure_has_content(doc_type, parsed, text)

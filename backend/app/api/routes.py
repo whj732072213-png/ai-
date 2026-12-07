@@ -244,7 +244,7 @@ def create_document_raw(payload: RawDocumentIn, db: Session = Depends(get_db)):
 SUPPORTED_EXTENSIONS = {
     ".md", ".markdown", ".txt", ".pdf", ".docx", ".doc",
     ".xlsx", ".xlsm", ".png", ".jpg", ".jpeg", ".webp",
-    ".yaml", ".yml", ".json", ".sql",
+    ".yaml", ".yml", ".json", ".sql", ".html", ".htm",
 }
 
 
@@ -264,7 +264,7 @@ def upload_document(
             status_code=400,
             detail=(
                 f"不支持的文件格式「{extension or '未知'}」，支持："
-                "Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG/WEBP)/XLSX/OpenAPI(JSON/YAML)/SQL"
+                "Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG/WEBP)/XLSX/OpenAPI(JSON/YAML)/SQL/HTML"
             ),
         )
     # 限制单次上传体积，避免超大文件把进程内存打满

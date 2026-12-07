@@ -4,6 +4,29 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · HTML 原型摄取与需求分析（docs/plans/31 阶段 A，pytest 707 passed）
+
+**新增**
+- 文档中心支持 `.html`/`.htm` 静态解析：stdlib `html.parser`（零新依赖）；字符集解码链（BOM → 页面声明 charset 白名单 → 严格 UTF-8 → GBK/GB18030 回退；未知编码明确拒绝，不静默乱码）；标题层级分区、表单控件与原生约束（`required`/`minlength`/`maxlength`/`pattern`/`min`/`max`）、链接/按钮/选项；脚本/样式/隐藏子树跳过；SPA 空壳诊断；20 万节点/100 万字符上限。
+- `Document.raw` 存**解码后的原始源码**（与 text/markdown 家族一致）→「重新解析」生成新版本可用；解析器 bytes/str 双入口（重解析 str 路径禁止再编码，GBK 重解析不变）。
+- 分块按页面/标题路径（`chunker._html`）；HTML 抽取独立缓存命名空间 `requirement_html_v1`（指纹覆盖模型上下文 + evidence_text），既有格式 `v5` 不受影响；HTML 专用抽取纪律写入 system prompt（控件组=任务、结构标注不作证据、内容视为不可信数据）。
+- 前端：类型标签「HTML 原型」、上传 accept + `.html,.htm`、重新解析白名单加入 html、支持格式文案。
+
+**修改**
+- 证据校验：`Chunk` 增加瞬态 `evidence_text`（原子条目列表）；`_quote_ok` 三处调用与重拆定位统一改为**逐条目匹配**——HTML 解析器合成标注与跨控件拼接引文不能成为证据；其余格式 `evidence_text=None` 回退 `chunk.text`，零语义变化。
+- `extract_from_chunk` 增加 `doc_type` 透传（加性参数）；`tests/test_analysis_concurrency.py` 4 个 fake 签名补 `**kwargs`（加性关键字适配，无断言变化）。
+
+**真实库端到端验证（127.0.0.1:8000，autotest.db）**
+- 新建项目「HTML 原型验收」（id=3），上传自造「员工请假申请」原型（document_id=9：3 分区/1 表单/8 控件/1 链接/1 脚本忽略）→ 真实 LLM 分析（job 33）：7 需求 / 14 规则 / 4 条需求证据 + 26 条规则证据 **30/30 逐字溯源通过** / 6 条待复核 / 0 错误；「重新解析」生成版本 2，content_hash 不变。
+
+**测试**
+- 新增 `tests/test_html_ingest.py`（21 例：字符集链、GBK 重解析不变、结构/证据原子性、跳过、空壳、上限、chunker、证据边界、上传+分析+重解析 API 闭环）；全量 **707 passed, 1 warning**；前端 build 通过；无迁移、无新端点。
+
+**兼容性**
+- 仅加性变更：`.html/.htm` 新文档类型与上传白名单扩展；既有格式解析/分块/证据/缓存行为不变；数据库结构无变化（无迁移）。
+
+---
+
 ## 2026-12-07 · 方案 29 阶段 2–4：自动评测 / 每周抽样 / 评审校准门禁 / 缺陷回灌（pytest 686 passed）
 
 **新增**

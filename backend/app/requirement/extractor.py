@@ -51,9 +51,16 @@ def extract_from_chunk(
     operation_id: str = "",
     fine_grained: bool = False,
     outline: str = "",
+    doc_type: str = "",
 ) -> RequirementExtractionResult:
     system, user = requirement_extraction_prompt(
-        title, chunk.section, chunk.page, chunk.text, prev_tail=getattr(chunk, "prev_tail", ""), fine_grained=fine_grained
+        title,
+        chunk.section,
+        chunk.page,
+        chunk.text,
+        prev_tail=getattr(chunk, "prev_tail", ""),
+        fine_grained=fine_grained,
+        doc_type=doc_type,
     )
     if outline:
         # docs/plans/16 Q3：全局大纲注入 user 提示（追加段，不改既有文案），纪律与 prev_tail 相同
@@ -67,11 +74,18 @@ def extract_from_chunk(
         # 细化重抽用独立空间，与普通抽取缓存互不影响；大纲变化同样改变 key（内容寻址）。
         content_fp = chunk_fingerprint(chunk.text)
         outline_suffix = f"_o{chunk_fingerprint(outline)}" if outline else ""
-        operation_id = (
-            f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}{outline_suffix}"
-            if fine_grained
-            else f"requirement_chunk_v5_{chunk.index}_{content_fp}{outline_suffix}"
-        )
+        if getattr(chunk, "evidence_text", None) is not None:
+            # docs/plans/31 P1-1：HTML 独立命名空间，不动既有 v5；
+            # 指纹覆盖模型上下文与 evidence_text（证据口径变化即缓存失效）。
+            evidence_fp = chunk_fingerprint("\n".join(chunk.evidence_text))
+            namespace = "requirement_html_fine_v1" if fine_grained else "requirement_html_v1"
+            operation_id = f"{namespace}_{chunk.index}_{content_fp}_e{evidence_fp}{outline_suffix}"
+        else:
+            operation_id = (
+                f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}{outline_suffix}"
+                if fine_grained
+                else f"requirement_chunk_v5_{chunk.index}_{content_fp}{outline_suffix}"
+            )
     try:
         result, _ = call_structured(
             system,

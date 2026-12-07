@@ -34,6 +34,8 @@ def detect_doc_type(filename: str, text: str) -> str:
         return "doc"
     if ext in {".xlsx", ".xlsm"}:
         return "spreadsheet"
+    if ext in {".html", ".htm"}:
+        return "html"
     if ext == ".txt":
         return "text"
     return "text"
