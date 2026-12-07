@@ -7,9 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.core import fingerprint
 from app.core import jobs as job_governance
+from app.core.conflict import add_conflict
 from app.core.eta import estimate_eta
 from app.core.fingerprint import canonical as _canonical
 from app.core.protection import is_protected_obj
+from app.core.stale import STALE_REASON_NOT_REGENERATED
 from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
 from app.parsers.openapi import load_spec
 from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
@@ -140,6 +142,7 @@ def generate_and_store(
         "to_skip_protected": 0,
         "to_deferred": 0,
         "to_stale": 0,
+        "to_conflict": 0,
         "dry_run": dry_run,
     }
     if not spec_ids:
@@ -269,12 +272,39 @@ def generate_and_store(
             ~TestPoint.review_status.in_(["approved", "rejected"]),
             or_(TestPoint.stale.is_(False), TestPoint.stale.is_(None)),
         )
+        # D3：受保护但本轮未再生成的接口点 → 写冲突（不失效），与「非保护写 stale」互补
+        protected_query = db.query(TestPoint).filter(
+            TestPoint.api_spec_id == api.id,
+            TestPoint.deleted_at.is_(None),
+            TestPoint.source.in_(list(DETERMINISTIC_SOURCES)),
+            TestPoint.fingerprint.isnot(None),
+            or_(TestPoint.locked.is_(True), TestPoint.manual_edited.is_(True), TestPoint.review_status.in_(["approved", "rejected"])),
+            or_(TestPoint.stale.is_(False), TestPoint.stale.is_(None)),
+        )
         if produced:
             stale_query = stale_query.filter(~TestPoint.fingerprint.in_(produced))
+            protected_query = protected_query.filter(~TestPoint.fingerprint.in_(produced))
         if dry_run:
             stats["to_stale"] += stale_query.count()
+            stats["to_conflict"] += protected_query.count()
         else:
-            stats["to_stale"] += stale_query.update({TestPoint.stale: True}, synchronize_session=False)
+            _now = datetime.utcnow()
+            stats["to_stale"] += stale_query.update(
+                {"stale": True, "stale_reason": STALE_REASON_NOT_REGENERATED, "stale_at": _now},
+                synchronize_session=False,
+            )
+            for pt in protected_query.all():
+                _extra = dict(pt.extra or {})
+                pt.extra = {
+                    **_extra,
+                    "conflicts": add_conflict(
+                        _extra.get("conflicts"),
+                        asset_type="test_point", asset_id=pt.id,
+                        source_type="not_regenerated", source_id=api.id,
+                        reason="接口契约变化后本轮未再生成",
+                    ),
+                }
+                stats["to_conflict"] += 1
         processed += 1
         if progress_cb is not None:
             progress_cb(processed, total_apis)

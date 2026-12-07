@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 from app.casegen.generator import generate_for_point
 from app.core import jobs as job_governance
 from app.core import fingerprint
+from app.core.conflict import add_conflict
 from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
 from app.core.protection import is_protected_obj
+from app.core.stale import STALE_REASON_NOT_REGENERATED
 from app.models import AiJob, Clarification, Document, Requirement, TestCase, TestCaseVersion, TestPoint
 
 
@@ -65,6 +67,7 @@ def generate_cases_and_store(
         "to_skip_protected": 0,
         "to_deferred": 0,
         "to_stale": 0,
+        "to_conflict": 0,
         "dry_run": dry_run,
         # R1（复核报告）：LLM 降级可见性——失败接口清单与聚合状态，finalize 据此落任务状态
         "llm_errors": [],
@@ -290,7 +293,31 @@ def generate_cases_and_store(
                 ~TestCase.status.in_(["approved", "rejected"]),
                 or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
             )
-            stats["to_stale"] += stale_query.update({TestCase.stale: True}, synchronize_session=False)
+            # D3：受保护但本轮未再生成的用例 → 写冲突（不失效）
+            protected_query = db.query(TestCase).filter(
+                TestCase.test_point_id == point.id,
+                TestCase.deleted_at.is_(None),
+                ~TestCase.fingerprint.in_(seen),
+                or_(TestCase.locked.is_(True), TestCase.manual_edited.is_(True), TestCase.status.in_(["approved", "rejected"])),
+                or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
+            )
+            _now = datetime.utcnow()
+            stats["to_stale"] += stale_query.update(
+                {"stale": True, "stale_reason": STALE_REASON_NOT_REGENERATED, "stale_at": _now},
+                synchronize_session=False,
+            )
+            for case in protected_query.all():
+                _meta = dict(case.meta or {})
+                case.meta = {
+                    **_meta,
+                    "conflicts": add_conflict(
+                        _meta.get("conflicts"),
+                        asset_type="test_case", asset_id=case.id,
+                        source_type="not_regenerated", source_id=point.id,
+                        reason="接口契约变化后本轮未再生成",
+                    ),
+                }
+                stats["to_conflict"] += 1
         processed += 1
         if progress_cb is not None:
             progress_cb(processed, total_points)

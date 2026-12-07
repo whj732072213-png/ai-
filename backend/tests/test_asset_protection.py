@@ -86,6 +86,43 @@ def test_stale_when_field_removed():
         assert point is not None and point.stale is True
 
 
+def test_protected_point_writes_conflict_when_not_regenerated():
+    """T1/D3：契约变化后受保护接口点不失效、写 not_regenerated 冲突。"""
+    db = _session()
+    document, _ = parse_document(db, "sample", RAW)
+    generate_and_store(db, document, use_schemathesis=False, use_llm=False)
+
+    login = [spec for spec in document.specs if spec.path == "/login"][0]
+    affected = (
+        db.query(TestPoint)
+        .filter(TestPoint.api_spec_id == login.id, TestPoint.title.like("%username%"))
+        .all()
+    )
+    assert affected
+    protected = affected[0]
+    protected.review_status = "approved"
+    protected.locked = True
+    db.commit()
+
+    body = dict(login.request_body_schema or {})
+    inner = dict(body.get("schema") or {})
+    properties = dict(inner.get("properties") or {})
+    properties.pop("username", None)
+    inner["properties"] = properties
+    inner["required"] = [item for item in (inner.get("required") or []) if item != "username"]
+    body["schema"] = inner
+    login.request_body_schema = body
+    db.commit()
+
+    stats = generate_and_store(db, document, use_schemathesis=False, use_llm=False)
+    db.expire_all()
+    fresh = db.get(TestPoint, protected.id)
+    assert fresh.stale is not True, "受保护接口点不得失效"
+    conflicts = (fresh.extra or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "not_regenerated" and not c.get("acked") for c in conflicts), "受保护接口点必须写未确认冲突"
+    assert stats["to_conflict"] >= 1
+
+
 def test_dry_run_matches_real_and_does_not_write():
     db = _session()
     document, _ = parse_document(db, "sample", RAW)

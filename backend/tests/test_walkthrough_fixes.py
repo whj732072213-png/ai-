@@ -224,7 +224,7 @@ def test_absent_requirements_staled_after_full_reanalysis(monkeypatch):
     db.expire_all()
     gone = db.get(Requirement, first_id)
     assert gone is not None and gone.stale is True, "缺席旧需求必须置 stale"
-    assert (gone.meta or {}).get("stale_reason") == "document_reanalysis_absent"
+    assert gone.stale_reason == "absent_in_reanalysis"  # B19：写列替代 meta.stale_reason
     kept = db.query(Requirement).filter(Requirement.title == "旧需求二").first()
     assert kept.stale is False
     assert db.get(TestPoint, first_point.id).stale is True, "下游测试点按规则失效"
@@ -245,6 +245,50 @@ def test_absent_requirement_protected_skipped(monkeypatch):
     db.expire_all()
     fresh = db.get(Requirement, target.id)
     assert fresh.stale is False and fresh.title == "受保护需求", "受保护需求不被失效、不被覆盖"
+
+
+def test_absent_requirement_protected_writes_conflict(monkeypatch):
+    """B10/R15：受保护需求缺席不失效，写 absent_in_reanalysis 冲突（v3.2 B10）。"""
+    db = _session()
+    document = _ingest(db)
+    _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("受保护需求"), "支持新增部门": _req("部门需求", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+    target = db.query(Requirement).filter(Requirement.title == "受保护需求").first()
+    target.review_status = "approved"
+    target.locked = True
+    db.commit()
+
+    stats = _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("新需求"), "支持新增部门": _req("部门需求", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+    assert stats["absent_protected_skipped"] == 1
+    db.expire_all()
+    fresh = db.get(Requirement, target.id)
+    assert fresh.stale is False and fresh.title == "受保护需求"
+    conflicts = (fresh.meta or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "absent_in_reanalysis" and not c.get("acked") for c in conflicts), "受保护需求缺席必须写未确认冲突"
+
+
+def test_absent_requirement_protected_downstream_writes_conflict(monkeypatch):
+    """R12-R14：缺席需求下游受保护点/用例不失效，写 absent_in_reanalysis 冲突。"""
+    db = _session()
+    document = _ingest(db)
+    _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("旧需求一"), "支持新增部门": _req("旧需求二", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+    first = db.query(Requirement).filter(Requirement.title == "旧需求一").first()
+    point = TestPoint(requirement_id=first.id, title="受保护测试点", source="rule", review_status="approved")
+    db.add(point)
+    db.flush()
+    case = TestCase(test_point_id=point.id, name="受保护用例", status="approved")
+    db.add(case)
+    db.commit()
+
+    _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("新需求"), "支持新增部门": _req("旧需求二", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+    db.expire_all()
+    point_fresh = db.get(TestPoint, point.id)
+    case_fresh = db.get(TestCase, case.id)
+    assert point_fresh.stale is not True, "受保护下游点不得失效"
+    assert case_fresh.stale is not True, "受保护下游用例不得失效"
+    point_conflicts = (point_fresh.extra or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "absent_in_reanalysis" and not c.get("acked") for c in point_conflicts)
+    case_conflicts = (case_fresh.meta or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "absent_in_reanalysis" and not c.get("acked") for c in case_conflicts)
 
 
 def test_partial_failure_blocks_absent_stale(monkeypatch):

@@ -41,7 +41,7 @@ from app.requirement.chunker import (
 )
 from app.core.conflict import add_conflict
 from app.core.protection import is_protected_obj
-from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_MERGED, STALE_REASON_RULE_ABSENT, STALE_REASON_SPLIT, STALE_REASON_UPSTREAM
+from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_ABSENT, STALE_REASON_MERGED, STALE_REASON_RULE_ABSENT, STALE_REASON_SPLIT, STALE_REASON_UPSTREAM
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -1558,10 +1558,14 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
 
     受保护资产（locked/manual_edited/approved/rejected）保持不动，与 merge/resplit 口径一致。
     """
+    _now = datetime.utcnow()
     staled_rules = (
         db.query(BusinessRule)
         .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
-        .update({"stale": True}, synchronize_session=False)
+        .update(
+            {"stale": True, "stale_reason": STALE_REASON_ABSENT, "stale_at": _now},
+            synchronize_session=False,
+        )
     )
     points = (
         db.query(TestPoint)
@@ -1569,26 +1573,60 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
         .all()
     )
     staled_point_ids: list[int] = []
+    conflict_points = 0
     for point in points:
         if is_protected_obj(point):
-            continue
-        point.stale = True
-        staled_point_ids.append(point.id)
-    staled_cases = 0
-    if staled_point_ids:
-        staled_cases = (
-            db.query(TestCase)
-            .filter(
-                TestCase.test_point_id.in_(staled_point_ids),
-                TestCase.deleted_at.is_(None),
-                or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
-                or_(TestCase.locked.is_(False), TestCase.locked.is_(None)),
-                or_(TestCase.manual_edited.is_(False), TestCase.manual_edited.is_(None)),
-                ~TestCase.status.in_(["approved", "rejected"]),
-            )
-            .update({TestCase.stale: True}, synchronize_session=False)
+            _extra = dict(point.extra or {})
+            point.extra = {
+                **_extra,
+                "conflicts": add_conflict(
+                    _extra.get("conflicts"),
+                    asset_type="test_point", asset_id=point.id,
+                    source_type="absent_in_reanalysis", source_id=requirement_id,
+                    reason="上游需求缺席重分析",
+                ),
+            }
+            conflict_points += 1
+        else:
+            point.stale = True
+            point.stale_reason = STALE_REASON_ABSENT
+            point.stale_at = _now
+            staled_point_ids.append(point.id)
+    cases = (
+        db.query(TestCase)
+        .filter(
+            TestCase.test_point_id.in_([p.id for p in points]),
+            TestCase.deleted_at.is_(None),
         )
-    return {"rules": staled_rules, "points": len(staled_point_ids), "cases": staled_cases}
+        .all()
+    )
+    staled_cases = 0
+    conflict_cases = 0
+    for case in cases:
+        if is_protected_obj(case):
+            _meta = dict(case.meta or {})
+            case.meta = {
+                **_meta,
+                "conflicts": add_conflict(
+                    _meta.get("conflicts"),
+                    asset_type="test_case", asset_id=case.id,
+                    source_type="absent_in_reanalysis", source_id=requirement_id,
+                    reason="上游需求缺席重分析",
+                ),
+            }
+            conflict_cases += 1
+        elif case.stale is not True:
+            case.stale = True
+            case.stale_reason = STALE_REASON_ABSENT
+            case.stale_at = _now
+            staled_cases += 1
+    return {
+        "rules": staled_rules,
+        "points": len(staled_point_ids),
+        "cases": staled_cases,
+        "conflict_points": conflict_points,
+        "conflict_cases": conflict_cases,
+    }
 
 
 def _close_absent_requirements(db: Session, document: Document, touched_ids: set[int]) -> dict:
@@ -1607,20 +1645,32 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
     absent = query.all()
     staled = 0
     protected_skipped = 0
-    downstream = {"rules": 0, "points": 0, "cases": 0}
+    downstream = {"rules": 0, "points": 0, "cases": 0, "conflict_points": 0, "conflict_cases": 0}
     for requirement in absent:
         if is_protected_obj(requirement):
+            # B10：受保护需求缺席写冲突（不失效、不碰下游）
+            _meta = dict(requirement.meta or {})
+            requirement.meta = {
+                **_meta,
+                "conflicts": add_conflict(
+                    _meta.get("conflicts"),
+                    asset_type="requirement", asset_id=requirement.id,
+                    source_type="absent_in_reanalysis", source_id=document.id,
+                    reason="文档重分析中缺席",
+                ),
+            }
             protected_skipped += 1
             continue
         requirement.stale = True
-        meta = dict(requirement.meta or {})
-        meta["stale_reason"] = "document_reanalysis_absent"
-        requirement.meta = meta
+        requirement.stale_reason = STALE_REASON_ABSENT  # B19：写列，不再写 meta.stale_reason
+        requirement.stale_at = datetime.utcnow()
         staled += 1
         changed = _stale_requirement_downstream(db, requirement.id)
         downstream["rules"] += changed["rules"]
         downstream["points"] += changed["points"]
         downstream["cases"] += changed["cases"]
+        downstream["conflict_points"] += changed["conflict_points"]
+        downstream["conflict_cases"] += changed["conflict_cases"]
     if staled:
         db.commit()
     return {

@@ -61,6 +61,33 @@ def test_case_dry_run_does_not_write():
     assert preview["to_insert"] == 0
 
 
+def test_protected_case_writes_conflict_when_not_regenerated():
+    """C1/D3：本轮未再生成的受保护用例不失效、写 not_regenerated 冲突。"""
+    db = _session()
+    document, _ = parse_document(db, "sample", RAW)
+    generate_and_store(db, document, use_schemathesis=False, use_llm=False)
+    generate_cases_and_store(db, document, use_llm=False)
+
+    point = db.query(TestPoint).first()
+    orphan = TestCase(
+        test_point_id=point.id,
+        name="手工遗留用例（不会再生成）",
+        status="approved",
+        locked=True,
+        fingerprint="legacy-manual-fp",
+    )
+    db.add(orphan)
+    db.commit()
+
+    stats = generate_cases_and_store(db, document, use_llm=False)
+    db.expire_all()
+    fresh = db.get(TestCase, orphan.id)
+    assert fresh.stale is not True, "受保护用例不得失效"
+    conflicts = (fresh.meta or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "not_regenerated" and not c.get("acked") for c in conflicts), "受保护用例必须写未确认冲突"
+    assert stats["to_conflict"] >= 1
+
+
 def test_rejected_testpoint_skipped_in_api_casegen():
     db = _session()
     document, _ = parse_document(db, "sample", RAW)
