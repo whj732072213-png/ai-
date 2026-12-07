@@ -4,6 +4,29 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · 工程结构治理轮（零业务变更）
+
+**维护**
+- 临时文件与缓存清理约 1.2GB：`.tmp/` E2E 产物（1.1GB，证据本体均已入库 docs/test-reports/）、venv 内外 `__pycache__` 611 目录、`.pytest_cache`、`.hypothesis`、`.DS_Store`、孤儿 WAL。
+- `.gitignore` 新增 6 条规则：`**/.pytest_cache/`、`.coverage`/`.coverage.*`、`*.log`、`.~*`/`~$*`（Office 锁文件）、`!backend/.env.example`。
+- 文档：归档 2026-12-02 验收轮 4 份一次性报告与 2026-12-04 审查指南快照至 `docs/archive/`；根目录新建活版 `审查指南.md`；全仓防漂移数字统一（基线 **728 passed**、端点 **110**、表 **33**、迁移 **0023**）；`docs/13` 登记新成员。
+
+**修复**
+- `打包审查.command`：`tar --exclude` 在 macOS bsdtar 上静默失效（审查包曾会夹带真实数据库/密钥/依赖），改用 `-X` 排除清单并补 `.tmp`/`.hypothesis`/`.coverage` 等；实测 36M 审查包零敏感内容。
+- `backend/app/api/routes.py`：删除重复的 `@router.get("/review-records")` 装饰器（冗余注册，无行为影响）。
+
+**修改**
+- `backend/requirements.txt`：补声明 `python-dotenv>=1.0`（pydantic-settings 加载 .env 所需）；移除 0 引用的 `pymysql`、`sqlparse`。
+- `backend/.env.example`：补齐 21 个调优键（LLM 超时/并发闸/一致性分析等），与 `app/core/config.py` Settings 字段一一对应。
+- `README.md`：补依赖安装步骤、initdb/alembic 口径统一、手册图数改为「以 docx 为准」。
+- `打包交付.command`：排除清单防御性补 `backend/.hypothesis`、`.coverage`。
+
+**兼容性**
+- 零业务变更；整理前基线 pytest 728 passed → 整理后 728 passed；前端 build 通过；平台重启（PID 12677）后 /health、/api/ping 与核心 API 冒烟正常，真实数据完好。
+- 已知：`tests/test_walkthrough_fixes.py::test_execution_gate_releases_after_completion` 为全量负载下的时序敏感测试（整理前已存在，A/B 验证与本轮无关），后续修复轮处理。
+
+---
+
 ## 2026-12-07 · HTML/ZIP 原型链路 Chrome 真实按钮走查 + 手册真实截图（零代码）
 
 **新增（文档）**
