@@ -20,14 +20,14 @@
       >
         {{ reviewStatus === 'needs_review' ? "仅看待复核 ✓" : "仅看待复核" }}
       </el-button>
-      <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
+      <el-select v-model="staleFilter" placeholder="数据状态" clearable style="width: 120px">
         <el-option label="仅已失效" :value="1" />
-        <el-option label="仅有效" :value="0" />
+        <el-option label="生效中" :value="0" />
       </el-select>
       <el-button type="primary" :loading="analyzing" :disabled="!documentId" title="请先选择文档" @click="analyze(false)">AI 分析文档</el-button>
       <el-button :loading="analyzing" :disabled="!documentId" title="请先选择文档" @click="analyze(true)">重试失败分块</el-button>
       <el-button @click="loadRequirements">刷新</el-button>
-      <el-button @click="sampleVisible = true">随机抽验</el-button>
+      <el-button @click="sampleVisible = true">抽样复核</el-button>
       <el-button size="small" type="primary" :disabled="selection.length === 0" :loading="bulkGeneratingPoints" @click="bulkGeneratePoints">批量生成测试点</el-button>
       <el-button size="small" :disabled="selection.length === 0" @click="bulkReview('approve')">批量通过</el-button>
       <el-button size="small" :disabled="selection.length === 0" @click="bulkReview('reject')">批量驳回</el-button>

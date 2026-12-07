@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="随机抽验"
+    title="抽样复核"
     width="760px"
     @update:model-value="(value: boolean) => emit('update:modelValue', value)"
   >

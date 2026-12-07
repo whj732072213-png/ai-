@@ -18,17 +18,17 @@
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
         <el-option label="已驳回" value="rejected" />
-        <el-option label="已生成" value="generated" />
+        <el-option label="AI 生成" value="generated" />
       </el-select>
       <el-button :type="status === 'needs_review' ? 'warning' : 'default'" @click="togglePendingOnly">
         {{ status === "needs_review" ? "仅看待复核 ✓" : "仅看待复核" }}
       </el-button>
-      <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
+      <el-select v-model="staleFilter" placeholder="数据状态" clearable style="width: 120px">
         <el-option label="仅已失效" :value="1" />
-        <el-option label="仅有效" :value="0" />
+        <el-option label="生效中" :value="0" />
       </el-select>
       <el-button @click="loadCases">刷新</el-button>
-      <el-button @click="sampleVisible = true">随机抽验</el-button>
+      <el-button @click="sampleVisible = true">抽样复核</el-button>
       <el-button type="success" :loading="exporting" @click="exportExcel">导出 Excel（已通过）</el-button>
       <el-tag v-if="testPointId" closable size="small" type="info" @close="clearTestPointFilter">
         仅测试点 #{{ testPointId }} 的用例

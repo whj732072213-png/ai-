@@ -22,7 +22,7 @@
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
         <el-option label="已驳回" value="rejected" />
-        <el-option label="已生成" value="generated" />
+        <el-option label="AI 生成" value="generated" />
       </el-select>
       <el-button
         :type="reviewStatus === 'needs_review' ? 'warning' : 'default'"
@@ -30,8 +30,8 @@
       >
         {{ reviewStatus === 'needs_review' ? "仅看待复核 ✓" : "仅看待复核" }}
       </el-button>
-      <el-select v-model="staleFilter" placeholder="失效状态" clearable style="width: 120px">
-        <el-option label="仅有效" :value="false" />
+      <el-select v-model="staleFilter" placeholder="数据状态" clearable style="width: 120px">
+        <el-option label="生效中" :value="false" />
         <el-option label="仅已失效" :value="true" />
       </el-select>
       <el-button
@@ -46,7 +46,7 @@
       <el-button type="success" :disabled="selection.length === 0" @click="bulk('approve')">批量通过</el-button>
       <el-button type="warning" :disabled="selection.length === 0" @click="bulk('reject')">批量驳回</el-button>
       <el-button @click="loadPoints">刷新</el-button>
-      <el-button @click="sampleVisible = true">随机抽验</el-button>
+      <el-button @click="sampleVisible = true">抽样复核</el-button>
     </div>
 
     <div class="toolbar">
