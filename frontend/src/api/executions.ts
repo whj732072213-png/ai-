@@ -18,6 +18,8 @@ export interface ExecutionSummary {
   timeout_seconds?: number | null;
   /** P2-4：筛选范围内被安全跳过的失效用例数（历史行为 NULL） */
   skipped_stale?: number | null;
+  /** B2：筛选范围内存在未解决冲突被跳过的用例数 */
+  skipped_conflict?: number | null;
 }
 
 export interface ExecutionResult {
@@ -45,6 +47,7 @@ export interface ExecutionDetail {
     error_summary?: string;
     timeout_seconds?: number | null;
     skipped_stale?: number | null;
+    skipped_conflict?: number | null;
   };
   results: ExecutionResult[];
 }
@@ -80,6 +83,8 @@ export function createExecution(data: Record<string, unknown>) {
     timeout_seconds?: number | null;
     /** P2-4：失效用例跳过数 */
     skipped_stale?: number | null;
+    /** B2：冲突用例跳过数 */
+    skipped_conflict?: number | null;
   }>;
 }
 

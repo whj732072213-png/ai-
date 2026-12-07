@@ -14,6 +14,8 @@ export interface Requirement {
   locked: boolean;
   manual_edited: boolean;
   stale?: boolean;
+  stale_reason?: string | null;
+  stale_at?: string | null;
   superseded_by?: number | null;
   // B1 拆分子需求追溯：详情接口下发全部未软删子需求（含失效标记），字段做成可选以兼容后端未落地
   split_into?: SplitRequirementChild[];

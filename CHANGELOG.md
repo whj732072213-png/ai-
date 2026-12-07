@@ -4,6 +4,17 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-08 · B2 前端失效原因/时间 + 执行冲突跳过展示 + 用户手册 v1.9
+
+**新增**
+- `labels.ts`：`STALE_REASON_MAP`/`staleReasonLabel`（6 类失效原因中文映射，未知/NULL→「原因未记录」）。
+- 需求详情「已失效」标签按真实 `stale_reason` 显示 + 失效时间；`Requirement` 接口补 `stale_reason/stale_at`。
+- 执行中心 `skipped_conflict`：启动提示/完成摘要/详情三处披露「跳过失效 M 条、冲突 N 条」+ 详情「跳过」描述项。
+- 用户手册 v1.9：失效原因/时间可视化、执行冲突跳过，3 张真实浏览器截图（1440×900，隔离库副本 + 真实合并/执行操作）。
+
+**验证**
+- 前端 `npm run build` 通过；浏览器 E2E（Chrome CDP + 隔离库 8011）三场景 DOM 断言全过（0 JS 异常/0 console error/0 4xx5xx）；后端 pytest 750 基线不变。
+
 ## 2026-12-08 · 易用性术语规范 B2 后端阶段（失效/保护/冲突/恢复/审计闭环）
 
 **新增**

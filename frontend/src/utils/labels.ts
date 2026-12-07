@@ -25,6 +25,21 @@ export const REASONING_HINT: Record<string, string> = {
   unknown: "依据不足，AI 无法判断，需补充需求信息或驳回后重新分析",
 };
 
+/** B2 失效原因（stale_reason）→ 用户可读文案；未知/NULL 按 D4 用「原因未记录」，不推断。 */
+export const STALE_REASON_MAP: Record<string, string> = {
+  absent_in_reanalysis: "需求重分析中缺席",
+  rule_absent_on_reanalysis: "关联规则已移除",
+  not_regenerated: "本轮未再生成",
+  requirement_merged: "被合并",
+  requirement_split: "被拆分",
+  upstream_invalid: "上游失效",
+};
+
+export function staleReasonLabel(value: string | null | undefined): string {
+  if (!value) return "原因未记录";
+  return STALE_REASON_MAP[value] || "原因未记录";
+}
+
 export const SOURCE_MAP: Record<string, LabelSpec> = {
   rule: { label: "规则推导", type: "info" },
   schemathesis: { label: "接口模糊测试", type: "info" },

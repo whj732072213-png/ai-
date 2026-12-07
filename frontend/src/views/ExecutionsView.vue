@@ -69,6 +69,9 @@
           <el-descriptions-item label="状态">{{ executionStatusLabel(detail.execution.status) }}</el-descriptions-item>
           <el-descriptions-item label="通过">{{ detail.execution.passed }}</el-descriptions-item>
           <el-descriptions-item label="失败">{{ detail.execution.failed }}</el-descriptions-item>
+          <el-descriptions-item v-if="(detail.execution.skipped_stale ?? 0) > 0 || (detail.execution.skipped_conflict ?? 0) > 0" label="跳过" :span="3">
+            失效 {{ detail.execution.skipped_stale ?? 0 }} 条、冲突 {{ detail.execution.skipped_conflict ?? 0 }} 条（不参与执行）
+          </el-descriptions-item>
           <el-descriptions-item label="Allure 报告" :span="3">
             <code>{{ detail.execution.allure_dir || "无" }}</code>
             <div class="muted">本地执行 <code>allure serve 该目录</code> 可查看报告</div>
@@ -251,10 +254,7 @@ function pollExecution(executionId: number, serverTimeoutSeconds?: number | null
           ElMessage.error(execution.error_summary ? `执行失败：${execution.error_summary}` : "执行失败，请打开详情查看错误");
           return;
         }
-        const skipped = execution.skipped_stale ?? 0;
-        runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}${
-          skipped > 0 ? `（另有 ${skipped} 条失效用例已跳过）` : ""
-        }`;
+        runResult.value = `执行完成：共 ${execution.total} 条，通过 ${execution.passed}，失败 ${execution.failed}${skipNote(execution.skipped_stale, execution.skipped_conflict)}`;
         runResultType.value = execution.failed > 0 ? "warning" : "success";
         const row = executions.value.find((item) => item.id === executionId);
         if (row) {
@@ -284,6 +284,14 @@ function resultStatusLabel(status: string): string {
 }
 function resultStatusType(status: string): string {
   return resultStatusMap[status]?.type || "info";
+}
+
+/** B2：把失效/冲突跳过数拼成一段「（另有 N 条失效用例、M 条冲突用例已跳过）」说明。 */
+function skipNote(stale?: number | null, conflict?: number | null): string {
+  const parts: string[] = [];
+  if (stale) parts.push(`${stale} 条失效用例`);
+  if (conflict) parts.push(`${conflict} 条冲突用例`);
+  return parts.length ? `（另有 ${parts.join("、")}已跳过）` : "";
 }
 
 async function loadEnvironments() {
@@ -345,9 +353,10 @@ async function run() {
       // 无 approved 接口用例时后端仍会建一条空执行记录，前端不能提示“已开始”误导用户
       running.value = false;
       const skipped = result.skipped_stale ?? 0;
+      const conflict = result.skipped_conflict ?? 0;
       ElMessage.warning(
-        skipped > 0
-          ? `没有可执行的用例：${skipped} 条失效用例已安全跳过，请确认剩余用例已复核通过且未失效`
+        skipped > 0 || conflict > 0
+          ? `没有可执行的用例：${[skipped ? `${skipped} 条失效用例` : "", conflict ? `${conflict} 条冲突用例` : ""].filter(Boolean).join("、")}已安全跳过，请确认剩余用例已复核通过且无未解决冲突`
           : "没有可执行的用例：请先确认接口用例已复核通过，并在「环境管理」配置执行环境",
       );
       page.value = 1;
@@ -355,10 +364,12 @@ async function run() {
       return;
     }
     if (result.status === "running" && result.execution_id) {
-      // P2-4：启动提示披露失效用例跳过数，区分「未执行」与「执行失败」
+      // P2-4：启动提示披露失效/冲突用例跳过数，区分「未执行」与「执行失败」
       const skipped = result.skipped_stale ?? 0;
+      const conflict = result.skipped_conflict ?? 0;
+      const skipParts = [skipped ? `跳过失效 ${skipped} 条` : "", conflict ? `跳过冲突 ${conflict} 条` : ""].filter(Boolean).join("，");
       ElMessage.success(
-        `执行已开始（后台）：共 ${result.total} 条用例${skipped > 0 ? `，跳过失效 ${skipped} 条` : ""}`,
+        `执行已开始（后台）：共 ${result.total} 条用例${skipParts ? `，${skipParts}` : ""}`,
       );
       page.value = 1;
       await load();
@@ -369,10 +380,7 @@ async function run() {
     if (result.status === "failed") {
       ElMessage.error("执行失败，请打开详情查看错误");
     } else {
-      const skipped = result.skipped_stale ?? 0;
-      runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}${
-        skipped > 0 ? `（另有 ${skipped} 条失效用例已跳过）` : ""
-      }`;
+      runResult.value = `执行完成：共 ${result.total} 条，通过 ${result.passed ?? 0}，失败 ${result.failed ?? 0}${skipNote(result.skipped_stale, result.skipped_conflict)}`;
       runResultType.value = (result.failed ?? 0) > 0 ? "warning" : "success";
     }
     running.value = false;

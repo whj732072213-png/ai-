@@ -220,8 +220,11 @@
     <el-drawer v-model="detailVisible" title="需求详情" size="60%">
       <template v-if="detail">
         <div class="toolbar" style="margin-bottom: 8px">
-          <!-- B1 失效 tag 文案覆盖拆分场景 -->
-          <el-tag v-if="detail.requirement.stale" size="small" type="info">已失效（被拆分/合并/替换）</el-tag>
+          <!-- B2 失效原因/时间：写列后按真实 stale_reason 展示，未知用「原因未记录」 -->
+          <el-tag v-if="detail.requirement.stale" size="small" type="info">已失效 · {{ staleReasonLabel(detail.requirement.stale_reason) }}</el-tag>
+          <span v-if="detail.requirement.stale && detail.requirement.stale_at" style="font-size: 12px; color: #909399; margin-left: 6px">
+            失效时间 {{ formatStaleAt(detail.requirement.stale_at) }}
+          </span>
           <el-button
             v-if="detail.requirement.superseded_by"
             link
@@ -514,6 +517,7 @@ import {
   reviewTagType,
   ruleTypeLabel,
   sanitizeUserText,
+  staleReasonLabel,
 } from "@/utils/labels";
 import SampleReviewDialog from "@/components/SampleReviewDialog.vue";
 
@@ -1455,6 +1459,13 @@ function targetRequirementTitle(row: any): string {
   if (!targetId) return raw || "目标需求";
   const found = requirements.value.find((item) => item.id === targetId);
   return found ? `「${found.title}」` : `需求 #${targetId}`;
+}
+
+/** B2 失效时间：后端 datetime 序列化为 ISO 串，展示为「YYYY-MM-DD HH:mm」。 */
+function formatStaleAt(value: string | null | undefined): string {
+  if (!value) return "";
+  const raw = value.replace("T", " ").replace("Z", "");
+  return raw.length >= 16 ? raw.slice(0, 16) : raw;
 }
 
 async function openDetailById(requirementId: number) {
