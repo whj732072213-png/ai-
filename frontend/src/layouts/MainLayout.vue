@@ -1,7 +1,7 @@
 <template>
   <el-container class="layout">
     <el-aside width="220px" class="aside">
-      <div class="brand">AI 测试平台</div>
+      <div class="brand">AI 自动化测试平台</div>
       <el-menu router :default-active="$route.path" class="menu">
         <template v-for="group in groups" :key="group.name">
           <div class="menu-group-title">{{ group.name }}</div>
@@ -14,20 +14,27 @@
     <el-container>
       <el-header class="header">
         <span class="title">{{ $route.meta.title }}</span>
-        <span class="muted">个人本地工作台</span>
+        <div class="header-right">
+          <span class="muted">个人本地工作台</span>
+          <el-button text type="primary" @click="helpVisible = true">帮助与术语</el-button>
+        </div>
       </el-header>
       <el-main class="main">
         <router-view />
       </el-main>
     </el-container>
+    <HelpDrawer v-model="helpVisible" />
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { RouteRecordRaw } from "vue-router";
 
+import HelpDrawer from "@/components/HelpDrawer.vue";
 import { menuRoutes } from "@/router/routes";
+
+const helpVisible = ref(false);
 
 const GROUP_ORDER = ["概览", "测试设计", "测试执行", "配置"];
 
@@ -96,6 +103,15 @@ const groups = computed(() => {
   font-size: 16px;
   font-weight: 600;
   color: #303133;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.muted {
+  font-size: 13px;
+  color: #909399;
 }
 .main {
   padding: 0;
