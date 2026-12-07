@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import fingerprint
 from app.core import jobs as job_governance
+from app.core.audit import record as record_review
 from app.core.conflict import add_conflict
 from app.core.eta import estimate_eta
 from app.core.fingerprint import canonical as _canonical
@@ -197,6 +198,8 @@ def generate_and_store(
         else "skipped"
     )
     processed = 0
+    stale_ids: list[int] = []
+    conflict_ids: list[int] = []
     for api, points in plans:
         produced: set[str] = set()
         # 批次内去重：autoflush=False 下同批次刚插入的行查不到，同指纹多样例会重复入库
@@ -289,10 +292,12 @@ def generate_and_store(
             stats["to_conflict"] += protected_query.count()
         else:
             _now = datetime.utcnow()
-            stats["to_stale"] += stale_query.update(
-                {"stale": True, "stale_reason": STALE_REASON_NOT_REGENERATED, "stale_at": _now},
-                synchronize_session=False,
-            )
+            for pt in stale_query.all():
+                pt.stale = True
+                pt.stale_reason = STALE_REASON_NOT_REGENERATED
+                pt.stale_at = _now
+                stale_ids.append(pt.id)
+                stats["to_stale"] += 1
             for pt in protected_query.all():
                 _extra = dict(pt.extra or {})
                 pt.extra = {
@@ -304,12 +309,29 @@ def generate_and_store(
                         reason="接口契约变化后本轮未再生成",
                     ),
                 }
+                conflict_ids.append(pt.id)
                 stats["to_conflict"] += 1
         processed += 1
         if progress_cb is not None:
             progress_cb(processed, total_apis)
 
     if not dry_run:
+        # D10：接口点生成差异收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
+        if stale_ids or conflict_ids:
+            record_review(
+                db,
+                target_type="document",
+                target_id=document.id,
+                action="stale",
+                before={},
+                after={
+                    "reason": "not_regenerated",
+                    "stale_assets": {"points": stale_ids},
+                    "conflict_assets": {"points": conflict_ids},
+                },
+                reviewer="system",
+                reason="interface_point_generation_diff",
+            )
         batch.status = "completed"
         batch.finished_at = datetime.utcnow()
         db.commit()

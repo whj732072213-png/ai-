@@ -1508,6 +1508,7 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
         .all()
     )
     stale_point_ids: list[int] = []
+    conflict_point_ids: list[int] = []
     for point in points:
         if any((ref.get("rule_id") in rule_ids) for ref in (point.rule_refs or [])):
             if is_protected_obj(point):
@@ -1521,11 +1522,14 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
                         reason="关联规则版本收尾失效",
                     ),
                 }
+                conflict_point_ids.append(point.id)
             else:
                 point.stale = True
                 point.stale_reason = STALE_REASON_RULE_ABSENT
                 point.stale_at = _now
                 stale_point_ids.append(point.id)
+    stale_case_ids: list[int] = []
+    conflict_case_ids: list[int] = []
     if stale_point_ids:
         cases = (
             db.query(TestCase)
@@ -1547,10 +1551,35 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
                         reason="关联规则版本收尾失效",
                     ),
                 }
+                conflict_case_ids.append(case.id)
             elif case.stale is not True:
                 case.stale = True
                 case.stale_reason = STALE_REASON_RULE_ABSENT
                 case.stale_at = _now
+                stale_case_ids.append(case.id)
+    # D10：规则收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
+    record_review(
+        db,
+        target_type="requirement",
+        target_id=requirement_id,
+        action="stale",
+        before={},
+        after={
+            "reason": "rule_absent_on_reanalysis",
+            "stale_assets": {
+                "rules": rule_ids,
+                "points": stale_point_ids,
+                "cases": stale_case_ids,
+            },
+            "conflict_assets": {
+                "points": conflict_point_ids,
+                "cases": conflict_case_ids,
+            },
+        },
+        reviewer="system",
+        reason="rule_version_stale",
+    )
+
 
 
 def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
@@ -1559,21 +1588,23 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
     受保护资产（locked/manual_edited/approved/rejected）保持不动，与 merge/resplit 口径一致。
     """
     _now = datetime.utcnow()
-    staled_rules = (
+    stale_rules = (
         db.query(BusinessRule)
         .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
-        .update(
-            {"stale": True, "stale_reason": STALE_REASON_ABSENT, "stale_at": _now},
-            synchronize_session=False,
-        )
+        .all()
     )
+    staled_rule_ids = [rule.id for rule in stale_rules]
+    for rule in stale_rules:
+        rule.stale = True
+        rule.stale_reason = STALE_REASON_ABSENT
+        rule.stale_at = _now
     points = (
         db.query(TestPoint)
         .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
         .all()
     )
     staled_point_ids: list[int] = []
-    conflict_points = 0
+    conflict_point_ids: list[int] = []
     for point in points:
         if is_protected_obj(point):
             _extra = dict(point.extra or {})
@@ -1586,7 +1617,7 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
                     reason="上游需求缺席重分析",
                 ),
             }
-            conflict_points += 1
+            conflict_point_ids.append(point.id)
         else:
             point.stale = True
             point.stale_reason = STALE_REASON_ABSENT
@@ -1600,8 +1631,8 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
         )
         .all()
     )
-    staled_cases = 0
-    conflict_cases = 0
+    staled_case_ids: list[int] = []
+    conflict_case_ids: list[int] = []
     for case in cases:
         if is_protected_obj(case):
             _meta = dict(case.meta or {})
@@ -1614,18 +1645,23 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
                     reason="上游需求缺席重分析",
                 ),
             }
-            conflict_cases += 1
+            conflict_case_ids.append(case.id)
         elif case.stale is not True:
             case.stale = True
             case.stale_reason = STALE_REASON_ABSENT
             case.stale_at = _now
-            staled_cases += 1
+            staled_case_ids.append(case.id)
     return {
-        "rules": staled_rules,
+        "rules": len(staled_rule_ids),
         "points": len(staled_point_ids),
-        "cases": staled_cases,
-        "conflict_points": conflict_points,
-        "conflict_cases": conflict_cases,
+        "cases": len(staled_case_ids),
+        "conflict_points": len(conflict_point_ids),
+        "conflict_cases": len(conflict_case_ids),
+        "stale_rule_ids": staled_rule_ids,
+        "stale_point_ids": staled_point_ids,
+        "stale_case_ids": staled_case_ids,
+        "conflict_point_ids": conflict_point_ids,
+        "conflict_case_ids": conflict_case_ids,
     }
 
 
@@ -1646,6 +1682,13 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
     staled = 0
     protected_skipped = 0
     downstream = {"rules": 0, "points": 0, "cases": 0, "conflict_points": 0, "conflict_cases": 0}
+    stale_req_ids: list[int] = []
+    conflict_req_ids: list[int] = []
+    stale_rule_ids: list[int] = []
+    stale_point_ids: list[int] = []
+    stale_case_ids: list[int] = []
+    conflict_point_ids: list[int] = []
+    conflict_case_ids: list[int] = []
     for requirement in absent:
         if is_protected_obj(requirement):
             # B10：受保护需求缺席写冲突（不失效、不碰下游）
@@ -1660,17 +1703,49 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
                 ),
             }
             protected_skipped += 1
+            conflict_req_ids.append(requirement.id)
             continue
         requirement.stale = True
         requirement.stale_reason = STALE_REASON_ABSENT  # B19：写列，不再写 meta.stale_reason
         requirement.stale_at = datetime.utcnow()
         staled += 1
+        stale_req_ids.append(requirement.id)
         changed = _stale_requirement_downstream(db, requirement.id)
         downstream["rules"] += changed["rules"]
         downstream["points"] += changed["points"]
         downstream["cases"] += changed["cases"]
         downstream["conflict_points"] += changed["conflict_points"]
         downstream["conflict_cases"] += changed["conflict_cases"]
+        stale_rule_ids.extend(changed["stale_rule_ids"])
+        stale_point_ids.extend(changed["stale_point_ids"])
+        stale_case_ids.extend(changed["stale_case_ids"])
+        conflict_point_ids.extend(changed["conflict_point_ids"])
+        conflict_case_ids.extend(changed["conflict_case_ids"])
+    # D10：缺席收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
+    if stale_req_ids or conflict_req_ids:
+        record_review(
+            db,
+            target_type="document",
+            target_id=document.id,
+            action="stale",
+            before={},
+            after={
+                "reason": "absent_in_reanalysis",
+                "stale_assets": {
+                    "requirements": stale_req_ids,
+                    "rules": stale_rule_ids,
+                    "points": stale_point_ids,
+                    "cases": stale_case_ids,
+                },
+                "conflict_assets": {
+                    "requirements": conflict_req_ids,
+                    "points": conflict_point_ids,
+                    "cases": conflict_case_ids,
+                },
+            },
+            reviewer="system",
+            reason="document_reanalysis_absent",
+        )
     if staled:
         db.commit()
     return {

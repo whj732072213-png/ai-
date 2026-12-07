@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.casegen.generator import generate_for_point
 from app.core import jobs as job_governance
 from app.core import fingerprint
+from app.core.audit import record as record_review
 from app.core.conflict import add_conflict
 from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
@@ -176,6 +177,8 @@ def generate_cases_and_store(
     # P2-6：dry-run 批内去重——正式写入分支逐条 flush 后同指纹候选可被查询命中（计入 to_skip_same），
     # dry-run 不落库，必须以 (test_point_id, fingerprint) 在本批内去重，保证预览与正式统计口径一致
     batch_fps: set[tuple[int, str]] = set()
+    stale_ids: list[int] = []
+    conflict_ids: list[int] = []
     for point, rows in plans:
         if not rows:
             stats["skipped"] += 1
@@ -302,10 +305,12 @@ def generate_cases_and_store(
                 or_(TestCase.stale.is_(False), TestCase.stale.is_(None)),
             )
             _now = datetime.utcnow()
-            stats["to_stale"] += stale_query.update(
-                {"stale": True, "stale_reason": STALE_REASON_NOT_REGENERATED, "stale_at": _now},
-                synchronize_session=False,
-            )
+            for case in stale_query.all():
+                case.stale = True
+                case.stale_reason = STALE_REASON_NOT_REGENERATED
+                case.stale_at = _now
+                stale_ids.append(case.id)
+                stats["to_stale"] += 1
             for case in protected_query.all():
                 _meta = dict(case.meta or {})
                 case.meta = {
@@ -317,12 +322,29 @@ def generate_cases_and_store(
                         reason="接口契约变化后本轮未再生成",
                     ),
                 }
+                conflict_ids.append(case.id)
                 stats["to_conflict"] += 1
         processed += 1
         if progress_cb is not None:
             progress_cb(processed, total_points)
 
     if not dry_run:
+        # D10：用例生成差异收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
+        if stale_ids or conflict_ids:
+            record_review(
+                db,
+                target_type="document",
+                target_id=document.id,
+                action="stale",
+                before={},
+                after={
+                    "reason": "not_regenerated",
+                    "stale_assets": {"cases": stale_ids},
+                    "conflict_assets": {"cases": conflict_ids},
+                },
+                reviewer="system",
+                reason="case_generation_diff",
+            )
         db.commit()
     return stats
 

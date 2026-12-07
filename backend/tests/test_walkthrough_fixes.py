@@ -247,6 +247,21 @@ def test_absent_requirement_protected_skipped(monkeypatch):
     assert fresh.stale is False and fresh.title == "受保护需求", "受保护需求不被失效、不被覆盖"
 
 
+def test_absent_close_writes_action_level_audit(monkeypatch):
+    """D10：缺席收尾写动作级审计（action=stale，after 含 stale_assets 明细）。"""
+    from app.models import ReviewRecord
+
+    db = _session()
+    document = _ingest(db)
+    _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("旧需求一"), "支持新增部门": _req("旧需求二", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+    _analyze(db, monkeypatch, {"员工入职需要提交申请": _req("新需求"), "支持新增部门": _req("旧需求二", module="部门管理", quote="支持新增部门与调整部门负责人")}, document)
+
+    rec = db.query(ReviewRecord).filter(ReviewRecord.action == "stale", ReviewRecord.target_type == "document").first()
+    assert rec is not None, "缺席收尾必须写动作级审计"
+    assert (rec.after or {}).get("reason") == "absent_in_reanalysis"
+    assert "requirements" in (rec.after or {}).get("stale_assets", {})
+
+
 def test_absent_requirement_protected_writes_conflict(monkeypatch):
     """B10/R15：受保护需求缺席不失效，写 absent_in_reanalysis 冲突（v3.2 B10）。"""
     db = _session()
