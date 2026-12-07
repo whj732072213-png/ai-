@@ -8,7 +8,7 @@
       <el-select v-model="documentId" placeholder="选择文档" clearable style="width: 240px">
         <el-option v-for="item in documents" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
-      <el-select v-model="reviewStatus" placeholder="审核状态" clearable style="width: 140px">
+      <el-select v-model="reviewStatus" placeholder="复核状态" clearable style="width: 140px">
         <el-option label="草稿" value="draft" />
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
@@ -36,7 +36,7 @@
     </div>
     <div v-if="reviewStatus === 'needs_review'" class="toolbar" style="margin: 4px 0">
       <span class="muted">
-        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空复核状态查看全部。
       </span>
       <!-- 分层复核队列（复核报告 R2 拍板）：推断产出独立队列，与「信息不足」分开，避免全部混为阻塞 -->
       <el-radio-group v-model="reasoningFilter" size="small" @change="loadRequirements">
@@ -120,14 +120,14 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="100">
+      <el-table-column label="复核" width="100">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="下游" width="120">
         <template #header>
-          <el-tooltip content="下游资产计数；点击数量可跳转查看，生成不会改变需求的审核状态" placement="top">
+          <el-tooltip content="下游资产计数；点击数量可跳转查看，生成不会改变需求的复核状态" placement="top">
             <span>下游</span>
           </el-tooltip>
         </template>
@@ -260,12 +260,12 @@
           >
             驳回
           </el-button>
-          <!-- §2 重新开放并拆分：受保护（已审核/已驳回/人工编辑/锁定）且未失效的需求可显式重新开放拆分 -->
+          <!-- §2 重新开放并拆分：受保护（已复核/已驳回/人工编辑/锁定）且未失效的需求可显式重新开放拆分 -->
           <el-tooltip
             v-if="!detail.requirement.stale"
             :content="
               resplitProtected
-                ? '该需求已审核/人工编辑，重新开放拆分将使其失效并拆为子需求，需人工确认'
+                ? '该需求已复核/人工编辑，重新开放拆分将使其失效并拆为子需求，需人工确认'
                 : '基于原文块重新拆解该需求'
             "
             placement="top"
@@ -304,7 +304,7 @@
               <span>{{ reasoningLabel(detail.requirement.reasoning_type) }}</span>
             </el-tooltip>
           </el-descriptions-item>
-          <el-descriptions-item label="审核">{{ reviewLabel(detail.requirement.review_status) }}</el-descriptions-item>
+          <el-descriptions-item label="复核">{{ reviewLabel(detail.requirement.review_status) }}</el-descriptions-item>
           <el-descriptions-item label="下游测试点">{{ detail.requirement.testpoint_count ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="下游用例">{{ detail.requirement.case_count ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="锁定">{{ detail.requirement.locked ? "是（重新分析不覆盖）" : "否" }}</el-descriptions-item>
@@ -419,7 +419,7 @@
           </div>
           <!-- §2 重新开放拆分预览：补充受保护需求重新开放的后果说明 -->
           <div v-if="resplitReopen" class="muted" style="margin-top: 6px">
-            原需求已审核/人工编辑；确认后原需求与下游资产保留并标记失效，新子需求待复核，原审核记录保留。
+            原需求已复核/人工编辑；确认后原需求与下游资产保留并标记失效，新子需求待复核，原复核记录保留。
           </div>
         </el-alert>
         <el-table :data="resplitPreview.candidates || []" size="small" max-height="420">
@@ -457,7 +457,7 @@
       >
         <el-table-column prop="id" label="ID" width="64" />
         <el-table-column prop="title" label="子需求" min-width="220" show-overflow-tooltip />
-        <el-table-column label="审核状态" width="110">
+        <el-table-column label="复核状态" width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="reviewTagType(row.review_status)">{{ reviewLabel(row.review_status) }}</el-tag>
           </template>
@@ -677,7 +677,7 @@ async function ensureGenerationExpectation() {
   if (genExpectationShown) return;
   try {
     await ElMessageBox.confirm(
-      "AI 将调用大模型生成内容：无原文依据 / 推断的内容会被标记为「待复核」，需人工确认后才建议批量通过。生成结果不会自动改变需求审核状态。",
+      "AI 将调用大模型生成内容：无原文依据 / 推断的内容会被标记为「待复核」，需人工确认后才建议批量通过。生成结果不会自动改变需求复核状态。",
       "生成前说明",
       { type: "info", confirmButtonText: "继续生成", cancelButtonText: "取消" },
     );
@@ -733,7 +733,7 @@ async function generatePointsForRequirement(row: Requirement) {
     } else {
       ElMessage.success(`已生成测试点：新增 ${stats.inserted || 0}，更新 ${stats.updated || 0}`);
     }
-    // 生成只写下游测试点，需求审核状态不变；刷新列表让「下游：测试点 N」立即反映结果
+    // 生成只写下游测试点，需求复核状态不变；刷新列表让「下游：测试点 N」立即反映结果
     await loadRequirements();
     // B2 覆盖规划：生成前缺口清单的生成后对照（仍有未解决缺口时提示，不阻断）
     const plan = stats.coverage_plan || {};
@@ -807,7 +807,7 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
   if (result.status === "partial_succeeded") {
     ElMessage.warning(`批量生成部分完成：成功 ${succeeded}，降级（仅模板点）${degraded}，失败 ${failed}，跳过 ${skipped}——详见失败明细，可对降级项重新生成重试`);
   } else if (succeeded === 0 && skipped > 0) {
-    ElMessage.warning(`未生成任何测试点：成功 0，跳过 ${skipped}，失败 ${failed}（待复核需求需先审核通过）`);
+    ElMessage.warning(`未生成任何测试点：成功 0，跳过 ${skipped}，失败 ${failed}（待复核需求需先复核通过）`);
   } else if (failed > 0 || degraded > 0 || skipped > 0) {
     ElMessage.warning(`生成完成：成功 ${succeeded} 个需求，降级 ${degraded}，失败 ${failed}，跳过 ${skipped}`);
   } else {
@@ -829,7 +829,7 @@ async function handleBulkResult(result: Record<string, any>, ids: number[]) {
   }
   selection.value = [];
   if (succeeded > 0) {
-    // 生成只写下游测试点，需求审核状态不变；刷新列表让「下游：测试点 N」立即反映结果
+    // 生成只写下游测试点，需求复核状态不变；刷新列表让「下游：测试点 N」立即反映结果
     await loadRequirements();
     try {
       await ElMessageBox.confirm("测试点已生成，是否前往「测试点管理」查看？", "生成完成", {
@@ -856,7 +856,7 @@ async function bulkGeneratePoints() {
   const pendingSelected = selection.value.filter((item) => item.review_status === "needs_review");
   if (pendingSelected.length > 0) {
     ElMessage.warning(
-      `所选 ${pendingSelected.length} 个需求处于「待复核」，后端会跳过；请先审核通过后再生成测试点`,
+      `所选 ${pendingSelected.length} 个需求处于「待复核」，后端会跳过；请先复核通过后再生成测试点`,
     );
   }
   await ensureGenerationExpectation().catch(() => null);
@@ -1293,7 +1293,7 @@ async function review(row: Requirement, action: "approve" | "reject") {
   const label = action === "approve" ? "通过" : "驳回";
   const lockedNote = action === "approve" ? "通过后会被锁定，重新分析不会覆盖。" : "驳回后不会被重新生成覆盖。";
   try {
-    await ElMessageBox.confirm(`确认${label}需求 #${row.id}「${row.title}」？${lockedNote}`, `审核需求 #${row.id}`, {
+    await ElMessageBox.confirm(`确认${label}需求 #${row.id}「${row.title}」？${lockedNote}`, `复核需求 #${row.id}`, {
       type: action === "approve" ? "success" : "warning",
       confirmButtonText: `确认${label}`,
       cancelButtonText: "取消",
@@ -1335,7 +1335,7 @@ async function bulkReview(action: "approve" | "reject") {
       parts.push("通过后会被锁定，重新生成不再覆盖");
     }
     try {
-      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量审核确认", {
+      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量复核确认", {
         type: "warning",
         confirmButtonText: "确认",
         cancelButtonText: "取消",
@@ -1386,7 +1386,7 @@ async function remove(row: Requirement) {
   }
   const detail =
     `将删除需求「${row.title}」，同时整链软删除其测试点 ${affected.testpoints ?? 0} 条、用例 ${affected.cases ?? 0} 条` +
-    "（含已审核资产，行数据不物理删除）。确认？";
+    "（含已复核资产，行数据不物理删除）。确认？";
   try {
     await ElMessageBox.confirm(detail, "删除确认", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
   } catch {
@@ -1715,14 +1715,14 @@ const credibilitySummary = computed(() => {
   return { type: level.type, title, action: level.action };
 });
 
-/** docs/17 体验优化 D：详情快捷审核——通过并锁定 */
+/** docs/17 体验优化 D：详情快捷复核——通过并锁定 */
 async function quickReview(action: "approve" | "reject") {
   if (!detail.value) return;
   const id = detail.value.requirement.id;
   const label = action === "approve" ? "通过" : "驳回";
   const lockedNote = action === "approve" ? "通过后将锁定，重新分析不会覆盖该需求。" : "";
   try {
-    await ElMessageBox.confirm(`确认${label}该需求？${lockedNote}`, `审核需求 #${id}`, {
+    await ElMessageBox.confirm(`确认${label}该需求？${lockedNote}`, `复核需求 #${id}`, {
       type: action === "approve" ? "success" : "warning",
       confirmButtonText: `确认${label}`,
       cancelButtonText: "取消",
@@ -1735,7 +1735,7 @@ async function quickReview(action: "approve" | "reject") {
   await openNextPendingRequirement(id);
 }
 
-/** docs/17 体验优化 D：连续审核流——审完自动跳本页下一条待复核 */
+/** docs/17 体验优化 D：连续复核流——审完自动跳本页下一条待复核 */
 async function openNextPendingRequirement(currentId: number) {
   await loadRequirements();
   const next = requirements.value.find(

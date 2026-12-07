@@ -347,8 +347,8 @@ async function run() {
       const skipped = result.skipped_stale ?? 0;
       ElMessage.warning(
         skipped > 0
-          ? `没有可执行的用例：${skipped} 条失效用例已安全跳过，请确认剩余用例已审核通过且未失效`
-          : "没有可执行的用例：请先确认接口用例已审核通过，并在「环境管理」配置执行环境",
+          ? `没有可执行的用例：${skipped} 条失效用例已安全跳过，请确认剩余用例已复核通过且未失效`
+          : "没有可执行的用例：请先确认接口用例已复核通过，并在「环境管理」配置执行环境",
       );
       page.value = 1;
       await load();

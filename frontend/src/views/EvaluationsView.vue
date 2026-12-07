@@ -135,7 +135,7 @@
           </template>
         </el-table>
         <div class="muted" style="margin-top: 8px; line-height: 1.6">
-          金标数据集 = 人工审核通过用例的参考快照（保留证据、规则关联、断言）。创建后可在「创建评测任务」中以「金标数据集」为来源，
+          金标数据集 = 人工复核通过用例的参考快照（保留证据、规则关联、断言）。创建后可在「创建评测任务」中以「金标数据集」为来源，
           对后续重新生成的用例做逐样本对照（标题/步骤/预期/断言漂移检测），并可开启 LLM 评审。
         </div>
       </el-tab-pane>
@@ -405,7 +405,7 @@
             />
           </el-select>
           <div v-if="datasetRunOptions.length === 0" class="muted" style="width: 100%; line-height: 1.6">
-            暂无匹配当前项目与评测类型的金标数据集。可先在「测试用例管理」页把人工审核通过的用例导出为金标：手动选择用例创建数据集（另见使用说明 §8.2）。
+            暂无匹配当前项目与评测类型的金标数据集。可先在「测试用例管理」页把人工复核通过的用例导出为金标：手动选择用例创建数据集（另见使用说明 §8.2）。
           </div>
         </el-form-item>
         <el-form-item label="评测指标">
@@ -1217,7 +1217,7 @@ async function loadDatasetCases() {
   const page = await listTestcases({
     project_id: datasetForm.value.project_id,
     case_type: datasetForm.value.target_type === "api_testcase" ? "api" : "functional",
-    // P1-02：金标候选只展示已审核通过、未失效的用例（后端仍会强校验）
+    // P1-02：金标候选只展示已复核通过、未失效的用例（后端仍会强校验）
     status: "approved",
     stale: false,
     page: 1,

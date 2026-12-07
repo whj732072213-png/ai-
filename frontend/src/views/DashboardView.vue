@@ -242,7 +242,7 @@
           <template #header>
             <div class="panel-head">
               <span class="panel-title">最近操作</span>
-              <span class="panel-hint">审核审计</span>
+              <span class="panel-hint">操作与复核记录</span>
             </div>
           </template>
           <div v-if="recentActions.length > 0" class="timeline">
@@ -254,7 +254,7 @@
               </div>
             </div>
           </div>
-          <div v-else class="empty-text">暂无审核/编辑记录</div>
+          <div v-else class="empty-text">暂无复核/编辑记录</div>
         </el-card>
       </div>
     </div>
@@ -461,19 +461,19 @@ const nextActions = computed(() => {
     actions.push({ label: `处理 ${pendingClarifications.value} 条待澄清/质疑点`, route: "/requirements?project_id=0" });
   }
   if (pendingRequirements.value > 0) {
-    actions.push({ label: `审核 ${pendingRequirements.value} 条待复核需求`, route: "/requirements?review_status=needs_review&project_id=0" });
+    actions.push({ label: `复核 ${pendingRequirements.value} 条待复核需求`, route: "/requirements?review_status=needs_review&project_id=0" });
   }
   if (reqTotal.value > 0 && tpTotal.value === 0) {
     actions.push({ label: "为需求生成测试点", route: "/testpoints?project_id=0" });
   }
   if (pendingTestpoints.value > 0) {
-    actions.push({ label: `审核 ${pendingTestpoints.value} 条待复核测试点`, route: "/testpoints?review_status=needs_review&project_id=0" });
+    actions.push({ label: `复核 ${pendingTestpoints.value} 条待复核测试点`, route: "/testpoints?review_status=needs_review&project_id=0" });
   }
   if (tpTotal.value > 0 && caseTotal.value === 0) {
     actions.push({ label: "由测试点生成功能用例", route: "/testpoints?project_id=0" });
   }
   if (pendingTestcases.value > 0) {
-    actions.push({ label: `审核 ${pendingTestcases.value} 条待复核用例`, route: "/testcases?status=needs_review&project_id=0" });
+    actions.push({ label: `复核 ${pendingTestcases.value} 条待复核用例`, route: "/testcases?status=needs_review&project_id=0" });
   }
   if (approvedApiCases.value > 0 && executionTotal.value === 0) {
     actions.push({ label: "执行已通过的接口用例", route: "/executions" });

@@ -17,7 +17,7 @@
       >
         <el-option v-for="item in requirements" :key="item.id" :label="item.title" :value="item.id" />
       </el-select>
-      <el-select v-model="reviewStatus" placeholder="审核状态" clearable style="width: 140px">
+      <el-select v-model="reviewStatus" placeholder="复核状态" clearable style="width: 140px">
         <el-option label="草稿" value="draft" />
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
@@ -55,7 +55,7 @@
     </div>
     <div v-if="reviewStatus === 'needs_review'" class="toolbar" style="margin: 4px 0">
       <span class="muted">
-        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空复核状态查看全部。
       </span>
     </div>
 
@@ -78,7 +78,7 @@
       max-height="calc(100vh - 330px)"
       @selection-change="(rows: any[]) => (selection = rows)"
     >
-      <!-- B2 批量审核跳过失效：失效（stale）行不可勾选，批量通过/驳回不再误操作 -->
+      <!-- B2 批量复核跳过失效：失效（stale）行不可勾选，批量通过/驳回不再误操作 -->
       <el-table-column type="selection" width="40" :selectable="(row: TestPoint) => !row.stale" />
       <el-table-column prop="id" label="ID" width="64" />
       <el-table-column prop="title" label="测试点" min-width="190" show-overflow-tooltip>
@@ -105,7 +105,7 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="110">
+      <el-table-column label="复核" width="110">
         <template #default="{ row }">
           <el-tooltip
             :disabled="!row.review_reason"
@@ -193,7 +193,7 @@
             <el-option v-for="p in ['P0', 'P1', 'P2', 'P3']" :key="p" :label="p" :value="p" />
           </el-select>
         </el-form-item>
-        <el-form-item label="审核状态">
+        <el-form-item label="复核状态">
           <el-select v-model="editForm.review_status" style="width: 160px">
             <el-option label="草稿" value="draft" />
             <el-option label="待复核" value="needs_review" />
@@ -254,7 +254,7 @@
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="版本">v{{ detail.version ?? 1 }}</el-descriptions-item>
-          <el-descriptions-item label="审核状态">
+          <el-descriptions-item label="复核状态">
             <el-tag size="small" :type="reviewTagType(detail.review_status)">{{ reviewLabel(detail.review_status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="描述" :span="2">{{ detail.description || "-" }}</el-descriptions-item>
@@ -617,7 +617,7 @@ async function startCasePolling(jobId: number, query: Record<string, string | nu
   }, 2000);
 }
 
-/** docs/17 体验优化 D：详情快捷审核 + 连续审核流（审完自动跳本页下一条待复核） */
+/** docs/17 体验优化 D：详情快捷复核 + 连续复核流（审完自动跳本页下一条待复核） */
 async function quickReview(action: "approve" | "reject") {
   if (!detail.value) return;
   const id = detail.value.id;
@@ -625,7 +625,7 @@ async function quickReview(action: "approve" | "reject") {
   try {
     await ElMessageBox.confirm(
       `确认${label}该测试点？${action === "approve" ? "通过后将锁定，重新生成不会覆盖。" : "驳回后不会被重新生成覆盖。"}`,
-      `审核测试点 #${id}`,
+      `复核测试点 #${id}`,
       { type: action === "approve" ? "success" : "warning", confirmButtonText: `确认${label}`, cancelButtonText: "取消" },
     );
   } catch {
@@ -767,7 +767,7 @@ async function bulk(action: "approve" | "reject") {
       parts.push("通过后会被锁定，重新生成不再覆盖，请确认已人工核对");
     }
     try {
-      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量审核确认", {
+      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量复核确认", {
         type: "warning",
         confirmButtonText: "确认",
         cancelButtonText: "取消",
@@ -822,7 +822,7 @@ async function remove(row: TestPoint) {
   }
   const detail =
     `将删除测试点「${row.title}」，同时整链软删除其用例 ${affected.cases ?? 0} 条` +
-    "（含已审核资产，行数据不物理删除）。确认？";
+    "（含已复核资产，行数据不物理删除）。确认？";
   try {
     await ElMessageBox.confirm(detail, "删除确认", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
   } catch {

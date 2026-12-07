@@ -947,7 +947,7 @@ async function remove(row: DocumentItem) {
   }
   const detail =
     `将删除文档「${row.name}」，同时整链软删除其需求 ${affected.requirements ?? 0} 条、` +
-    `测试点 ${affected.testpoints ?? 0} 条、用例 ${affected.testcases ?? 0} 条（含已审核资产，行数据不物理删除）。确认？`;
+    `测试点 ${affected.testpoints ?? 0} 条、用例 ${affected.testcases ?? 0} 条（含已复核资产，行数据不物理删除）。确认？`;
   try {
     await ElMessageBox.confirm(detail, "删除确认", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
   } catch {

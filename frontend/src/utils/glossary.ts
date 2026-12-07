@@ -153,7 +153,7 @@ export const CONCEPTS: Record<string, Term> = {
   confidence: {
     key: "confidence",
     label: "可信度",
-    hint: "综合依据类型 / 审核状态 / 失效情况对 AI 产出的可靠性标记",
+    hint: "综合依据类型 / 复核状态 / 失效情况对 AI 产出的可靠性标记",
     action: "低可信度优先复核",
   },
   evidence: {
@@ -172,7 +172,7 @@ export const CONCEPTS: Record<string, Term> = {
     key: "locked",
     label: "已锁定",
     hint: "锁定后 AI 重新生成不会覆盖内容",
-    action: "人工修改/审核后自动锁定",
+    action: "人工修改/复核后自动锁定",
   },
   version: {
     key: "version",

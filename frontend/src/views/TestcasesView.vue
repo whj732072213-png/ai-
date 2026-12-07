@@ -13,7 +13,7 @@
       <el-select v-model="requirementId" placeholder="来源需求" clearable style="width: 200px">
         <el-option v-for="item in requirements" :key="item.id" :label="item.title" :value="item.id" />
       </el-select>
-      <el-select v-model="status" placeholder="审核状态" clearable style="width: 140px">
+      <el-select v-model="status" placeholder="复核状态" clearable style="width: 140px">
         <el-option label="草稿" value="draft" />
         <el-option label="待复核" value="needs_review" />
         <el-option label="已通过" value="approved" />
@@ -43,7 +43,7 @@
     </div>
     <div v-if="status === 'needs_review'" class="toolbar" style="margin: 4px 0">
       <span class="muted">
-        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空审核状态查看全部。
+        当前仅显示「待复核」——AI 标注需人工确认的条目优先处理；点「仅看待复核 ✓」或清空复核状态查看全部。
       </span>
     </div>
 
@@ -74,7 +74,7 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="审核" width="150">
+      <el-table-column label="复核" width="150">
         <template #default="{ row }">
           <el-tag size="small" :type="reviewTagType(row.status)">{{ reviewLabel(row.status) }}</el-tag>
           <!-- A7 列表「已锁定」标记：锁定后重新生成不会覆盖 -->
@@ -127,7 +127,7 @@
             </el-tooltip>
           </el-descriptions-item>
           <el-descriptions-item label="待复核原因">{{ reviewReasonLabel(detail.review_reason) }}</el-descriptions-item>
-          <el-descriptions-item label="审核状态">
+          <el-descriptions-item label="复核状态">
             <el-tag size="small" :type="reviewTagType(detail.status)">{{ reviewLabel(detail.status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="模块">{{ detail.module_name || "-" }}</el-descriptions-item>
@@ -253,7 +253,7 @@
         >
           {{ detail.status === "rejected" ? "已驳回" : "驳回" }}
         </el-button>
-        <span class="muted">修改用例内容会自动回到草稿并重新审核</span>
+        <span class="muted">修改用例内容会自动回到草稿并重新复核</span>
       </div>
     </el-drawer>
 
@@ -522,11 +522,11 @@ const savingEdit = ref(false);
 
 async function saveEdit() {
   if (savingEdit.value) return;
-  // A7 已通过用例编辑保存前提示：保存后回到草稿、锁定保留、需重新审核；取消则不保存
+  // A7 已通过用例编辑保存前提示：保存后回到草稿、锁定保留、需重新复核；取消则不保存
   if (detail.value?.status === "approved") {
     try {
       await ElMessageBox.confirm(
-        "该用例已通过审核：保存后将回到草稿，锁定保留，需重新审核。确认保存？",
+        "该用例已通过复核：保存后将回到草稿，锁定保留，需重新复核。确认保存？",
         "保存修改确认",
         { type: "warning", confirmButtonText: "继续保存", cancelButtonText: "取消" },
       );
@@ -566,13 +566,13 @@ async function saveEdit() {
 async function reviewDetail(action: "approve" | "reject") {
   if (!detail.value) return;
   const id = detail.value.id;
-  // A7 单条审核确认：通过/驳回的后果文案区分说明（行内无审核入口，仅详情抽屉两按钮适用）
+  // A7 单条复核确认：通过/驳回的后果文案区分说明（行内无复核入口，仅详情抽屉两按钮适用）
   try {
     await ElMessageBox.confirm(
       action === "approve"
         ? "通过将锁定该用例，重新生成不会覆盖。确认通过？"
         : "驳回不锁定，但该用例仍受保护（重新生成不会覆盖）。确认驳回？",
-      `审核用例 #${id}`,
+      `复核用例 #${id}`,
       {
         type: action === "approve" ? "success" : "warning",
         confirmButtonText: action === "approve" ? "确认通过" : "确认驳回",
@@ -587,7 +587,7 @@ async function reviewDetail(action: "approve" | "reject") {
     detail.value.status = action === "approve" ? "approved" : "rejected";
     ElMessage.success(action === "approve" ? "已通过" : "已驳回");
     await loadCases();
-    // docs/17 体验优化 D：连续审核流——审完自动跳本页下一条待复核
+    // docs/17 体验优化 D：连续复核流——审完自动跳本页下一条待复核
     const next = cases.value.find((item) => item.id !== id && item.status === "needs_review");
     if (next) {
       await openDetail(next);
@@ -621,7 +621,7 @@ async function bulk(action: "approve" | "reject") {
       parts.push("通过后会被锁定，重新生成不再覆盖，请确认已人工核对");
     }
     try {
-      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量审核确认", {
+      await ElMessageBox.confirm(`${parts.join("，")}。确认继续？`, "批量复核确认", {
         type: "warning",
         confirmButtonText: "确认",
         cancelButtonText: "取消",
@@ -701,7 +701,7 @@ async function exportExcel() {
   }
   try {
     await ElMessageBox.confirm(
-      `审核状态：已通过。当前筛选条件：${scopeParts.join("；")}。始终排除已失效与已删除用例，失效数量将在结果中提示。确认导出？`,
+      `复核状态：已通过。当前筛选条件：${scopeParts.join("；")}。始终排除已失效与已删除用例，失效数量将在结果中提示。确认导出？`,
       "导出范围确认",
       { type: "info", confirmButtonText: "导出", cancelButtonText: "取消" },
     );
