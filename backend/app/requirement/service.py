@@ -41,7 +41,7 @@ from app.requirement.chunker import (
 )
 from app.core.conflict import add_conflict
 from app.core.protection import is_protected_obj
-from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_MERGED, STALE_REASON_UPSTREAM
+from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_MERGED, STALE_REASON_RULE_ABSENT, STALE_REASON_SPLIT, STALE_REASON_UPSTREAM
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
 
@@ -1139,31 +1139,75 @@ def _locate_requirement_chunk(document: Document, version: DocumentVersion, quot
 
 def _stale_downstream_for_split(db: Session, requirement_id: int) -> dict:
     """拆分为多条子需求时原需求下游资产整体失效（不搬资产、不物理删），供子需求重新生成。"""
+    _now = datetime.utcnow()
     staled_rules = (
         db.query(BusinessRule)
         .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False))
-        .update({"stale": True}, synchronize_session=False)
+        .update(
+            {"stale": True, "stale_reason": STALE_REASON_UPSTREAM, "stale_at": _now},
+            synchronize_session=False,
+        )
     )
     points = (
         db.query(TestPoint)
         .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
         .all()
     )
-    point_ids = [point.id for point in points]
+    point_ids: list[int] = []
+    conflict_points = 0
     for point in points:
-        point.stale = True
-    staled_cases = 0
-    if point_ids:
-        staled_cases = (
-            db.query(TestCase)
-            .filter(
-                TestCase.test_point_id.in_(point_ids),
-                TestCase.deleted_at.is_(None),
-                TestCase.stale.is_(False),
-            )
-            .update({"stale": True}, synchronize_session=False)
+        if is_protected_obj(point):
+            _extra = dict(point.extra or {})
+            point.extra = {
+                **_extra,
+                "conflicts": add_conflict(
+                    _extra.get("conflicts"),
+                    asset_type="test_point", asset_id=point.id,
+                    source_type="requirement_split", source_id=requirement_id,
+                    reason=f"上游需求拆分为子需求 #{requirement_id}",
+                ),
+            }
+            conflict_points += 1
+        else:
+            point.stale = True
+            point.stale_reason = STALE_REASON_UPSTREAM
+            point.stale_at = _now
+            point_ids.append(point.id)
+    cases = (
+        db.query(TestCase)
+        .filter(
+            TestCase.test_point_id.in_([p.id for p in points]),
+            TestCase.deleted_at.is_(None),
         )
-    return {"rules": staled_rules, "testpoints": len(point_ids), "cases": staled_cases}
+        .all()
+    )
+    staled_cases = 0
+    conflict_cases = 0
+    for case in cases:
+        if is_protected_obj(case):
+            _meta = dict(case.meta or {})
+            case.meta = {
+                **_meta,
+                "conflicts": add_conflict(
+                    _meta.get("conflicts"),
+                    asset_type="test_case", asset_id=case.id,
+                    source_type="requirement_split", source_id=requirement_id,
+                    reason=f"上游需求拆分为子需求 #{requirement_id}",
+                ),
+            }
+            conflict_cases += 1
+        elif case.stale is not True:
+            case.stale = True
+            case.stale_reason = STALE_REASON_UPSTREAM
+            case.stale_at = _now
+            staled_cases += 1
+    return {
+        "rules": staled_rules,
+        "testpoints": len(point_ids),
+        "cases": staled_cases,
+        "conflict_points": conflict_points,
+        "conflict_cases": conflict_cases,
+    }
 
 
 def _resplit_candidate_brief(item, chunk) -> dict:
@@ -1441,6 +1485,7 @@ def run_resplit_job(job_id: int, requirement_id: int, note: str = "", reopen: bo
 
 
 def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None:
+    _now = datetime.utcnow()
     stale_rules = (
         db.query(BusinessRule)
         .filter(
@@ -1453,6 +1498,8 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
     rule_ids = [rule.id for rule in stale_rules]
     for rule in stale_rules:
         rule.stale = True
+        rule.stale_reason = STALE_REASON_RULE_ABSENT
+        rule.stale_at = _now
     if not rule_ids:
         return
     points = (
@@ -1460,18 +1507,50 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
         .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
         .all()
     )
-    stale_point_ids = [
-        point.id
-        for point in points
-        if any((ref.get("rule_id") in rule_ids) for ref in (point.rule_refs or []))
-    ]
+    stale_point_ids: list[int] = []
     for point in points:
-        if point.id in stale_point_ids:
-            point.stale = True
+        if any((ref.get("rule_id") in rule_ids) for ref in (point.rule_refs or [])):
+            if is_protected_obj(point):
+                _extra = dict(point.extra or {})
+                point.extra = {
+                    **_extra,
+                    "conflicts": add_conflict(
+                        _extra.get("conflicts"),
+                        asset_type="test_point", asset_id=point.id,
+                        source_type="rule_absent_on_reanalysis", source_id=point.id,
+                        reason="关联规则版本收尾失效",
+                    ),
+                }
+            else:
+                point.stale = True
+                point.stale_reason = STALE_REASON_RULE_ABSENT
+                point.stale_at = _now
+                stale_point_ids.append(point.id)
     if stale_point_ids:
-        db.query(TestCase).filter(
-            TestCase.test_point_id.in_(stale_point_ids), TestCase.deleted_at.is_(None)
-        ).update({TestCase.stale: True}, synchronize_session=False)
+        cases = (
+            db.query(TestCase)
+            .filter(
+                TestCase.test_point_id.in_(stale_point_ids),
+                TestCase.deleted_at.is_(None),
+            )
+            .all()
+        )
+        for case in cases:
+            if is_protected_obj(case):
+                _meta = dict(case.meta or {})
+                case.meta = {
+                    **_meta,
+                    "conflicts": add_conflict(
+                        _meta.get("conflicts"),
+                        asset_type="test_case", asset_id=case.id,
+                        source_type="rule_absent_on_reanalysis", source_id=case.test_point_id,
+                        reason="关联规则版本收尾失效",
+                    ),
+                }
+            elif case.stale is not True:
+                case.stale = True
+                case.stale_reason = STALE_REASON_RULE_ABSENT
+                case.stale_at = _now
 
 
 def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
