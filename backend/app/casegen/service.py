@@ -115,6 +115,10 @@ def generate_cases_and_store(
     db.commit()
 
     total_points = len(points)
+    # P2-1 补充（复核轮）：首个用例点 LLM 调用前先发布 planned=0/total_points，
+    # 页面立刻显示「规划中 0/N」而不是 0/0 空窗。
+    if plan_progress_cb is not None:
+        plan_progress_cb(0, total_points)
     # P2-1：规划阶段（LLM 调用）逐点汇报进度，避免慢 LLM 期间 0/0 空窗
     plans = []
     llm_errors: list[str] = []

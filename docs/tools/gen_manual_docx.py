@@ -118,7 +118,7 @@ P("", size=8)
 p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 r = p.add_run("把「测试设计」的人工作业，改造成可追溯、可评测的 AI 流水线"); r.italic = True; r.font.size = Pt(12); r.font.color.rgb = GRAY
 P("", size=20)
-for line in ("版本：v1.3 · 2026-12-06", "适用系统：单机版（macOS/Linux，服务固定绑定 127.0.0.1）", "技术基线：FastAPI + Vue3 + SQLite · pytest 672 全绿 · 迁移 0021"):
+for line in ("版本：v1.3 · 2026-12-06", "适用系统：单机版（macOS/Linux，服务固定绑定 127.0.0.1）", "技术基线：FastAPI + Vue3 + SQLite · pytest 676 全绿 · 迁移 0021"):
     p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = p.add_run(line); r.font.size = Pt(10.5); r.font.color.rgb = GRAY
 doc.add_page_break()

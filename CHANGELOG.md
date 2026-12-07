@@ -4,6 +4,20 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · 验收反馈修复：取消竞态 / 0-0 进度 / 429 双提示 / 金标证据回退（pytest 676 passed）
+
+**修复**
+- 执行取消终态竞态（P1）：worker 终态改为 `_finalize_if_running` 条件 UPDATE（`WHERE status='running'`）；取消端点先提交 cancelled 再 killpg；超时/启动失败/子进程失败/完成/线程异常路径统一条件更新——已取消的执行不会被 `failed/subprocess_failed/-15` 覆盖。
+- 慢 LLM 首个响应前进度 0/0：testpoint/casegen 在首个 LLM 调用前发布 `planned=0/total`；前端规划文案区分「等待模型响应」与「已完成 n/N」。
+- 并发 429 双重提示：`ExecutionsView.run()` catch 检查拦截器已提示标记，不再叠加泛化「执行失败」。
+
+**修改**
+- 金标精简包：规则级证据生产库为 0 行（旧资产），构建器回退需求级引文并新增「证据级」列；30/30 规则证据已填（全部需求级回退，标注说明注明规则级证据待重新分析补齐）。
+
+**测试**：新增 `tests/test_execution_cancel_race.py`（4 例，含完整取消竞态复现）；更新 2 处进度断言。全量 **676 passed, 1 warning**；前端 build 通过。
+
+---
+
 ## 2026-12-07 · 全系统验收阶段性验证（无业务代码变更）
 
 **验证**

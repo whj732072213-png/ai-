@@ -330,7 +330,7 @@ def test_point_generation_plan_progress_cb(monkeypatch):
     total = len(document.specs)
     assert total >= 1
     assert calls, "规划阶段必须产生进度回调"
-    assert calls[0] == ("plan", 1, total)
+    assert calls[0] == ("plan", 0, total), "首个 LLM 调用前必须先发布 planned=0/total（0/0 空窗修复）"
     assert ("plan", total, total) in calls
     assert calls[-1] == ("gen", total, total)
 
@@ -348,7 +348,7 @@ def test_case_generation_plan_progress_cb(monkeypatch):
     casegen_service.generate_cases_and_store(
         db, document, use_llm=False, plan_progress_cb=lambda done, total: calls.append(("plan", done, total))
     )
-    assert calls and calls[0] == ("plan", 1, 1)
+    assert calls and calls[0] == ("plan", 0, 1), "首个 LLM 调用前必须先发布 planned=0/total"
 
 
 # ================================================================ P2-6

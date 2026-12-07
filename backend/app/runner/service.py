@@ -132,6 +132,24 @@ def _prepare_execution(
     return execution, skipped_stale
 
 
+def _finalize_if_running(db: Session, execution_id: int, **fields) -> bool:
+    """原子条件终态更新：仅当执行仍为 running 时写入。
+
+    取消端点与 worker 收敛存在竞争：worker 在 communicate 返回后先查一次状态，
+    但取消提交可能发生在这之后。用单条条件 UPDATE（WHERE status='running'）兜底，
+    确保已提交的 cancelled 不会被 failed/completed 覆盖（复核轮 P1 取消竞态）。
+    """
+    updates = dict(fields)
+    updates.setdefault("finished_at", datetime.utcnow())
+    updated = (
+        db.query(Execution)
+        .filter(Execution.id == execution_id, Execution.status == "running")
+        .update(updates, synchronize_session=False)
+    )
+    db.commit()
+    return bool(updated)
+
+
 def _run_subprocess_and_finalize(db: Session, execution: Execution, case_timeout: float | None = None) -> int | None:
     """执行 pytest 子进程并收敛 Execution 状态（completed/failed）。
 
@@ -139,13 +157,12 @@ def _run_subprocess_and_finalize(db: Session, execution: Execution, case_timeout
     - 子进程以进程组启动并登记注册表，取消时 killpg 终止整个 pytest 进程树；
     - 超时/子进程异常收敛为 failed，并落 error_code/return_code/error_summary
       （摘要=stdout/stderr 尾部，先脱敏再截断 2000 字符，不存完整输出）；
-    - 已取消的执行不再被本函数覆盖状态。
+    - 终态一律 `_finalize_if_running` 条件更新：已取消的执行不会被本函数覆盖。
     返回子进程 returncode（未跑子进程/超时/异常时返回 None）。
     """
+    execution_id = execution.id
     if not (execution.case_ids or []):
-        execution.status = "completed"
-        execution.finished_at = datetime.utcnow()
-        db.commit()
+        _finalize_if_running(db, execution_id, status="completed")
         return None
 
     allure_dir = str((BACKEND_ROOT / settings.allure_results_dir / f"exec-{execution.id}").resolve())
@@ -169,7 +186,7 @@ def _run_subprocess_and_finalize(db: Session, execution: Execution, case_timeout
             start_new_session=True,  # 独立进程组：取消时 killpg 覆盖 pytest 及其子进程
         )
         with _EXECUTION_LOCK:
-            _EXECUTION_PROCESSES[execution.id] = process
+            _EXECUTION_PROCESSES[execution_id] = process
         try:
             stdout, stderr = process.communicate(timeout=_execution_timeout(len(execution.case_ids or []), case_timeout))
         except subprocess.TimeoutExpired:
@@ -179,56 +196,56 @@ def _run_subprocess_and_finalize(db: Session, execution: Execution, case_timeout
             except Exception:  # noqa: BLE001 第二次收割失败不阻塞状态收敛
                 pass
             db.rollback()
-            execution = db.get(Execution, execution.id)
-            if execution is not None and execution.status == "running":
-                execution.status = "failed"
-                execution.error_code = "timeout"
-                execution.error_summary = scrub_execution_output(
+            _finalize_if_running(
+                db,
+                execution_id,
+                status="failed",
+                error_code="timeout",
+                error_summary=scrub_execution_output(
                     db, f"执行超时（动态上限 {_execution_timeout(len(execution.case_ids or []), case_timeout)}s）",
-                    execution_id=execution.id,
-                )
-                execution.finished_at = datetime.utcnow()
-                db.commit()
+                    execution_id=execution_id,
+                ),
+            )
             return None
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        execution = db.get(Execution, execution.id)
-        if execution is not None and execution.status == "running":
-            execution.status = "failed"
-            execution.error_code = "start_failed"
-            execution.error_summary = scrub_execution_output(db, f"子进程启动失败：{exc}", execution_id=execution.id)
-            execution.finished_at = datetime.utcnow()
-            db.commit()
+        _finalize_if_running(
+            db,
+            execution_id,
+            status="failed",
+            error_code="start_failed",
+            error_summary=scrub_execution_output(db, f"子进程启动失败：{exc}", execution_id=execution_id),
+        )
         return None
     finally:
         with _EXECUTION_LOCK:
-            _EXECUTION_PROCESSES.pop(execution.id, None)
+            _EXECUTION_PROCESSES.pop(execution_id, None)
 
-    # 已取消：取消端点已置状态并终止进程组，不再覆盖
+    # 已取消：取消端点已置状态并终止进程组，不再覆盖（条件更新兜底竞争窗口）
     db.rollback()
-    execution = db.get(Execution, execution.id)
-    if execution is None or execution.status != "running":
-        return process.returncode
-
-    results = db.query(ExecutionResult).filter(ExecutionResult.execution_id == execution.id).all()
+    results = db.query(ExecutionResult).filter(ExecutionResult.execution_id == execution_id).all()
     passed = sum(1 for result in results if result.status == "passed")
     # 非 0 退出且结果行数不足（收集错误/import 失败等）视为失败，避免「完成但数字对不上」
     if process.returncode != 0 and len(results) < len(execution.case_ids or []):
-        execution.status = "failed"
-        execution.error_code = "subprocess_failed"
-        execution.return_code = process.returncode
-        execution.error_summary = scrub_execution_output(db, "\n".join((stderr or "", stdout or ""))[-4000:], execution_id=execution.id)
-        execution.passed = passed
-        execution.failed = len(results) - passed
-        execution.finished_at = datetime.utcnow()
-        db.commit()
+        _finalize_if_running(
+            db,
+            execution_id,
+            status="failed",
+            error_code="subprocess_failed",
+            return_code=process.returncode,
+            error_summary=scrub_execution_output(db, "\n".join((stderr or "", stdout or ""))[-4000:], execution_id=execution_id),
+            passed=passed,
+            failed=len(results) - passed,
+        )
         return process.returncode
-    execution.status = "completed"
-    execution.passed = passed
-    execution.failed = len(results) - passed
-    execution.finished_at = datetime.utcnow()
-    execution.allure_dir = allure_dir
-    db.commit()
+    _finalize_if_running(
+        db,
+        execution_id,
+        status="completed",
+        passed=passed,
+        failed=len(results) - passed,
+        allure_dir=allure_dir,
+    )
     return process.returncode
 
 
@@ -265,23 +282,37 @@ def execution_alive(execution_id: int) -> bool:
 def cancel_execution(db: Session, execution_id: int) -> dict:
     """docs/plans/24 C1：批次取消——终止 pytest 进程组（进程仍存活时）。
 
-    已结束的执行不可取消；取消后状态置 cancelled（含 error_code=acancelled），
+    已结束的执行不可取消；取消后状态置 cancelled（含 error_code=cancelled），
     后台线程收敛时不得覆盖该状态。
+    P1 竞态修复：先提交 cancelled（条件更新，仅 running 行），再 killpg——
+    这样 worker 在 killpg 等待期间完成的终态条件更新必然竞态失败，不会覆盖取消。
     """
     execution = db.get(Execution, execution_id)
     if execution is None:
         return {"cancelled": False, "error": "execution not found"}
     if execution.status != "running":
         return {"cancelled": False, "error": f"执行已结束（{execution.status}），无需取消"}
+    # 先落库 cancelled（仅对 running 行生效），再终止进程组
+    updated = (
+        db.query(Execution)
+        .filter(Execution.id == execution_id, Execution.status == "running")
+        .update(
+            {
+                "status": "cancelled",
+                "error_code": "cancelled",
+                "error_summary": "用户取消执行",
+                "finished_at": datetime.utcnow(),
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    if not updated:
+        return {"cancelled": False, "error": "执行状态已变化（可能已结束），无需取消"}
     with _EXECUTION_LOCK:
         process = _EXECUTION_PROCESSES.get(execution_id)
     if process is not None and process.poll() is None:
         _kill_process_group(process)
-    execution.status = "cancelled"
-    execution.error_code = "cancelled"
-    execution.error_summary = "用户取消执行"
-    execution.finished_at = datetime.utcnow()
-    db.commit()
     return {"cancelled": True, "execution_id": execution_id, "status": "cancelled"}
 
 
@@ -385,13 +416,13 @@ def run_execution_background(execution_id: int, session_factory=None, case_timeo
         _run_subprocess_and_finalize(db, execution, case_timeout=case_timeout)
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        execution = db.get(Execution, execution_id)
-        if execution is not None and execution.status == "running":
-            execution.status = "failed"
-            execution.error_code = "worker_crashed"
-            execution.error_summary = scrub_execution_output(db, f"执行线程异常：{exc}", execution_id=execution_id)
-            execution.finished_at = datetime.utcnow()
-            db.commit()
+        _finalize_if_running(
+            db,
+            execution_id,
+            status="failed",
+            error_code="worker_crashed",
+            error_summary=scrub_execution_output(db, f"执行线程异常：{exc}", execution_id=execution_id),
+        )
     finally:
         db.close()
         with _EXECUTION_LOCK:

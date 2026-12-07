@@ -145,7 +145,7 @@
               <template v-if="genJobsByDoc.get(row.id)?.stage === 'planning'">
                 {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }} · {{
                   genJobsByDoc.get(row.id)?.stageLabel || "规划中"
-                }}（{{ genJobsByDoc.get(row.id)?.done ?? 0 }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} 个接口）· 已用时
+                }}{{ (genJobsByDoc.get(row.id)?.done ?? 0) === 0 ? "（等待模型响应）" : `（已完成 ${genJobsByDoc.get(row.id)?.done ?? 0}/${genJobsByDoc.get(row.id)?.total ?? 0} 个接口）` }} · 已用时
                 {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }}
               </template>
               <template v-else>

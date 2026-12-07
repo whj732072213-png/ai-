@@ -169,6 +169,10 @@ def generate_and_store(
     llm_errors: list[str] = []
     plans = []
     total_apis = len(apis)
+    # P2-1 补充（复核轮）：首个接口的 LLM 调用可能长达数秒到数分钟，必须在此之前
+    # 先发布 planned=0/total_apis，页面立刻显示「规划中 0/N」而不是 0/0 空窗。
+    if plan_progress_cb is not None:
+        plan_progress_cb(0, total_apis)
     planned = 0
     for api in apis:
         points, llm_status = collect_points(api, spec_dict, use_schemathesis=allow_fuzz, use_llm=use_llm)

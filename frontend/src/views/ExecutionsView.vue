@@ -384,9 +384,10 @@ async function run() {
         await openDetail(row);
       }
     }
-  } catch {
+  } catch (error: any) {
     running.value = false;
-    ElMessage.error("执行失败，请查看后端日志");
+    // 拦截器已提示具体错误（如 429 并发上限）；仅在未提示时兜底，避免双重泛化提示
+    if (!error?.__apiMessageShown) ElMessage.error("执行失败，请查看后端日志");
   }
 }
 

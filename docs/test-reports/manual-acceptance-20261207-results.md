@@ -61,3 +61,16 @@ HTTP 拦截器已经显示服务端的并发上限说明，`ExecutionsView.run()
 ## 本轮清理与隔离说明
 
 验证服务使用 `.tmp/e2e-stage1/stage1.db`、本地 mock LLM 和慢接口目标；生产 8000 只读检查。已停止本轮 8011、9778、9779、9988 临时服务，并清理本轮生成的 `backend/storage/allure-results/exec-2..exec-7` 测试产物。没有提交业务代码改动。
+
+---
+
+## 修复状态（2026-12-07 复核后 · 已提交）
+
+| 问题 | 处理 | 证据 |
+|---|---|---|
+| P1 取消执行终态竞态 | ✅ 已修复：终态一律 `_finalize_if_running` 条件 UPDATE（`WHERE status='running'`）；取消端点改为**先提交 cancelled 再 killpg**；worker 异常/超时/完成路径同口径 | `backend/app/runner/service.py`；新增 `tests/test_execution_cancel_race.py`（4 例，含「worker 收敛期间取消提交」完整竞态复现）；全量 676 passed |
+| P2 慢 LLM 首次返回前 0/0 | ✅ 已修复：testpoint/casegen 在首个 LLM 调用前先发布 `planned=0/total`；前端规划文案区分「等待模型响应」与「已完成 n/N」 | `testpoint/service.py`、`casegen/service.py`、`DocumentsView.vue`；`test_walkthrough_fixes.py` 断言更新 |
+| P2 并发 429 被重复提示 | ✅ 已修复：`ExecutionsView.run()` catch 检查拦截器 `__apiMessageShown` 标记，仅在未提示时兜底 | `ExecutionsView.vue` |
+| P2 金标规则证据 0/30 | ✅ 已修复：生产库规则级证据确实为 0 行（旧资产），子集构建器回退「需求级引文」并新增「证据级」列标注来源；30/30 已填（全部需求级回退），标注说明注明规则级证据需重新分析补齐 | `docs/tools/build_golden_subset.py` → `backend/storage/pilot/golden-v1-subset.xlsx`（重新生成） |
+
+**其他处置**：执行并发默认保持 1（与你的建议一致，配置项 `ATP_EXECUTION_MAX_CONCURRENCY`）；金标角色与 mock/真实 Key 双路径验收建议均按你的意见执行；本轮修复需重启 8000 后在生产生效（本轮未重启，等你确认）。

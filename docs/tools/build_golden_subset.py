@@ -114,6 +114,23 @@ def main():
     rule_ids = [i["id"] for i in rule_pick]
     for row in q(con, f"SELECT target_id, quote FROM evidence WHERE target_type='business_rule' AND target_id IN ({','.join('?'*len(rule_ids))})", rule_ids):
         rule_evidence[row["target_id"]].append(row["quote"])
+    # 旧资产兼容：生产库规则级证据当前为 0 行（规则证据机制上线前的存量），
+    # 回退到所属需求的需求级证据引文，供人工确认规则时参考（标注说明中已注明来源）。
+    req_evidence = defaultdict(list)
+    rule_req_ids = list(dict.fromkeys(i["requirement_id"] for i in rule_pick))
+    for row in q(
+        con,
+        f"SELECT target_id, quote FROM evidence WHERE target_type='requirement' AND target_id IN ({','.join('?' * len(rule_req_ids))})",
+        rule_req_ids,
+    ):
+        req_evidence[row["target_id"]].append(row["quote"])
+
+    def rule_evidence_payload(rule) -> tuple[str, str]:
+        if rule_evidence.get(rule["id"]):
+            return " | ".join(rule_evidence[rule["id"]][:2])[:200], "规则级"
+        if req_evidence.get(rule["requirement_id"]):
+            return " | ".join(req_evidence[rule["requirement_id"]][:2])[:200], "需求级回退"
+        return "", "无（待人工补）"
 
     doc_names = {row["id"]: row["name"] for row in q(con, "SELECT id, name FROM document")}
     rule_req_ids = list(dict.fromkeys(i["requirement_id"] for i in rule_pick))
@@ -129,6 +146,7 @@ def main():
     readme.append(["金标人工标注精简包（100 条 · 上限 1 人日）"])
     readme.append(["流程", "AI 预标注（本表已填列）→ 业务负责人确认（关键项/真伪/正确性）→ 测试人员复核测试口径（应有场景/可判定）→ 争议项第二人仲裁"])
     readme.append(["类别与数量", "①关键冲突/歧义确认 40 条（2min/条 = 80min）｜②信息不足需求 30 条（3min/条 = 90min）｜③关键规则+应有测试场景 30 条（5min/条 = 150min）"])
+    readme.append(["证据说明", "旧资产规则级证据为空（生产库当前 0 行），③ 的「证据引文」已回退为所属需求的需求级引文（列「证据级」标注规则级/需求级回退/待人工补）；规则级证据需重新分析补齐，按用户要求不批量重分析历史资产。"])
     readme.append(["预计耗时", "合计 320 分钟（约 5.3 小时）+ 争议仲裁/收尾缓冲约 2.5 小时 ≈ 7.8 小时 ≤ 8 小时上限"])
     readme.append(["口径", "golden-prestudy.xlsx 仅作候选池，本表为最终标注范围；未人工确认的预标注不计入金标；争议项由第二人仲裁后定稿；超过 8h 先收缩到「①冲突/歧义 + ②信息不足」共 70 条"])
     readme.append(["需求召回金标来源", "②信息不足 sheet 的 30 条需求 + ③规则 sheet 的 30 条所属需求（规则行已带需求标题）"])
@@ -160,10 +178,10 @@ def main():
 
     s3 = wb.create_sheet("3-关键规则与测试场景")
     fill(s3,
-         ["规则ID", "需求ID", "需求标题", "规则名", "规则描述(AI预标注)", "证据引文(AI预标注)", "人工:是否关键规则(是/否/争议)", "人工:规则是否正确(是/否/需改)", "人工:应有测试场景(正/反/边界/状态/权限/幂等)", "人工:备注", "仲裁:备注"],
+         ["规则ID", "需求ID", "需求标题", "规则名", "规则描述(AI预标注)", "证据引文(AI预标注)", "证据级", "人工:是否关键规则(是/否/争议)", "人工:规则是否正确(是/否/需改)", "人工:应有测试场景(正/反/边界/状态/权限/幂等)", "人工:备注", "仲裁:备注"],
          [[i["id"], i["requirement_id"], req_titles.get(i["requirement_id"], "")[:40], i["name"] or "",
-           (i["description"] or "")[:200], " | ".join(rule_evidence.get(i["id"], [])[:2])[:200], "", "", "", "", ""] for i in rule_pick],
-         widths=[8, 8, 30, 24, 40, 40, 16, 16, 30, 22, 22])
+           (i["description"] or "")[:200], rule_evidence_payload(i)[0], rule_evidence_payload(i)[1], "", "", "", "", ""] for i in rule_pick],
+         widths=[8, 8, 30, 24, 40, 40, 12, 16, 16, 30, 22, 22])
 
     wb.save(OUT)
     con.close()
