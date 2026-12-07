@@ -4,6 +4,23 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · 方案 29 阶段 2–4：自动评测 / 每周抽样 / 评审校准门禁 / 缺陷回灌（pytest 686 passed）
+
+**新增**
+- 自动评测：需求分析（analyze_document 收尾）与需求测试点生成（单条/批量 finalize）完成后自动跑对应链硬检查；幂等（同 job 只建一次），失败静默不拖垮主任务。
+- 每周抽样：`GET /evaluations/sampling-plan`（确定性随机 2+风险 2+盲区 1，需求/测试点链）+ `POST /evaluations/sampling`（物化抽样任务，幂等）；评测中心新增「抽样与回归」页签（一键抽检 + 实测耗时）。
+- 评审器校准门禁：`GET /evaluations/judge-calibration`；抽样人工结论 <20 条时 LLM 评审仅作筛查（`status=uncalibrated`），不进入汇总。
+- 缺陷回灌：迁移 **0023** `regression_constraint` 表；`GET/POST /evaluations/regressions`、`PATCH .../{id}`、`POST .../check`；分析完成自动重跑命中检查（只提示不改资产）。
+- 报告新增 `judge_calibration` 与 `regression_summary`；前端「抽样与回归」页签与报告块。
+
+**测试**
+- 新增 `tests/test_evaluation_low_cost.py`（6 例：自动评测幂等、测试点自动评测、抽样计划与任务、校准门禁、回灌命中、分析 hook 端到端）；全量 **686 passed, 1 warning**；前端 build 通过；迁移 0023 副本往返验证。
+
+**兼容性**
+- 仅加性变更（新表/新端点/新列/新页签）；既有评测任务与资产行为不变。
+
+---
+
 ## 2026-12-07 · 方案 29 阶段 1：评测对象通用化（pytest 680 passed）
 
 **新增**

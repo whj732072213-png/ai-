@@ -546,6 +546,19 @@ def run_requirement_testpoint_job(job_id: int, requirement_id: int) -> None:
         stats = result
         finalize_requirement_testpoint_job(job, stats)
         db.commit()
+        # docs/plans/29 阶段 2：自动评测（测试点链硬检查），失败不影响主任务
+        try:
+            from app.evaluation import service as evaluation_service
+
+            requirement = db.get(Requirement, requirement_id)
+            evaluation_service.auto_evaluate_testpoint_chain(
+                db,
+                project_id=requirement.project_id if requirement is not None else None,
+                requirement_id=requirement_id,
+                job_id=job_id,
+            )
+        except Exception:  # noqa: BLE001
+            db.rollback()
     except job_governance.JobCancelled:
         db.rollback()
         job_governance.mark_cancelled(db, job_id)

@@ -108,3 +108,51 @@ export function listEvaluationDatasets(params?: Record<string, unknown>) {
 export function getEvaluationDataset(id: number) {
   return http.get(`/evaluations/datasets/${id}`) as unknown as Promise<EvaluationDataset & { samples: Record<string, any>[] }>;
 }
+
+// ---------------- docs/plans/29 阶段 2/3/4：抽样、评审校准、缺陷回灌 ----------------
+
+export function getSamplingPlan(projectId: number, week?: string) {
+  return http.get("/evaluations/sampling-plan", { params: { project_id: projectId, week } }) as unknown as Promise<{
+    week: string;
+    items: Record<string, any>[];
+    counts: Record<string, number>;
+    note: string;
+  }>;
+}
+
+export function createSamplingRun(data: { project_id: number; week?: string }) {
+  return http.post("/evaluations/sampling", data) as unknown as Promise<EvaluationRunSummary>;
+}
+
+export function getJudgeCalibration() {
+  return http.get("/evaluations/judge-calibration") as unknown as Promise<{
+    reviewed: number;
+    target: number;
+    calibrated: boolean;
+    counts: Record<string, number>;
+    note: string;
+  }>;
+}
+
+export function listRegressions(projectId?: number) {
+  return http.get("/evaluations/regressions", { params: { project_id: projectId } }) as unknown as Promise<{
+    items: Record<string, any>[];
+  }>;
+}
+
+export function createRegression(data: Record<string, unknown>) {
+  return http.post("/evaluations/regressions", data) as unknown as Promise<Record<string, any>>;
+}
+
+export function patchRegression(id: number, status: string) {
+  return http.patch(`/evaluations/regressions/${id}`, { status }) as unknown as Promise<Record<string, any>>;
+}
+
+export function checkRegressions(projectId?: number) {
+  return http.post("/evaluations/regressions/check", {}, { params: { project_id: projectId } }) as unknown as Promise<{
+    checked: number;
+    passed: number;
+    failed: number;
+    skipped: number;
+  }>;
+}

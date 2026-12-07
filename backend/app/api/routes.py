@@ -18,7 +18,14 @@ from app.casegen import service as casegen_service
 from app.casegen.exporter import export_pytest
 from app.casegen.service import generate_cases_and_store
 from app.evaluation import service as evaluation_service
-from app.evaluation.schemas import EvaluationDatasetIn, EvaluationReviewIn, EvaluationRunIn
+from app.evaluation.schemas import (
+    EvaluationDatasetIn,
+    EvaluationReviewIn,
+    EvaluationRunIn,
+    EvaluationSamplingIn,
+    RegressionIn,
+    RegressionPatchIn,
+)
 from app.core import jobs as job_governance
 from app.core import settings_store
 from app.core.audit import record as record_review
@@ -821,7 +828,60 @@ def evaluation_run_report(run_id: int, db: Session = Depends(get_db)):
         for issue in row.issue_codes or []:
             issue_distribution[issue] = issue_distribution.get(issue, 0) + 1
     brief["issue_distribution"] = issue_distribution
+    brief["judge_calibration"] = evaluation_service.judge_calibration_status(db)
+    brief["regression_summary"] = evaluation_service.regression_summary(db, project_id=run.project_id)
     return brief
+
+
+# ---------------- docs/plans/29 阶段 2/3/4：抽样、评审校准、缺陷回灌 ----------------
+
+
+@router.get("/evaluations/sampling-plan")
+def evaluation_sampling_plan(project_id: int, week: str | None = None, db: Session = Depends(get_db)):
+    if db.get(Project, project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return evaluation_service.build_sampling_plan(db, project_id, week=week)
+
+
+@router.post("/evaluations/sampling")
+def create_evaluation_sampling(payload: EvaluationSamplingIn, db: Session = Depends(get_db)):
+    if db.get(Project, payload.project_id) is None:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    run, error = evaluation_service.create_sampling_run(db, payload.project_id, week=payload.week)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return _evaluation_run_brief(run)
+
+
+@router.get("/evaluations/judge-calibration")
+def evaluation_judge_calibration(db: Session = Depends(get_db)):
+    return evaluation_service.judge_calibration_status(db)
+
+
+@router.get("/evaluations/regressions")
+def list_regressions(project_id: int | None = None, db: Session = Depends(get_db)):
+    return {"items": evaluation_service.list_regressions(db, project_id=project_id)}
+
+
+@router.post("/evaluations/regressions")
+def create_regression(payload: RegressionIn, db: Session = Depends(get_db)):
+    row, error = evaluation_service.create_regression(db, payload)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return row
+
+
+@router.patch("/evaluations/regressions/{constraint_id}")
+def patch_regression(constraint_id: int, payload: RegressionPatchIn, db: Session = Depends(get_db)):
+    row = evaluation_service.set_regression_status(db, constraint_id, payload.status)
+    if row is None:
+        raise HTTPException(status_code=404, detail="回归约束不存在")
+    return row
+
+
+@router.post("/evaluations/regressions/check")
+def check_regressions(project_id: int | None = None, db: Session = Depends(get_db)):
+    return evaluation_service.check_regressions(db, project_id=project_id)
 
 
 @router.get("/evaluations/runs/{run_id}/samples")
@@ -2822,6 +2882,18 @@ def _run_bulk_testpoint_generation(job_id: int, ids: list[int]) -> None:
         }
         job.finished_at = datetime.utcnow()
         db.commit()
+        # docs/plans/29 阶段 2：为每个成功需求自动跑测试点链硬检查（失败不影响主任务）
+        try:
+            from app.evaluation import service as evaluation_service
+
+            for rid in ids:
+                requirement = db.get(Requirement, rid)
+                if requirement is not None:
+                    evaluation_service.auto_evaluate_testpoint_chain(
+                        db, project_id=requirement.project_id, requirement_id=rid, job_id=job_id
+                    )
+        except Exception:  # noqa: BLE001
+            db.rollback()
     except job_governance.JobCancelled:
         db.rollback()
         job_governance.mark_cancelled(db, job_id)
@@ -2900,6 +2972,20 @@ def generate_requirement_testpoints_bulk(payload: BulkGeneratePointsIn, db: Sess
             db.rollback()
             results.append({"requirement_id": rid, "status": "error", "message": str(exc)[:300]})
             failed += 1
+
+    # docs/plans/29 阶段 2：同步批量路径同样自动跑测试点链硬检查（每次调用独立标记，不做幂等复用）
+    try:
+        from app.evaluation import service as evaluation_service
+
+        sync_marker = -int(datetime.utcnow().timestamp() * 1000)
+        for rid in ids:
+            requirement = db.get(Requirement, rid)
+            if requirement is not None:
+                evaluation_service.auto_evaluate_testpoint_chain(
+                    db, project_id=requirement.project_id, requirement_id=rid, job_id=sync_marker
+                )
+    except Exception:  # noqa: BLE001
+        db.rollback()
 
     if failed == 0:
         job.status = "succeeded"

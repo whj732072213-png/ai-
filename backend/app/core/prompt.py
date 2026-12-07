@@ -275,6 +275,24 @@ def evaluation_judge_prompt(target_text: str, reference_text: str) -> tuple[str,
     )
 
 
+EVALUATION_JUDGE_ASSET_SYSTEM = (
+    "你是一名资深需求/测试专家。对给定的单条需求或测试点快照做质量筛查："
+    "是否存在无依据内容、关键遗漏、歧义误判、不可测试/不可判定、重复或无价值、追溯错误。"
+    "你的结论只作为人工复核建议，不自动批准或阻断任何资产。"
+    "每条 finding 必须给出 quote：**逐字摘自**目标快照原文的片段作为依据，"
+    "严禁改写、拼接或臆造；找不到原文依据的问题不要输出。"
+    "宁缺毋滥：没有实质问题就返回空 findings。"
+    '严格输出 JSON：{"findings": [{"issue": str, "severity": "high|medium|low", "quote": str}]}。'
+)
+
+EVALUATION_JUDGE_ASSET_USER = "目标快照：\n{target}\n\n请输出筛查结论，只输出 JSON。"
+
+
+def evaluation_judge_asset_prompt(chain: str, target_text: str) -> tuple[str, str]:
+    """docs/plans/29 阶段 3：需求/测试点链评审器（输出带逐字引用的问题线索）。"""
+    return EVALUATION_JUDGE_ASSET_SYSTEM, EVALUATION_JUDGE_ASSET_USER.format(target=target_text)
+
+
 def document_ambiguity_review_prompt(summary: str) -> tuple[str, str]:
     return DOCUMENT_AMBIGUITY_REVIEW_SYSTEM, DOCUMENT_AMBIGUITY_REVIEW_USER.format(summary=summary)
 

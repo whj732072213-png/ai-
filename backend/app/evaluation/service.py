@@ -6,6 +6,7 @@ docs/plans/17 阶段三：功能/API 用例均可评测、快照保留证据/规
 """
 
 import json
+import random
 import re
 import threading
 from datetime import datetime, timedelta
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.cache import sha256
 from app.core.db import SessionLocal
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
-from app.core.prompt import evaluation_judge_prompt
+from app.core.prompt import evaluation_judge_asset_prompt, evaluation_judge_prompt
 from app.evaluation import metrics
 from app.evaluation.schemas import (
     API_METRICS,
@@ -36,6 +37,7 @@ from app.models import (
     EvaluationSampleResult,
     Evidence,
     Project,
+    RegressionConstraint,
     Requirement,
     TestCase,
     TestPoint,
@@ -431,6 +433,9 @@ def _judge_sample(snapshot: dict, reference: dict | None) -> dict:
 
 def _execute_samples(db: Session, run: EvaluationRun) -> None:
     # docs/plans/29 阶段 1：需求/测试点链走独立指标集（LLM 评审与金标对照阶段 3/4 接入）
+    if run.target_type == "mixed":
+        _execute_mixed_samples(db, run)
+        return
     if run.target_type in ("requirement", "testpoint"):
         _execute_asset_samples(db, run)
         return
@@ -643,6 +648,520 @@ def _execute_asset_samples(db: Session, run: EvaluationRun) -> None:
     run.status = "completed"
     run.finished_at = datetime.utcnow()
     db.commit()
+
+
+# ================================================================ docs/plans/29 阶段 2：自动评测与抽样
+
+AUTO_REQUIREMENT_METRICS = {"structure": True, "evidence_traceable": True, "state_consistency": True, "duplicate": True}
+AUTO_TESTPOINT_METRICS = {"structure": True, "association": True, "expected_verifiable": True, "duplicate": True}
+
+JUDGE_CALIBRATION_TARGET = 20
+
+
+def _iso_week_key(now: datetime | None = None) -> str:
+    current = now or datetime.utcnow()
+    year, week, _ = current.isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def auto_evaluate_requirement_chain(
+    db: Session, *, project_id: int | None, document_id: int | None, job_id: int
+) -> EvaluationRun | None:
+    """需求分析完成后自动跑需求链硬检查（幂等：同 job 只建一次；失败静默不拖垮主任务）。"""
+    if not project_id or not document_id:
+        return None
+    return _auto_evaluate(db, project_id=project_id, target_type="requirement", job_id=job_id,
+                          document_id=document_id, requirement_id=None)
+
+
+def auto_evaluate_testpoint_chain(
+    db: Session, *, project_id: int | None, requirement_id: int | None, job_id: int
+) -> EvaluationRun | None:
+    """需求测试点生成完成后自动跑测试点链硬检查（幂等）。"""
+    if not project_id or not requirement_id:
+        return None
+    return _auto_evaluate(db, project_id=project_id, target_type="testpoint", job_id=job_id,
+                          document_id=None, requirement_id=requirement_id)
+
+
+def _auto_evaluate(db, *, project_id, target_type, job_id, document_id, requirement_id) -> EvaluationRun | None:
+    marker = f"auto:job:{job_id}:{target_type}:{document_id or requirement_id}"
+    existing = (
+        db.query(EvaluationRun)
+        .filter(EvaluationRun.source_type == "auto", EvaluationRun.source_ref == marker)
+        .first()
+    )
+    if existing is not None:
+        return existing
+    try:
+        if target_type == "requirement":
+            requirements = (
+                db.query(Requirement)
+                .filter(
+                    Requirement.document_id == document_id,
+                    Requirement.deleted_at.is_(None),
+                    Requirement.stale.is_(False),
+                )
+                .order_by(Requirement.id)
+                .limit(500)
+                .all()
+            )
+            snapshots = [_requirement_snapshot(db, item) for item in requirements]
+            metrics_config = AUTO_REQUIREMENT_METRICS
+            label = "需求"
+        else:
+            points = (
+                db.query(TestPoint)
+                .filter(
+                    TestPoint.requirement_id == requirement_id,
+                    TestPoint.deleted_at.is_(None),
+                    TestPoint.stale.is_(False),
+                )
+                .order_by(TestPoint.id)
+                .limit(500)
+                .all()
+            )
+            snapshots = [_testpoint_snapshot(db, item) for item in points]
+            metrics_config = AUTO_TESTPOINT_METRICS
+            label = "测试点"
+        if not snapshots:
+            return None
+        run = EvaluationRun(
+            project_id=project_id,
+            name=f"自动{label}检查-{datetime.utcnow().isoformat(timespec='seconds')}",
+            target_type=target_type,
+            source_type="auto",
+            source_ref=marker,
+            status="pending",
+            config_snapshot={"metrics": dict(metrics_config), "judge": {"enabled": False}, "auto_job_id": job_id},
+            target_snapshot=snapshots,
+            total_samples=len(snapshots),
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        _execute_asset_samples(db, run)
+        return run
+    except Exception:  # noqa: BLE001 自动评测失败不得影响主任务
+        db.rollback()
+        return None
+
+
+def build_sampling_plan(db: Session, project_id: int, week: str | None = None) -> dict:
+    """docs/plans/29 阶段 2：每周抽样计划（确定性：同周同项目同结果；惰性计算，无调度器）。
+
+    默认 5 份：随机 2（新生成且非待复核）+ 风险 2（待复核/失效候选）+ 盲区 1（随机需求，先看原文）。
+    当前覆盖需求链与测试点链；用例链标注本周期样本不足，不伪造。
+    """
+    week_key = week or _iso_week_key()
+    rng = random.Random(int(sha256(f"{project_id}:{week_key}")[:8], 16))
+    window_start = datetime.utcnow() - timedelta(days=7)
+    requirements = (
+        db.query(Requirement)
+        .filter(
+            Requirement.project_id == project_id,
+            Requirement.deleted_at.is_(None),
+            Requirement.stale.is_(False),
+            Requirement.created_at >= window_start,
+        )
+        .order_by(Requirement.id.desc())
+        .limit(200)
+        .all()
+    )
+    points = (
+        db.query(TestPoint)
+        .filter(
+            TestPoint.project_id == project_id,
+            TestPoint.deleted_at.is_(None),
+            TestPoint.stale.is_(False),
+            TestPoint.created_at >= window_start,
+        )
+        .order_by(TestPoint.id.desc())
+        .limit(200)
+        .all()
+    )
+    random_pool = [("requirement", item) for item in requirements if item.review_status == "draft"]
+    random_pool += [("testpoint", item) for item in points if item.review_status == "draft"]
+    risk_pool = [("requirement", item) for item in requirements if item.review_status == "needs_review"]
+    risk_pool += [("testpoint", item) for item in points if item.review_status == "needs_review"]
+    blind_pool = [item for item in requirements if item.document_id is not None]
+
+    items: list[dict] = []
+
+    def pick(pool, count):
+        if not pool:
+            return
+        chosen = rng.sample(pool, min(count, len(pool)))
+        for chain, item in chosen:
+            snapshot = _requirement_snapshot(db, item) if chain == "requirement" else _testpoint_snapshot(db, item)
+            snapshot["chain"] = chain
+            snapshot["sample_kind"] = "random" if pool is random_pool else "risk"
+            items.append(snapshot)
+            pool.remove((chain, item))
+
+    pick(random_pool, 2)
+    pick(risk_pool, 2)
+    if blind_pool:
+        blind_item = rng.choice(blind_pool)
+        snapshot = _requirement_snapshot(db, blind_item)
+        snapshot["chain"] = "requirement"
+        snapshot["sample_kind"] = "blind"
+        snapshot["blind"] = True
+        items.append(snapshot)
+    return {
+        "week": week_key,
+        "items": items,
+        "counts": {
+            "random": sum(1 for item in items if item.get("sample_kind") == "random"),
+            "risk": sum(1 for item in items if item.get("sample_kind") == "risk"),
+            "blind": sum(1 for item in items if item.get("sample_kind") == "blind"),
+            "testcase": 0,
+        },
+        "note": "当前抽样覆盖需求链与测试点链；用例链本周期样本不足（不伪造样本）。",
+    }
+
+
+def create_sampling_run(db: Session, project_id: int, week: str | None = None) -> tuple[EvaluationRun | None, str | None]:
+    plan = build_sampling_plan(db, project_id, week=week)
+    week_key = plan["week"]
+    marker = f"sampling:{week_key}"
+    existing = (
+        db.query(EvaluationRun)
+        .filter(EvaluationRun.source_type == "sampling", EvaluationRun.source_ref == marker)
+        .first()
+    )
+    if existing is not None:
+        return existing, None
+    if not plan["items"]:
+        return None, "本周暂无可抽样产出（近 7 天无新需求/测试点），可稍后再试"
+    run = EvaluationRun(
+        project_id=project_id,
+        name=f"每周抽样复核-{week_key}",
+        target_type="mixed",
+        source_type="sampling",
+        source_ref=marker,
+        status="pending",
+        config_snapshot={
+            "metrics": {"structure": True, "evidence_traceable": True, "state_consistency": True,
+                        "association": True, "expected_verifiable": True, "duplicate": True},
+            "judge": {"enabled": True},
+        },
+        target_snapshot=plan["items"],
+        total_samples=len(plan["items"]),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    _execute_mixed_samples(db, run)
+    return run, None
+
+
+def _execute_mixed_samples(db: Session, run: EvaluationRun) -> None:
+    """混合链抽样任务：按样本 chain 分派确定性硬检查 + 限定用途 LLM 评审。"""
+    snapshots = list(run.target_snapshot or [])
+    config = run.config_snapshot or {}
+    enabled = config.get("metrics") or {}
+    judge_enabled = bool((config.get("judge") or {}).get("enabled"))
+    calibration = judge_calibration_status(db)
+
+    valid_requirement_ids = {
+        r.id
+        for r in db.query(Requirement)
+        .filter(Requirement.project_id == run.project_id, Requirement.deleted_at.is_(None))
+        .all()
+    }
+    rule_ids_by_req: dict[int, set[int]] = {}
+    for rule in db.query(BusinessRule).filter(BusinessRule.stale.is_(False)).all():
+        rule_ids_by_req.setdefault(rule.requirement_id, set()).add(rule.id)
+    doc_texts = {
+        doc.id: doc.raw or ""
+        for doc in db.query(Document).filter(Document.project_id == run.project_id).all()
+    }
+    dup_groups = metrics.metric_requirement_duplicate([s for s in snapshots if s.get("chain") == "requirement"])["groups"]
+    dup_requirement_ids = {
+        group["sample_index"] for group in metrics.metric_requirement_duplicate(
+            [s for s in snapshots if s.get("chain") == "requirement"]
+        )["groups"]
+    }
+    tp_groups = metrics.metric_testpoint_duplicate([s for s in snapshots if s.get("chain") == "testpoint"])["groups"]
+    dup_testpoint_indexes = {group["sample_index"] for group in tp_groups}
+
+    for index, snapshot in enumerate(snapshots):
+        chain = snapshot.get("chain") or "requirement"
+        rule_results: dict = {}
+        issue_codes: list[str] = []
+        if chain == "requirement":
+            rule_results["structure"] = metrics.metric_requirement_structure(snapshot)
+            rule_results["evidence_traceable"] = metrics.metric_requirement_evidence(snapshot, doc_texts)
+            rule_results["state_consistency"] = metrics.metric_requirement_state(snapshot)
+            rule_results["duplicate_candidate"] = snapshot.get("requirement_id") in {
+                item.get("requirement_id") for item in snapshots
+            } and index in dup_requirement_ids
+            if rule_results["duplicate_candidate"]:
+                issue_codes.append("duplicate_candidate")
+        else:
+            rule_results["structure"] = metrics.metric_testpoint_structure(snapshot)
+            rule_results["association"] = metrics.metric_testpoint_association(
+                snapshot, valid_requirement_ids, rule_ids_by_req
+            )
+            rule_results["expected_verifiable"] = metrics.metric_testpoint_expected(snapshot)
+            rule_results["duplicate_candidate"] = index in dup_testpoint_indexes
+            if rule_results["duplicate_candidate"]:
+                issue_codes.append("duplicate_candidate")
+        for item in rule_results.values():
+            if isinstance(item, dict) and item.get("issues"):
+                issue_codes.extend(item["issues"])
+        status = metrics.overall_status(
+            [item for item in rule_results.values() if isinstance(item, dict) and "status" in item]
+        )
+        judge_results = None
+        if judge_enabled:
+            judge_results = _judge_asset_sample(snapshot, chain, calibrated=calibration["calibrated"])
+        db.add(
+            EvaluationSampleResult(
+                run_id=run.id,
+                target_ref=(
+                    f"{chain}:{snapshot.get('requirement_id') if chain == 'requirement' else snapshot.get('test_point_id')}"
+                ),
+                target_snapshot=snapshot,
+                rule_results=rule_results,
+                judge_results=judge_results,
+                overall_status=status,
+                issue_codes=sorted(set(issue_codes)),
+            )
+        )
+        run.completed_samples = index + 1
+        if status == "failed":
+            run.failed_samples = (run.failed_samples or 0) + 1
+        elif status == "skipped":
+            run.skipped_samples = (run.skipped_samples or 0) + 1
+        db.commit()
+
+    results = db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run.id).all()
+    payloads = [{**(item.rule_results or {})} for item in results]
+    produced_codes = sorted(
+        {code for payload in payloads for code in payload.keys() if isinstance(payload.get(code), dict)}
+    )
+    run.metric_summary = _metric_summary(payloads, len(snapshots), produced_codes)
+    run.status = "completed"
+    run.finished_at = datetime.utcnow()
+    db.commit()
+
+
+# ================================================================ docs/plans/29 阶段 3：LLM 评审校准
+
+def judge_calibration_status(db: Session) -> dict:
+    """校准门禁：抽样任务上的人工复核结论覆盖度。≥20 条才认为评审器可用。"""
+    rows = (
+        db.query(EvaluationSampleResult)
+        .join(EvaluationRun, EvaluationRun.id == EvaluationSampleResult.run_id)
+        .filter(
+            EvaluationRun.source_type == "sampling",
+            EvaluationSampleResult.human_review_status.isnot(None),
+        )
+        .all()
+    )
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.human_review_status] = counts.get(row.human_review_status, 0) + 1
+    reviewed = len(rows)
+    return {
+        "reviewed": reviewed,
+        "target": JUDGE_CALIBRATION_TARGET,
+        "calibrated": reviewed >= JUDGE_CALIBRATION_TARGET,
+        "counts": counts,
+        "note": (
+            "评审器已校准，可进入汇总"
+            if reviewed >= JUDGE_CALIBRATION_TARGET
+            else f"校准样本 {reviewed}/{JUDGE_CALIBRATION_TARGET}，评审结果仅作筛查、不进入汇总"
+        ),
+    }
+
+
+def _judge_asset_sample(snapshot: dict, chain: str, *, calibrated: bool) -> dict:
+    """需求/测试点链 LLM 评审：带逐字引用校验；未校准只标记筛查。"""
+    if not calibrated:
+        return {"status": "uncalibrated", "findings": [], "note": "评审器未校准，结果仅作筛查、不进入汇总"}
+    target_text = json.dumps(snapshot, ensure_ascii=False)
+    system, user = evaluation_judge_asset_prompt(chain, target_text)
+    try:
+        result, _ = call_structured(
+            system,
+            user,
+            EvaluationJudgeResult,
+            operation_id=f"evaluation_judge_asset:{chain}:{sha256(user)[:12]}",
+            task_type="evaluation_judge_asset",
+        )
+    except (LLMUnavailableError, LLMGenerationError):
+        return {"status": "unavailable", "findings": []}
+    findings = []
+    for finding in result.findings:
+        quote = (finding.quote or "").strip()
+        if _quote_in_text(quote, target_text):
+            findings.append({"issue": finding.issue, "severity": finding.severity, "quote": quote})
+    return {"status": "ok", "findings": findings}
+
+
+# ================================================================ docs/plans/29 阶段 4：缺陷回灌与回归约束
+
+def create_regression(db: Session, payload) -> tuple[dict | None, str | None]:
+    if payload.project_id and db.get(Project, payload.project_id) is None:
+        return None, "项目不存在"
+    if not (payload.note or "").strip():
+        return None, "回归约束需填写具体内容（note）"
+    row = RegressionConstraint(
+        project_id=payload.project_id,
+        document_id=payload.document_id,
+        chain=payload.chain,
+        kind=payload.kind,
+        note=payload.note.strip(),
+        evidence_quote=(payload.evidence_quote or "").strip(),
+        status="draft",
+        last_check_status="pending",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _regression_brief(row), None
+
+
+def _regression_brief(row) -> dict:
+    return {
+        "id": row.id,
+        "project_id": row.project_id,
+        "document_id": row.document_id,
+        "chain": row.chain,
+        "kind": row.kind,
+        "note": row.note,
+        "evidence_quote": row.evidence_quote,
+        "status": row.status,
+        "last_check_status": row.last_check_status,
+        "last_checked_at": row.last_checked_at,
+        "created_at": row.created_at,
+    }
+
+
+def list_regressions(db: Session, project_id: int | None = None) -> list[dict]:
+    query = db.query(RegressionConstraint)
+    if project_id is not None:
+        query = query.filter(RegressionConstraint.project_id == project_id)
+    return [_regression_brief(row) for row in query.order_by(RegressionConstraint.id.desc()).limit(200).all()]
+
+
+def set_regression_status(db: Session, constraint_id: int, status: str) -> dict | None:
+    row = db.get(RegressionConstraint, constraint_id)
+    if row is None:
+        return None
+    row.status = status
+    db.commit()
+    db.refresh(row)
+    return _regression_brief(row)
+
+
+def regression_summary(db: Session, project_id: int | None = None) -> dict:
+    """只读汇总：各状态回归约束数量（report/GET 不得触发写操作）。"""
+    query = db.query(RegressionConstraint)
+    if project_id is not None:
+        query = query.filter(RegressionConstraint.project_id == project_id)
+    rows = query.all()
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row.last_check_status] = counts.get(row.last_check_status, 0) + 1
+    return {
+        "total": len(rows),
+        "confirmed": sum(1 for row in rows if row.status == "confirmed"),
+        "draft": sum(1 for row in rows if row.status == "draft"),
+        "dismissed": sum(1 for row in rows if row.status == "dismissed"),
+        "last_status": counts,
+    }
+
+
+def check_regressions(db: Session, project_id: int | None = None) -> dict:
+    """对 confirmed 约束执行确定性命中检查（只提示，不改资产）。"""
+    query = db.query(RegressionConstraint).filter(RegressionConstraint.status == "confirmed")
+    if project_id is not None:
+        query = query.filter(RegressionConstraint.project_id == project_id)
+    constraints = query.all()
+    checked = 0
+    for row in constraints:
+        result = _check_one(db, row)
+        row.last_check_status = result
+        row.last_checked_at = datetime.utcnow()
+        checked += 1
+    if checked:
+        db.commit()
+    return {
+        "checked": checked,
+        "failed": sum(1 for row in constraints if row.last_check_status == "failed"),
+        "passed": sum(1 for row in constraints if row.last_check_status == "passed"),
+        "skipped": sum(1 for row in constraints if row.last_check_status == "skipped"),
+    }
+
+
+def _check_one(db: Session, row) -> str:
+    try:
+        if row.kind == "must_be_traceable":
+            ok = (
+                db.query(Requirement)
+                .filter(
+                    Requirement.project_id == row.project_id,
+                    Requirement.deleted_at.is_(None),
+                    Requirement.stale.is_(False),
+                    Requirement.document_version_id.isnot(None),
+                )
+                .count()
+                > 0
+            )
+            return "passed" if ok else "failed"
+        if row.kind == "must_be_testable":
+            ok = (
+                db.query(TestPoint)
+                .filter(
+                    TestPoint.project_id == row.project_id,
+                    TestPoint.deleted_at.is_(None),
+                    TestPoint.stale.is_(False),
+                    TestPoint.expected_behavior.isnot(None),
+                    TestPoint.expected_behavior != "",
+                )
+                .count()
+                > 0
+            )
+            return "passed" if ok else "failed"
+        pattern = re.sub(r"\s+", "", row.note)
+        texts: list[str] = []
+        if row.chain == "requirement":
+            texts = [
+                f"{item.title} {item.description or ''}"
+                for item in db.query(Requirement)
+                .filter(
+                    Requirement.project_id == row.project_id,
+                    Requirement.deleted_at.is_(None),
+                    Requirement.stale.is_(False),
+                )
+                .limit(2000)
+                .all()
+            ]
+        else:
+            texts = [
+                f"{item.title} {item.description or ''}"
+                for item in db.query(TestPoint)
+                .filter(
+                    TestPoint.project_id == row.project_id,
+                    TestPoint.deleted_at.is_(None),
+                    TestPoint.stale.is_(False),
+                )
+                .limit(2000)
+                .all()
+            ]
+        corpus = re.sub(r"\s+", "", " ".join(texts))
+        present = bool(pattern) and pattern in corpus
+        if row.kind == "must_include":
+            return "passed" if present else "failed"
+        if row.kind == "must_not":
+            return "failed" if present else "passed"
+        return "skipped"
+    except Exception:  # noqa: BLE001
+        return "skipped"
 
 
 def _guarded_execute(db: Session, run_id: int) -> None:

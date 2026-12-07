@@ -168,6 +168,23 @@
             <el-table-column prop="count" label="数量" width="90" />
           </el-table>
 
+          <h4 style="margin-top: 16px">评审器校准（方案 29 阶段 3）</h4>
+          <el-alert
+            v-if="(currentRun as any).judge_calibration"
+            :title="(currentRun as any).judge_calibration.note"
+            :type="(currentRun as any).judge_calibration.calibrated ? 'success' : 'warning'"
+            :closable="false"
+            show-icon
+          />
+
+          <h4 style="margin-top: 16px">回归约束（方案 29 阶段 4）</h4>
+          <el-descriptions v-if="(currentRun as any).regression_summary" :column="4" border size="small">
+            <el-descriptions-item label="总数">{{ (currentRun as any).regression_summary.total }}</el-descriptions-item>
+            <el-descriptions-item label="已确认">{{ (currentRun as any).regression_summary.confirmed }}</el-descriptions-item>
+            <el-descriptions-item label="待确认">{{ (currentRun as any).regression_summary.draft }}</el-descriptions-item>
+            <el-descriptions-item label="已忽略">{{ (currentRun as any).regression_summary.dismissed }}</el-descriptions-item>
+          </el-descriptions>
+
           <h4 style="margin-top: 16px">样本结果</h4>
           <div class="toolbar">
             <el-select v-model="sampleFilter" placeholder="结果状态" clearable size="small" style="width: 160px">
@@ -211,6 +228,104 @@
             @size-change="loadSamples"
           />
         </template>
+      </el-tab-pane>
+
+      <el-tab-pane label="抽样与回归" name="sampling">
+        <div class="toolbar">
+          <span class="muted">每周抽样（随机 2 + 风险 2 + 盲区 1，覆盖需求/测试点链）；抽检结论与耗时直接记录，不计入总分。</span>
+          <el-button size="small" @click="loadSamplingPlan">刷新计划</el-button>
+          <el-button size="small" type="primary" :loading="samplingCreating" @click="createSamplingRun">生成本周抽样任务</el-button>
+        </div>
+        <el-alert v-if="samplingNote" :title="samplingNote" type="info" :closable="false" show-icon style="margin-bottom: 8px" />
+        <el-table :data="samplingItems" size="small">
+          <el-table-column label="链路" width="90">
+            <template #default="{ row }">{{ row.chain === "requirement" ? "需求" : "测试点" }}</template>
+          </el-table-column>
+          <el-table-column label="标题" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.title }}</template>
+          </el-table-column>
+          <el-table-column label="抽样类型" width="100">
+            <template #default="{ row }">{{ samplingKindLabel(row.sample_kind) }}</template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="220">
+            <template #default="{ row }">{{ row.blind ? "盲区样本：请先读原文，再看 AI 产出" : "-" }}</template>
+          </el-table-column>
+        </el-table>
+
+        <h4 style="margin-top: 16px">抽样任务与抽检（每周 ≤5 份，单份约 2 分钟）</h4>
+        <div class="toolbar">
+          <el-select v-model="samplingRunId" placeholder="选择抽样任务" size="small" style="width: 320px" @change="loadSamplingSamples">
+            <el-option v-for="item in samplingRuns" :key="item.id" :label="`${item.name}（${item.total_samples} 条）`" :value="item.id" />
+          </el-select>
+          <el-button size="small" @click="loadSamplingRuns">刷新任务</el-button>
+        </div>
+        <el-table :data="samplingSamples" size="small">
+          <el-table-column label="样本" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.target_snapshot?.title || row.target_ref }}</template>
+          </el-table-column>
+          <el-table-column label="自动检查" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="sampleStatusType(row.overall_status)">{{ sampleStatusLabel(row.overall_status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="结论" width="150">
+            <template #default="{ row }">
+              <el-select v-model="reviewDraft[row.id].status" size="small" style="width: 130px">
+                <el-option label="可直接采用" value="approved" />
+                <el-option label="小改可用" value="misreport" />
+                <el-option label="需实质返工" value="missed_report" />
+                <el-option label="争议/无法判断" value="needs_info" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="耗时(分钟)" width="120">
+            <template #default="{ row }">
+              <el-input-number v-model="reviewDraft[row.id].duration" :min="0" size="small" style="width: 100px" />
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" width="170">
+            <template #default="{ row }"><el-input v-model="reviewDraft[row.id].note" size="small" /></template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="submitSampleReview(row)">保存</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <h4 style="margin-top: 16px">缺陷回灌（回归约束：短约束，不复制标准答案）</h4>
+        <div class="toolbar">
+          <el-select v-model="regressionForm.chain" size="small" style="width: 110px">
+            <el-option label="需求链" value="requirement" />
+            <el-option label="测试点链" value="testpoint" />
+          </el-select>
+          <el-select v-model="regressionForm.kind" size="small" style="width: 170px">
+            <el-option label="应包含(must_include)" value="must_include" />
+            <el-option label="不得包含(must_not)" value="must_not" />
+            <el-option label="须可追溯" value="must_be_traceable" />
+            <el-option label="须可测试" value="must_be_testable" />
+          </el-select>
+          <el-input v-model="regressionForm.note" size="small" placeholder="短约束，例如：不得把未提及的支付方式当需求" style="width: 360px" />
+          <el-button size="small" type="primary" @click="createRegression">回灌</el-button>
+          <el-button size="small" @click="checkRegressions">执行命中检查</el-button>
+        </div>
+        <el-table :data="regressions" size="small">
+          <el-table-column label="链路" width="90">
+            <template #default="{ row }">{{ row.chain === "requirement" ? "需求" : "测试点" }}</template>
+          </el-table-column>
+          <el-table-column prop="kind" label="类型" width="150" />
+          <el-table-column prop="note" label="约束" min-width="240" show-overflow-tooltip />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="最近检查" width="100">
+            <template #default="{ row }">{{ row.last_check_status }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="150">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="setRegressionStatus(row, 'confirmed')">确认</el-button>
+              <el-button link type="warning" size="small" @click="setRegressionStatus(row, 'dismissed')">忽略</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </el-tab-pane>
     </el-tabs>
 
@@ -435,17 +550,23 @@ import { ElMessage } from "element-plus";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import {
+  checkRegressions as apiCheckRegressions,
   createEvaluationDataset,
   createEvaluationRun,
+  createRegression as apiCreateRegression,
+  createSamplingRun as apiCreateSamplingRun,
   evaluationOverview,
   executeEvaluationRun,
   getEvaluationDataset,
   getEvaluationReport,
   getEvaluationRun,
+  getSamplingPlan,
   listEvaluationBatches,
   listEvaluationDatasets,
   listEvaluationRuns,
   listEvaluationSamples,
+  listRegressions,
+  patchRegression,
   reviewEvaluationSample,
   type EvaluationDataset,
   type EvaluationRunSummary,
@@ -460,6 +581,141 @@ import { formatDateTime } from "@/utils/datetime";
 import { humanReviewStatusLabel, issueCodeLabel } from "@/utils/labels";
 
 const activeTab = ref("overview");
+
+// ---------------- docs/plans/29 阶段 2/3/4：抽样复核与缺陷回灌 ----------------
+const samplingItems = ref<any[]>([]);
+const samplingNote = ref("");
+const samplingRuns = ref<EvaluationRunSummary[]>([]);
+const samplingRunId = ref<number | null>(null);
+const samplingSamples = ref<EvaluationSample[]>([]);
+const samplingCreating = ref(false);
+const reviewDraft = ref<Record<number, { status: string; duration: number | null; note: string }>>({});
+const regressions = ref<any[]>([]);
+const regressionForm = ref({ chain: "requirement", kind: "must_include", note: "" });
+
+function samplingKindLabel(kind: string): string {
+  return kind === "random" ? "随机" : kind === "risk" ? "风险" : kind === "blind" ? "盲区" : "-";
+}
+
+async function loadSamplingPlan() {
+  if (!projectId.value) return;
+  try {
+    const plan = await getSamplingPlan(projectId.value);
+    samplingItems.value = plan.items || [];
+    samplingNote.value = plan.note || "";
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function loadSamplingRuns() {
+  if (!projectId.value) return;
+  try {
+    const page = await listEvaluationRuns({ project_id: projectId.value, page: 1, size: 50 });
+    samplingRuns.value = (page.items || []).filter((item) => (item as any).source_type === "sampling");
+    if (samplingRunId.value === null && samplingRuns.value.length) {
+      samplingRunId.value = samplingRuns.value[0].id;
+      void loadSamplingSamples();
+    }
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function loadSamplingSamples() {
+  if (!samplingRunId.value) {
+    samplingSamples.value = [];
+    return;
+  }
+  try {
+    const page = await listEvaluationSamples(samplingRunId.value, { page: 1, size: 50 });
+    samplingSamples.value = page.items || [];
+    const draft: Record<number, { status: string; duration: number | null; note: string }> = {};
+    for (const item of samplingSamples.value) {
+      draft[item.id] = {
+        status: item.human_review_status || "approved",
+        duration: (item as any).human_review_minutes ?? null,
+        note: item.human_review_note || "",
+      };
+    }
+    reviewDraft.value = draft;
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function createSamplingRun() {
+  if (!projectId.value) return;
+  samplingCreating.value = true;
+  try {
+    const run = await apiCreateSamplingRun({ project_id: projectId.value });
+    ElMessage.success(`本周抽样任务已生成：${run.total_samples} 条样本`);
+    samplingRunId.value = run.id;
+    await Promise.all([loadSamplingRuns(), loadSamplingSamples()]);
+  } catch {
+    /* 已由全局拦截器提示 */
+  } finally {
+    samplingCreating.value = false;
+  }
+}
+
+async function submitSampleReview(row: EvaluationSample) {
+  const draft = reviewDraft.value[row.id] || { status: "approved", duration: null, note: "" };
+  try {
+    await reviewEvaluationSample(samplingRunId.value as number, row.id, {
+      human_review_status: draft.status,
+      note: draft.note,
+      duration_minutes: draft.duration ?? undefined,
+    });
+    ElMessage.success("抽检结论已保存");
+    await loadSamplingRuns();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function loadRegressions() {
+  try {
+    const data = await listRegressions(projectId.value || undefined);
+    regressions.value = data.items || [];
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function createRegression() {
+  if (!regressionForm.value.note.trim()) {
+    ElMessage.warning("请填写短约束内容");
+    return;
+  }
+  try {
+    await apiCreateRegression({ ...regressionForm.value, project_id: projectId.value });
+    ElMessage.success("已回灌为回归约束（待确认）");
+    regressionForm.value.note = "";
+    await loadRegressions();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function setRegressionStatus(row: any, status: string) {
+  try {
+    await patchRegression(row.id, status);
+    await loadRegressions();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
+
+async function checkRegressions() {
+  try {
+    const result = await apiCheckRegressions(projectId.value || undefined);
+    ElMessage.success(`命中检查完成：检查 ${result.checked}，通过 ${result.passed}，失败 ${result.failed}`);
+    await loadRegressions();
+  } catch {
+    /* 已由全局拦截器提示 */
+  }
+}
 const projects = ref<Project[]>([]);
 const projectId = ref<number | null>(null);
 const requirements = ref<any[]>([]);
@@ -553,7 +809,15 @@ function statusTagType(status: string): string {
   return map[status] || "info";
 }
 function sourceLabel(source: string): string {
-  const map: Record<string, string> = { generation_batch: "生成批次", requirement: "按需求", manual_selection: "手动选择", dataset: "金标数据集" };
+  const map: Record<string, string> = {
+    generation_batch: "生成批次",
+    requirement: "按需求",
+    document: "按文档",
+    manual_selection: "手动选择",
+    dataset: "金标数据集",
+    auto: "自动检查",
+    sampling: "每周抽样",
+  };
   return map[source] || source;
 }
 function sampleStatusLabel(status: string): string {
@@ -1002,6 +1266,9 @@ async function openDataset(row: Record<string, any>) {
 watch(projectId, () => {
   runsPage.value = 1;
   void loadRuns();
+  void loadSamplingPlan();
+  void loadSamplingRuns();
+  void loadRegressions();
 });
 watch(sampleFilter, () => {
   samplePage.value = 1;
@@ -1045,6 +1312,9 @@ onMounted(async () => {
   datasetProjectId.value = projectId.value;
   await loadRuns();
   await loadDatasets();
+  void loadSamplingPlan();
+  void loadSamplingRuns();
+  void loadRegressions();
 });
 
 onUnmounted(() => {

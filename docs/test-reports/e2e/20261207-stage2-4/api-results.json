@@ -1,0 +1,52 @@
+{
+  "project_id": 3,
+  "auto_requirement_run": {
+    "id": 1,
+    "status": "completed",
+    "metric_summary": {
+      "structure": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 100.0,
+        "skipped": 0
+      },
+      "evidence_traceable": {
+        "numerator": 1,
+        "denominator": 2,
+        "value": 50.0,
+        "skipped": 0
+      },
+      "state_consistency": {
+        "numerator": 2,
+        "denominator": 2,
+        "value": 100.0,
+        "skipped": 0
+      }
+    },
+    "judge_calibrated": false
+  },
+  "regression_check": {
+    "checked": 2,
+    "failed": 1,
+    "passed": 1,
+    "skipped": 0
+  },
+  "auto_testpoint_run": {
+    "id": 2,
+    "status": "completed"
+  },
+  "sampling": {
+    "run_id": 3,
+    "total": 4,
+    "kinds": {
+      "random": 2,
+      "risk": 1,
+      "blind": 1,
+      "testcase": 0
+    },
+    "reviewed": 1,
+    "calibrated": false,
+    "idempotent": true
+  },
+  "ok": true
+}

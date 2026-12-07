@@ -623,6 +623,32 @@ class RequirementTestPoint(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 
+class RegressionConstraint(Base):
+    """docs/plans/29 阶段 4：缺陷回灌的回归约束（短约束，不复制标准答案）。
+
+    kind：must_include（当前资产应包含该内容）/ must_not（不得包含）/
+          must_be_traceable（需求须可追溯）/ must_be_testable（测试点须有可判定预期）。
+    status：draft 待确认 / confirmed 参与硬回归 / dismissed 忽略。
+    last_check_status：passed / failed / skipped / pending（命中检查结果，只提示不改资产）。
+    """
+
+    __test__ = False
+    __tablename__ = "regression_constraint"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("project.id"), nullable=True, index=True)
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("document.id"), nullable=True, index=True)
+    chain: Mapped[str] = mapped_column(String(16), default="requirement")
+    kind: Mapped[str] = mapped_column(String(32), default="must_include")
+    note: Mapped[str] = mapped_column(Text, default="")
+    evidence_quote: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    last_check_status: Mapped[str] = mapped_column(String(16), default="pending")
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now)
+
+
 class AIModelConfig(Base):
     __test__ = False
     __tablename__ = "ai_model_config"

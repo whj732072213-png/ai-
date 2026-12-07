@@ -640,6 +640,21 @@ def analyze_document(
         job.result = _final_result(stats, total, elapsed_ms=final_elapsed_ms, avg_chunk_ms=final_avg_chunk_ms)
         job.finished_at = datetime.utcnow()
         db.commit()
+        # docs/plans/29 阶段 2/4：自动评测（需求链硬检查）+ 回归约束命中检查。
+        # 放在 analyze_document 内：同步/wait 路径与后台任务路径统一入口；失败不影响分析结果。
+        if document.project_id:
+            try:
+                from app.evaluation import service as evaluation_service
+
+                evaluation_service.auto_evaluate_requirement_chain(
+                    db,
+                    project_id=document.project_id,
+                    document_id=document.id,
+                    job_id=job.id if job is not None else 0,
+                )
+                evaluation_service.check_regressions(db, project_id=document.project_id)
+            except Exception:  # noqa: BLE001
+                db.rollback()
     return stats
 
 
