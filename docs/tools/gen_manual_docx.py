@@ -118,13 +118,18 @@ P("", size=8)
 p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 r = p.add_run("把「测试设计」的人工作业，改造成可追溯、可评测的 AI 流水线"); r.italic = True; r.font.size = Pt(12); r.font.color.rgb = GRAY
 P("", size=20)
-for line in ("版本：v1.7 · 2026-12-07", "适用系统：单机版（macOS/Linux，服务固定绑定 127.0.0.1）", "技术基线：FastAPI + Vue3 + SQLite · pytest 728 全绿 · 迁移 0023"):
+for line in ("版本：v1.8 · 2026-12-07", "适用系统：单机版（macOS/Linux，服务固定绑定 127.0.0.1）", "技术基线：FastAPI + Vue3 + SQLite · pytest 728 全绿 · 迁移 0023"):
     p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = p.add_run(line); r.font.size = Pt(10.5); r.font.color.rgb = GRAY
 doc.add_page_break()
 
 # ================= 本版更新 =================
-H(1, "本版更新（v1.7 · 2026-12-07）")
+H(1, "本版更新（v1.8 · 2026-12-07）")
+BULLET([
+    "HTML/ZIP 原型摄取通过 Chrome 真实按钮浏览器走查（12/12 场景放行，0 JS 异常，隔离库副本+真实 LLM）：文档中心类型标签、上传引导、AI 分析、需求证据抽屉、重新解析、版本诊断、`.rp` 源文件拒绝提示全部按真实按钮点击验证，并拍摄真实截图（本手册 4.3 节已插入 6 张）。",
+    "本轮截图均为真实浏览器运行画面（1440×900）：文档中心 HTML 原型/原型包标签、上传成功引导、分析完成结果、需求详情证据、版本抽屉诊断（页面清单）、.rp 包拒绝提示。",
+])
+P("以下为 v1.7（2026-12-07）更新内容：", italic=True, color=GRAY)
 BULLET([
     "HTML 原型包（.zip）上线（方案 31 阶段 B）：Axure/Mockplus 等导出的离线 HTML 原型包可直接上传——内存解压（不写盘、不执行、不联网），防路径穿越/压缩炸弹/加密拒绝，资源目录不落库；按 index.html 自动构建页面清单（每页标题/控件/链接/可见字数/编码/SPA 提示），逐页静态解析后合并进入「AI 需求分析」，多页面一次上传、页面间跳转保留为链接；安全上限 5000 成员 / 解压 200MB / 单页 5MB / 500 页；中文文件名自动还原；Axure .rp 源文件会提示先「发布→生成 HTML 文件」。",
     "性能与易用性实测（真实开源 Axure 样本）：全量原型包（411 成员/解压 36MB）解析仅 56ms、261KB 单页 33ms、5MB 大页 1.6s；验证中发现并修复 3 个证据链缺陷（正文段落缺失证据条目、空条目回退绕过原子边界、Axure 换行折叠误杀引文），修复后真实 Axure 包 35 条需求/176 条证据全部逐字溯源通过、越界 0。",
@@ -343,6 +348,15 @@ TABLE(
     widths=[1.3, 4.7],
 )
 PIC("documents.png", "文档中心：上传、版本、行内生成与歧义评审入口")
+
+H(3, "4.3.1 HTML 原型与原型包（v1.6/v1.7 新增，真实走查截图）")
+P("以下截图为 Chrome 真实按钮走查实拍（2026-12-07，1440×900）：从上传到需求证据的全链路。")
+PIC("documents-htmlzip.png", "文档中心类型标签：HTML 原型（单文件）与 HTML 原型包（ZIP）")
+PIC("upload-zip-guide.png", "上传 ZIP 原型包成功 → 「是否现在进行 AI 需求分析？」引导")
+PIC("htmlzip-analysis.png", "真实 LLM 分析完成：需求列表带可信度/待复核状态")
+PIC("htmlzip-evidence.png", "需求详情抽屉：业务规则与逐字证据引文")
+PIC("htmlzip-diagnosis.png", "版本抽屉「查看」：诊断报告（页面清单/控件/忽略数）")
+PIC("htmlzip-rp-rejected.png", "逆向提示：Axure .rp 源文件被拒并给出可行动指引")
 
 # 4.4 需求分析
 H(2, "4.4 AI 需求分析")

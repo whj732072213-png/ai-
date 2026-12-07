@@ -1,0 +1,104 @@
+{
+  "conclusion": "放行",
+  "steps": [
+    {
+      "name": "A1 文档中心列表加载（项目=HTML 原型验收）",
+      "ok": "✅",
+      "detail": "行数=3"
+    },
+    {
+      "name": "A2 上传 ZIP 原型包 → 引导弹窗",
+      "ok": "✅",
+      "detail": ""
+    },
+    {
+      "name": "A2b 后端落库校验",
+      "ok": "✅",
+      "detail": "doc_id=12 type=html_zip pages=2"
+    },
+    {
+      "name": "A3 引导跳转需求页",
+      "ok": "✅",
+      "detail": ""
+    },
+    {
+      "name": "A4 触发真实 LLM 分析",
+      "ok": "✅",
+      "detail": ""
+    },
+    {
+      "name": "A5 分析完成（真实 LLM）",
+      "ok": "✅",
+      "detail": "chunks=3/3 需求=11 证据=16/17 错误=0"
+    },
+    {
+      "name": "A6 需求列表出现",
+      "ok": "✅",
+      "detail": "行数=3"
+    },
+    {
+      "name": "A7 详情抽屉含证据",
+      "ok": "✅",
+      "detail": "抽屉文本含证据=true"
+    },
+    {
+      "name": "A8 重新解析生成新版本",
+      "ok": "✅",
+      "detail": "版本数=2"
+    },
+    {
+      "name": "A9 版本抽屉诊断（含页面清单）",
+      "ok": "✅",
+      "detail": "opened=true 含版本历史=true 含page_count=true"
+    },
+    {
+      "name": "A10 上传单 HTML",
+      "ok": "✅",
+      "detail": ""
+    },
+    {
+      "name": "A11 逆向：.rp 包被拒且提示可行动",
+      "ok": "✅",
+      "detail": ""
+    }
+  ],
+  "exceptions": [],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 400 (Bad Request)"
+  ],
+  "badResponses": [
+    "400 http://127.0.0.1:8011/api/documents/upload"
+  ],
+  "requests": [
+    {
+      "m": "POST",
+      "u": "/api/documents/upload",
+      "post": ""
+    },
+    {
+      "m": "GET",
+      "u": "/api/documents/12/analyze/status",
+      "post": ""
+    },
+    {
+      "m": "GET",
+      "u": "/api/documents/12/analyze/preview",
+      "post": ""
+    },
+    {
+      "m": "POST",
+      "u": "/api/documents/12/analyze",
+      "post": "{\"dry_run\":false,\"wait\":false,\"retry_failed\":false,\"resume\":false,\"restart\":false}"
+    },
+    {
+      "m": "POST",
+      "u": "/api/documents/upload",
+      "post": ""
+    },
+    {
+      "m": "POST",
+      "u": "/api/documents/upload",
+      "post": ""
+    }
+  ]
+}
