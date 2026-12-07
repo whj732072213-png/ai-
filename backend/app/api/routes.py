@@ -573,6 +573,7 @@ def list_executions(page: int = 1, size: int = 20, db: Session = Depends(get_db)
                 # P1-2/P2-4：服务端动态超时与失效跳过数（历史行 NULL，前端回退本地公式）
                 "timeout_seconds": item.timeout_seconds,
                 "skipped_stale": item.skipped_stale,
+                "skipped_conflict": item.skipped_conflict,
             }
             for item in items
         ],
@@ -638,6 +639,7 @@ def get_execution(
             # P1-2/P2-4：前端轮询上限与跳过数披露使用服务端值
             "timeout_seconds": execution.timeout_seconds,
             "skipped_stale": execution.skipped_stale,
+            "skipped_conflict": execution.skipped_conflict,
         },
         "total_results": total_results,
         "results": [
@@ -1914,6 +1916,8 @@ def _requirement_brief(requirement: Requirement) -> dict:
         "locked": bool(requirement.locked),
         "manual_edited": bool(requirement.manual_edited),
         "stale": bool(requirement.stale),
+        "stale_reason": requirement.stale_reason,
+        "stale_at": requirement.stale_at,
         "superseded_by": meta.get("superseded_by"),
         # docs/plans/17 阶段四：生成产物 Prompt 版本追溯（需求链由 meta 承载）
         "prompt_version": meta.get("prompt_version") or "",
@@ -2564,6 +2568,8 @@ def _testpoint_brief(point: TestPoint) -> dict:
         "locked": bool(point.locked),
         "manual_edited": bool(point.manual_edited),
         "stale": bool(point.stale),
+        "stale_reason": point.stale_reason,
+        "stale_at": point.stale_at,
         "version": point.version,
     }
 
@@ -2589,6 +2595,8 @@ def _testcase_brief(case: TestCase) -> dict:
         "locked": bool(case.locked),
         "manual_edited": bool(case.manual_edited),
         "stale": bool(case.stale),
+        "stale_reason": case.stale_reason,
+        "stale_at": case.stale_at,
         "version": case.version,
         "rule_refs": case.rule_refs or [],
         "scenario_type": case.scenario_type or "",
