@@ -15,14 +15,14 @@ export const REVIEW_STATUS_MAP: Record<string, LabelSpec> = {
 
 export const REASONING_MAP: Record<string, LabelSpec> = {
   explicit: { label: "原文明确", type: "success" },
-  inferred: { label: "推断", type: "warning" },
-  unknown: { label: "信息不足", type: "danger" },
+  inferred: { label: "AI 推断", type: "warning" },
+  unknown: { label: "依据不足", type: "danger" },
 };
 
 export const REASONING_HINT: Record<string, string> = {
   explicit: "文档原文有明确依据，结论附有原文证据",
-  inferred: "文档未直说，AI 按上下文推断，建议人工确认",
-  unknown: "信息不足，AI 无法判断，必须人工补充确认",
+  inferred: "原文未直说，AI 按上下文推断，建议人工确认",
+  unknown: "依据不足，AI 无法判断，需补充需求信息或驳回后重新分析",
 };
 
 export const SOURCE_MAP: Record<string, LabelSpec> = {
@@ -61,8 +61,21 @@ export const SCENARIO_TYPE_MAP: Record<string, LabelSpec> = {
   recovery: { label: "容错恢复", type: "info" },
 };
 
+/** 闭合枚举（后端白名单/Literal 保证）：未映射兜底「未知状态」，空串显示 "-"。 */
+function lookupEnum(map: Record<string, LabelSpec>, value: string): LabelSpec {
+  if (!value) return { label: "-", type: "info" };
+  return map[value] || { label: "未知状态", type: "info" };
+}
+
+/** 开放集合（LLM 自由值/中文分类）：未映射原样直出，不能吞成「未知状态」。 */
+function lookupPassthrough(map: Record<string, LabelSpec>, value: string): LabelSpec {
+  if (!value) return { label: "-", type: "info" };
+  return map[value] || { label: value, type: "info" };
+}
+
+/** 兼容旧引用：默认按闭合枚举处理。 */
 export function lookup(map: Record<string, LabelSpec>, value: string): LabelSpec {
-  return map[value] || { label: value || "-", type: "info" };
+  return lookupEnum(map, value);
 }
 
 export function reviewLabel(value: string): string {
@@ -154,33 +167,33 @@ export function credibilityLevel(row: {
   if (reviewStatus === "needs_review") {
     const reason = reviewReasonLabel(row.review_reason);
     return {
-      label: "待复核",
+      label: reviewLabel("needs_review"),
       type: "warning",
-      hint: reason && reason !== "待复核" ? `待复核原因：${reason}` : "AI 标注需人工确认（依据不足/推断/覆盖不足等）",
+      hint: reason && reason !== reviewLabel("needs_review") ? `待复核原因：${reason}` : "AI 标注需人工确认（依据不足/推断/覆盖不足等）",
       action: "打开详情复核，或批量通过/驳回",
     };
   }
   if (row.reasoning_type === "unknown") {
     return {
-      label: "未知依据",
+      label: reasoningLabel("unknown"),
       type: "danger",
-      hint: "模型未能说明推导依据",
+      hint: REASONING_HINT.unknown,
       action: "建议驳回或补充需求信息后重新生成",
     };
   }
   if (row.reasoning_type === "inferred") {
     return {
-      label: "推断",
+      label: reasoningLabel("inferred"),
       type: "warning",
-      hint: "AI 推断场景，原文无明确依据",
+      hint: REASONING_HINT.inferred,
       action: "复核确认后再通过",
     };
   }
   if (row.reasoning_type === "explicit") {
     return {
-      label: "明确",
+      label: reasoningLabel("explicit"),
       type: "success",
-      hint: "原文有明确依据，可直接复核",
+      hint: REASONING_HINT.explicit,
       action: "复核通过后锁定，不再被重新生成覆盖",
     };
   }
@@ -192,7 +205,7 @@ export function sourceLabel(value: string): string {
 }
 
 export function categoryLabel(value: string): string {
-  return lookup(CATEGORY_MAP, value).label;
+  return lookupPassthrough(CATEGORY_MAP, value).label;
 }
 
 export function caseTypeLabel(value: string): string {
