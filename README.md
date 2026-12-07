@@ -91,4 +91,6 @@ cd ../frontend && npm run build
 | `docs/plans/01-产品需求总框架.md` | 产品愿景与路线（含未来规划） |
 | `docs/plans/02-V1.0产品需求与范围说明书.md` | V1.0 需求与验收标准（历史权威） |
 
+**待拍板方案（未实施）**：`docs/plans/25`（金标标注包，已并入 27 可选资料池）｜`docs/plans/26`（运营指标与轻量金标，待按 27 重评）｜`docs/plans/27`（评测中心低成本质量评判，待确认）｜`docs/plans/28`（HTML 原型需求分析初版，已由 31 迭代）｜`docs/plans/29`（方案 27 实施拆解）｜`docs/plans/30`（评测口径定义）｜`docs/plans/31`（HTML 原型需求分析评估与迭代版）
+
 **历史与证据**：`docs/archive/`（已实施阶段计划 03/07/09、审计快照与补丁、归档索引）｜`docs/test-reports/`（缺陷清单/基线/验收证据/V1.0.0-P1修复回归报告）｜`docs/reviews/`（产品与代码复核报告、优先级问题清单）
