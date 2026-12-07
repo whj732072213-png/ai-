@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!backend/.env.example
 *.pem
 *.key
 
@@ -12,9 +13,11 @@ backend/storage/
 *.db-shm
 *.sqlite3
 backend/.hypothesis/
-backend/.pytest_cache/
+**/.pytest_cache/
 **/__pycache__/
 *.py[cod]
+.coverage
+.coverage.*
 
 # ---- Python 虚拟环境 ----
 backend/.venv/
@@ -31,9 +34,14 @@ yarn-error.log*
 # E2E/临时脚本与截图（不入库）
 /.tmp/
 *.tar.gz
+# 通用日志（docs/test-reports 下已入库的 E2E 证据日志保持已跟踪状态）
+*.log
 
 # ---- IDE / 系统 ----
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
+# Office 临时锁文件（Word/Excel 打开时产生）
+.~*
+~$*
