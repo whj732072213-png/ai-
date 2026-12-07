@@ -4,6 +4,23 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-08 · 易用性术语规范 B2 后端阶段（失效/保护/冲突/恢复/审计闭环）
+
+**新增**
+- `core/review.py`：单条复核 `ensure_not_stale`（stale→409）、恢复资格 `restore_eligibility`（B5.1 单条/批量子集）、恢复副作用 `apply_restore`（只清 stale 三列）、上游有效性 `upstream_classify`（B6 判定表）。
+- `core/conflict.py`：对象级冲突读写 `get_conflicts`/`set_conflicts`/`obj_has_unresolved`。
+- 单条复核端点 ×3（`/requirements|testpoints|testcases/{id}/manual-review`，失效→409）；单条恢复 ×3 + 批量恢复 ×3（`restore`/`bulk-restore`，含上游追溯/B6 分类）；冲突确认 ×3（`conflict-ack`，单个 ack/全部确认 `conflict_cleared`/重复 409）。
+- 迁移 `0024` 已应用到生产库（真实库备份 `autotest-pre0024-20261208-005159.db`；副本演练 upgrade/downgrade/upgrade 通过、门禁对比行数不变、28 条历史失效回填 `absent_in_reanalysis`）。
+
+**修改**
+- 失效写入点补全：缺席级联/收尾（R12-R15）与生成差异收尾（T1/C1）写 `stale_reason/stale_at` 列，受保护资产写冲突（不再静默跳过）。
+- 审计（D10）：自动失效写入点（规则收尾/缺席收尾/生成差异收尾）写 `action=stale` 动作级审计，`after` 含 `stale_assets`/`conflict_assets` 明细。
+- 执行/导出：存在未解决冲突的用例不参与执行/pytest/Excel 导出，披露 `skipped_conflict`。
+
+**兼容性**
+- 批量复核保持「跳过失效」语义；单条复核改走新端点（旧前端单元素数组调 bulk 仍按批量语义兼容）。
+- pytest **750 passed** + 前端 build 通过；平台已重启（PID 42915）加载 B2 新代码。
+
 ## 2026-12-08 · 易用性术语规范 A 批 + B1 迁移 0024 代码开发
 
 **新增**
