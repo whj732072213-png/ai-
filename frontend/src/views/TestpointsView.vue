@@ -18,11 +18,7 @@
         <el-option v-for="item in requirements" :key="item.id" :label="item.title" :value="item.id" />
       </el-select>
       <el-select v-model="reviewStatus" placeholder="复核状态" clearable style="width: 140px">
-        <el-option label="草稿" value="draft" />
-        <el-option label="待复核" value="needs_review" />
-        <el-option label="已通过" value="approved" />
-        <el-option label="已驳回" value="rejected" />
-        <el-option label="AI 生成" value="generated" />
+        <el-option v-for="opt in reviewStatusOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
       </el-select>
       <el-button
         :type="reviewStatus === 'needs_review' ? 'warning' : 'default'"
@@ -316,9 +312,12 @@ import {
   reviewLabel,
   reviewReasonLabel,
   reviewTagType,
+  REVIEW_STATUS_MAP,
   sourceLabel,
 } from "@/utils/labels";
 import SampleReviewDialog from "@/components/SampleReviewDialog.vue";
+
+const reviewStatusOptions = Object.entries(REVIEW_STATUS_MAP).map(([value, spec]) => ({ value, label: spec.label }));
 
 const router = useRouter();
 const route = useRoute();

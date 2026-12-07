@@ -9,10 +9,7 @@
         <el-option v-for="item in documents" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
       <el-select v-model="reviewStatus" placeholder="复核状态" clearable style="width: 140px">
-        <el-option label="草稿" value="draft" />
-        <el-option label="待复核" value="needs_review" />
-        <el-option label="已通过" value="approved" />
-        <el-option label="已驳回" value="rejected" />
+        <el-option v-for="opt in reviewStatusOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
       </el-select>
       <el-button
         :type="reviewStatus === 'needs_review' ? 'warning' : 'default'"
@@ -509,6 +506,7 @@ import {
 import {
   clarificationReasonText,
   credibilityLevel,
+  REVIEW_STATUS_MAP,
   reasoningHint,
   reasoningLabel,
   reasoningTagType,
@@ -518,6 +516,10 @@ import {
   sanitizeUserText,
 } from "@/utils/labels";
 import SampleReviewDialog from "@/components/SampleReviewDialog.vue";
+
+const reviewStatusOptions = Object.entries(REVIEW_STATUS_MAP)
+  .filter(([value]) => value !== "generated")
+  .map(([value, spec]) => ({ value, label: spec.label }));
 import { generateBulkTestpoints, generateRequirementTestpoints } from "@/api/testpoints";
 
 const route = useRoute();
