@@ -14,10 +14,9 @@ from app.core.cache import sha256
 from app.core.config import settings
 from app.core.eta import estimate_eta
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
+from app.core.protection import is_protected_obj
 from app.core.prompt import functional_case_prompt, get_prompt_version
 from app.models import AiJob, BusinessRule, Evidence, GenerationBatch, Project, Requirement, TestCase, TestCaseVersion, TestPoint
-
-PROTECTED_STATUSES = {"approved", "rejected"}
 
 SCENARIO_TYPES = {
     "positive", "negative", "boundary", "state_transition",
@@ -545,7 +544,7 @@ def generate_cases_for_points(
                         )
                     )
                 continue
-            if bool(existing.locked) or bool(existing.manual_edited) or existing.status in PROTECTED_STATUSES:
+            if is_protected_obj(existing):
                 stats["skipped_protected"] += 1
                 continue
             if existing.status == "needs_review":

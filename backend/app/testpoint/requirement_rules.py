@@ -9,10 +9,9 @@ from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import get_prompt_version, requirement_testpoint_prompt
 from app.models import AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
+from app.core.protection import is_protected_obj
 from app.schemas import RequirementPointList
 from app.testpoint import coverage_plan
-
-PROTECTED_STATUSES = {"approved", "rejected"}
 
 RULE_CATEGORY_HINTS = [
     ("permission", ("权限", "角色", "越权")),
@@ -454,7 +453,7 @@ def regenerate_for_requirement(
                 db.flush()
                 _link(db, requirement.id, row.id)
             continue
-        if bool(existing.locked) or bool(existing.manual_edited) or existing.review_status in PROTECTED_STATUSES:
+        if is_protected_obj(existing):
             stats["skipped_protected"] += 1
             continue
         if existing.review_status == "needs_review":

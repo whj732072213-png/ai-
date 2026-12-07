@@ -39,10 +39,9 @@ from app.requirement.chunker import (
     chunk_fingerprint,
     estimate_output_potential,
 )
+from app.core.protection import is_protected_obj
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
-
-PROTECTED_STATUSES = {"approved", "rejected"}
 
 INSUFFICIENT_EVIDENCE_REASON = "原文未给出明确依据，需人工补充确认"
 
@@ -1150,11 +1149,7 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
     if requirement.stale and not (requirement.meta or {}).get("split_into"):
         # 被合并/替换失效的需求不可再拆；但本功能自己拆分产出的失效源需求允许重复拆分（幂等替换子需求）
         return {"ok": False, "error": "该需求已失效（被合并/替换），不可再拆分"}
-    was_protected = bool(
-        requirement.locked
-        or requirement.manual_edited
-        or requirement.review_status in PROTECTED_STATUSES
-    )
+    was_protected = is_protected_obj(requirement)
     if was_protected and not reopen:
         return {
             "ok": False,
@@ -1275,7 +1270,7 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
         .all()
         if (row.meta or {}).get("split_from") == requirement_id
     ]
-    protected_prev = [row for row in prev_children if row.locked or row.manual_edited or row.review_status in PROTECTED_STATUSES]
+    protected_prev = [row for row in prev_children if is_protected_obj(row)]
     if protected_prev:
         return {
             "ok": False,
@@ -1446,7 +1441,7 @@ def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
     )
     staled_point_ids: list[int] = []
     for point in points:
-        if point.locked or point.manual_edited or point.review_status in PROTECTED_STATUSES:
+        if is_protected_obj(point):
             continue
         point.stale = True
         staled_point_ids.append(point.id)
@@ -1485,7 +1480,7 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
     protected_skipped = 0
     downstream = {"rules": 0, "points": 0, "cases": 0}
     for requirement in absent:
-        if requirement.locked or requirement.manual_edited or requirement.review_status in PROTECTED_STATUSES:
+        if is_protected_obj(requirement):
             protected_skipped += 1
             continue
         requirement.stale = True
@@ -1528,7 +1523,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
         .filter(Requirement.document_id == document.id, Requirement.fingerprint == fp, Requirement.deleted_at.is_(None))
         .first()
     )
-    if existing is not None and (existing.locked or existing.manual_edited or existing.review_status in PROTECTED_STATUSES):
+    if existing is not None and is_protected_obj(existing):
         stats["skipped_protected"] += 1
         return
 

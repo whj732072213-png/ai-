@@ -3473,14 +3473,6 @@ def update_project(project_id: int, payload: ProjectIn, db: Session = Depends(ge
     return _project_brief(db, project)
 
 
-def _protected_point(point: TestPoint) -> bool:
-    return bool(point.locked) or bool(point.manual_edited) or point.review_status in ("approved", "rejected")
-
-
-def _protected_case(case: TestCase) -> bool:
-    return bool(case.locked) or bool(case.manual_edited) or case.status in ("approved", "rejected")
-
-
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: int, confirm: bool = False, db: Session = Depends(get_db)):
     project = db.get(Project, project_id)

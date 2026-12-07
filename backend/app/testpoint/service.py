@@ -9,11 +9,11 @@ from app.core import fingerprint
 from app.core import jobs as job_governance
 from app.core.eta import estimate_eta
 from app.core.fingerprint import canonical as _canonical
+from app.core.protection import is_protected_obj
 from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
 from app.parsers.openapi import load_spec
 from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
 
-PROTECTED_STATUSES = {"approved", "rejected"}
 # P0-1：Schemathesis 产物与 rule/llm 同为「确定性生成源」，本轮未再生成的未保护点必须置 stale，
 # 否则契约变化后旧 fuzz 点持续残留为有效资产（docs/reviews/2026-12-06 P0-1）
 DETERMINISTIC_SOURCES = {"rule", "llm", "schemathesis"}
@@ -44,7 +44,7 @@ def _merge(points: list[dict]) -> list[dict]:
 
 
 def _is_protected(point: TestPoint) -> bool:
-    return bool(point.locked) or bool(point.manual_edited) or (point.review_status in PROTECTED_STATUSES)
+    return is_protected_obj(point)
 
 
 def _candidate_content(point: dict) -> dict:

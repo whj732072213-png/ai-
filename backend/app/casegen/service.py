@@ -10,13 +10,12 @@ from app.core import jobs as job_governance
 from app.core import fingerprint
 from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
+from app.core.protection import is_protected_obj
 from app.models import AiJob, Clarification, Document, Requirement, TestCase, TestCaseVersion, TestPoint
-
-PROTECTED_STATUSES = {"approved", "rejected"}
 
 
 def _is_protected(case: TestCase) -> bool:
-    return bool(case.locked) or bool(case.manual_edited) or (case.status in PROTECTED_STATUSES)
+    return is_protected_obj(case)
 
 
 def _content(case: TestCase) -> dict:
