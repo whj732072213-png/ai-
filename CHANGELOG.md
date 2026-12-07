@@ -4,6 +4,23 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-08 · 易用性术语规范 A 批 + B1 迁移 0024 代码开发
+
+**新增**
+- 前端术语统一层：`glossary.ts`（9 枚举 + 26 概念术语词典）、`TermTip.vue`、`HelpDrawer.vue`（顶栏「帮助与术语」抽屉）；品牌名统一「AI 自动化测试平台」。
+- 迁移 `0024`：requirement/test_point/test_case/business_rule 加 stale_reason/stale_at，test_case 加 meta，execution 加 skipped_conflict，requirement.stale 索引；回填 absent_in_reanalysis 并 `json_remove` 清理旧 meta.stale_reason 键（双源消解）。
+
+**修改**
+- `labels.ts`：REASONING 五词统一（依据不足/AI 推断/原文明确）、credibilityLevel 复用字典、lookup 拆分闭合枚举/开放集合。
+- 全站「审核→复核」术语统一（8 视图）；「随机抽验→抽样复核」「失效状态→数据状态」「已生成→AI 生成」；三页复核状态下拉字典化。
+- 三个 brief 加 stale_reason/stale_at；execution 响应加 skipped_conflict；模型同步 5 处新字段。
+
+**维护**
+- 归档 32 方案 v1.0–v1.3 与 B0 决策清单 v1–v3.1 至 docs/archive/；清理只读核查 WAL/SHM 临时文件。
+
+**测试**
+- pytest **732 passed**（728 基线 + 4 迁移测试）+ 前端 build 通过。
+
 ## 2026-12-07 · 工程结构治理轮（零业务变更）
 
 **维护**
