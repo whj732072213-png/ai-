@@ -24,10 +24,11 @@
 # 1. 前端构建
 cd frontend && npm install && npm run build
 
-# 2. 后端（配置 backend/.env：ATP_LLM_API_KEY、ATP_SECRET_KEY）
-cd ../backend && source .venv/bin/activate
-python -m app.cli initdb
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 2. 后端（首次需创建 venv 并装依赖；配置 backend/.env：ATP_LLM_API_KEY、ATP_SECRET_KEY，其余键见 backend/.env.example）
+cd ../backend
+python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
+./.venv/bin/python -m app.cli initdb     # 等价于 alembic upgrade head（建库+迁移）
+./.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 > 必须绑定 `127.0.0.1`：平台无鉴权，绑定到 `0.0.0.0` 会让同网段设备直接访问并改写你的测试资产。

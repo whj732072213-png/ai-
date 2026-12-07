@@ -60,6 +60,7 @@ cat > "$EXCL_FILE" <<'EOF'
 backend/.venv
 backend/.env
 backend/storage
+backend/.hypothesis
 frontend/node_modules
 .pytest_cache
 .tmp
@@ -67,6 +68,7 @@ __pycache__
 *.pyc
 .DS_Store
 .~*
+.coverage
 EOF
 
 if [ "$MODE" = "source" ]; then
