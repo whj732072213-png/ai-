@@ -337,15 +337,15 @@
 
 | 内容 | 文件 |
 |---|---|
-| 独立基准 | [00-test-baseline.md](00-test-baseline.md) |
-| 执行计划 | [01-test-execution-plan.md](01-test-execution-plan.md) |
-| 缺陷清单 | [defect-list.md](defect-list.md) |
+| 独立基准 | [00-test-baseline.md](../test-reports/00-test-baseline.md) |
+| 执行计划 | [01-test-execution-plan.md](../test-reports/01-test-execution-plan.md) |
+| 缺陷清单 | [defect-list.md](../test-reports/defect-list.md) |
 | 生成质量分析 | [generation-quality-report.md](generation-quality-report.md) |
 | 修复优先级 | [fix-priority-plan.md](fix-priority-plan.md) |
 | 性能与执行摘要 | [performance-and-execution-summary.md](performance-and-execution-summary.md) |
-| 跨项目劫持证据 | [20261202-cross-project-hijack.md](evidence/20261202-cross-project-hijack.md) |
-| 人资质量核查 | [hr-quality-notes.md](evidence/hr-quality-notes.md) |
-| 人资需求导出 | [hr-requirements.csv](evidence/hr-requirements.csv) |
-| 执行日志 | [execution-log.md](evidence/execution-log.md) |
+| 跨项目劫持证据 | [20261202-cross-project-hijack.md](../test-reports/evidence/20261202-cross-project-hijack.md) |
+| 人资质量核查 | [hr-quality-notes.md](../test-reports/evidence/hr-quality-notes.md) |
+| 人资需求导出 | [hr-requirements.csv](../test-reports/evidence/hr-requirements.csv) |
+| 执行日志 | [execution-log.md](../test-reports/evidence/execution-log.md) |
 | 截图 | `evidence/20261202-0*.png`（上传、进度、深链、刷新、接口） |
 | 原始文档 | `/Users/wanghongjian/Downloads/`（SHA-256 已核对，未修改） |

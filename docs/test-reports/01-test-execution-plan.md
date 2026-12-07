@@ -282,10 +282,10 @@
 |---|---|---|
 | `docs/test-reports/00-test-baseline.md` | 独立基准（本阶段） | ✅ 已生成 |
 | `docs/test-reports/01-test-execution-plan.md` | 本计划 | ✅ 已生成 |
-| `docs/test-reports/e2e-acceptance-report.md` | 执行报告（四文档、五维度、统计、结论） | 待执行 |
+| `docs/archive/e2e-acceptance-report.md` | 执行报告（四文档、五维度、统计、结论） | 待执行 |
 | `docs/test-reports/defect-list.md` | 缺陷清单（P0→P3，15 字段） | 待执行 |
-| `docs/test-reports/generation-quality-report.md` | 六类生成质量分析 | 待执行 |
-| `docs/test-reports/fix-priority-plan.md` | 优先修复建议 | 待执行 |
+| `docs/archive/generation-quality-report.md` | 六类生成质量分析 | 待执行 |
+| `docs/archive/fix-priority-plan.md` | 优先修复建议 | 待执行 |
 | `docs/test-reports/evidence/` | 截图、接口响应、SQL 结果、日志 | 执行中 |
 
 ---

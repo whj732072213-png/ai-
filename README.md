@@ -37,7 +37,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ## 验证
 
 ```bash
-cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 686 passed
+cd backend && ./.venv/bin/python -m pytest tests -q   # 基线 728 passed（以 docs/08 §0 实测为准）
 cd ../frontend && npm run build
 ```
 
@@ -61,7 +61,8 @@ cd ../frontend && npm run build
 | `docs/06-迭代记录.md` | 迭代历史（每次迭代必须追加） |
 | `docs/08-新对话启动上下文.md` | 压缩快照：新对话窗口直接复制/让 AI 读它 |
 | `docs/13-文档目录与维护指南.md` | **文档目录架构**：分层结构/单一事实来源/防漂移口径/维护规则 |
-| `docs/18-平台用户使用手册.docx` | 用户手册（Word 版，11 章 + 15 图） |
+| `docs/18-平台用户使用手册.docx` | 用户手册（Word 版，11 章，截图数量以 docx 为准） |
+| `审查指南.md` | 审查包封面：外部审查者的阅读顺序/快速验证/已知边界（每次打包审查前核对基线） |
 
 **版本记录（`docs/releases/`）**：
 
@@ -93,4 +94,4 @@ cd ../frontend && npm run build
 
 **待拍板方案（未实施）**：`docs/plans/25`（金标标注包，已并入 27 可选资料池）｜`docs/plans/26`（运营指标与轻量金标，待按 27 重评）｜`docs/plans/27`（评测中心低成本质量评判，已采纳·阶段 1–4 已实施·A/B 暂缓）｜`docs/plans/28`（HTML 原型需求分析初版，已由 31 迭代）｜`docs/plans/29`（方案 27 实施拆解）｜`docs/plans/30`（评测口径定义）｜`docs/plans/31`（HTML 原型需求分析评估与迭代版，阶段 A+B 已实施）
 
-**历史与证据**：`docs/archive/`（已实施阶段计划 03/07/09、审计快照与补丁、归档索引）｜`docs/test-reports/`（缺陷清单/基线/验收证据/V1.0.0-P1修复回归报告）｜`docs/reviews/`（产品与代码复核报告、优先级问题清单）
+**历史与证据**：`docs/archive/`（已实施阶段计划 03/07/09、审计快照与补丁、2026-12-02 验收轮报告、审查指南历史快照、归档索引）｜`docs/test-reports/`（缺陷清单/基线/验收证据/V1.0.0-P1修复回归报告）｜`docs/reviews/`（产品与代码复核报告、优先级问题清单）

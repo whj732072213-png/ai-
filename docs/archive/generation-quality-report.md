@@ -1,9 +1,9 @@
 # 生成质量分析报告
 
 > 对象：四份真实文档在平台上的需求分析、测试点、用例生成结果
-> 对照基准：[00-test-baseline.md](00-test-baseline.md)
+> 对照基准：[00-test-baseline.md](../test-reports/00-test-baseline.md)
 > 方法：全量统计 + 分层抽样人工核查；证据 quote 全量回查；关键规则按基准 R/E 编号逐条比对
-> 说明：本文只评价**生成内容质量**，不复述功能缺陷；缺陷编号见 [defect-list.md](defect-list.md)
+> 说明：本文只评价**生成内容质量**，不复述功能缺陷；缺陷编号见 [defect-list.md](../test-reports/defect-list.md)
 
 ---
 
