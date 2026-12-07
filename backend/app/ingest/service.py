@@ -108,6 +108,15 @@ def _extract(doc_type: str, filename: str, data, text: str):
         if not (diagnosis.get("visible_text_chars") or diagnosis.get("control_count")):
             raise ValueError("文件为空或无可解析内容（无可见文字与可识别控件）")
         return parsed, diagnosis, diagnosis, source
+    if doc_type == "html_zip":
+        # docs/plans/31 阶段 B：内存解压、防穿越/压缩炸弹、按 index.html 构建页面清单；
+        # raw 存页面源码清单 JSON（str 重解析路径不变），parsed 与 html 同构（chunker 复用）。
+        parsed = extractors.extract_html_zip(data)
+        source = parsed.pop("source")
+        diagnosis = dict(parsed.get("diagnosis") or {})
+        if not (diagnosis.get("page_count") or diagnosis.get("control_count")):
+            raise ValueError("压缩包内无有效 HTML 页面（无可见文字与可识别控件）")
+        return parsed, diagnosis, diagnosis, source
     parsed = extractors.extract_text(text)
     diagnosis = {"line_count": parsed["line_count"]}
     _ensure_has_content(doc_type, parsed, text)

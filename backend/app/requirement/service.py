@@ -97,10 +97,11 @@ def _quote_ok(quote: str, source: str) -> bool:
 
 
 def _evidence_targets(chunk) -> list[str]:
-    """docs/plans/31 P0-2：证据比对源。HTML 分块携带 evidence_text 原子条目列表
-    （单文本块/单属性值），逐条目匹配以拒绝跨控件拼接引文；其余格式回退 chunk.text。"""
+    """docs/plans/31 P0-2：证据比对源。HTML 家族分块携带 evidence_text 原子条目列表
+    （单文本块/单属性值），逐条目匹配以拒绝跨控件拼接引文——**空列表也按条目语义
+    （无目标=无证据），不得回退 chunk.text**；仅 None（其余格式）回退 chunk.text。"""
     entries = getattr(chunk, "evidence_text", None)
-    if entries:
+    if entries is not None:
         return [entry for entry in entries if entry]
     return [chunk.text or ""]
 
@@ -109,7 +110,18 @@ def _quote_ok_in_chunk(quote: str, chunk) -> bool:
     quote_norm = _normalize(quote)
     if not quote_norm:
         return False
-    return any(quote_norm in _normalize(target) for target in _evidence_targets(chunk))
+    # 仅 HTML 家族（evidence_text 非 None）允许"去空白"兜底：div 排版换行折叠出的
+    # 单空格与 LLM 引文的无空格形态视为同一原文（仍限定单个原子条目内匹配，
+    # 跨控件拼接依旧被拒）；其余格式保持既有逐字语义零变化。
+    html_family = getattr(chunk, "evidence_text", None) is not None
+    quote_compact = re.sub(r"\s+", "", quote_norm) if html_family else None
+    for target in _evidence_targets(chunk):
+        target_norm = _normalize(target)
+        if quote_norm in target_norm:
+            return True
+        if quote_compact and quote_compact in re.sub(r"\s+", "", target_norm):
+            return True
+    return False
 
 
 def _is_too_coarse(chunk_text: str, produced: list) -> bool:

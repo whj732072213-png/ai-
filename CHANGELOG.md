@@ -4,6 +4,31 @@
 > 详细背景与决策见 `docs/06-迭代记录.md`；维护规则见 `docs/00-AI开发工程规范.md` 第五条。
 > 基线（测试数）以 `backend && ./.venv/bin/python -m pytest tests -q` 实际输出为准。
 
+## 2026-12-07 · ZIP 原型包摄取 + 性能/易用性验证（docs/plans/31 阶段 B，pytest 728 passed）
+
+**新增**
+- 文档中心支持 `.zip` 离线 HTML 原型包（Axure/Mockplus 等导出，doc_type=`html_zip`）：内存解压不写盘；防路径穿越（绝对路径/`..` 跳级）、压缩炸弹（压缩比>200 且 >1MB）、加密成员拒绝；上限 5000 成员/解压 200MB/单页 5MB/总 HTML 50MB/500 页；`resources/data/plugins/__MACOSX` 等运行时目录不落库只计数；按 `index.html` 构建页面清单（每页标题/控件/链接/可见字数/编码/SPA 标志）；无 HTML 的包（如 Axure `.rp` 源文件）给出可行动提示；中文成员名还原（无 UTF-8 标志按 UTF-8→GBK 严格解码）。
+- `Document.raw` 存页面源码清单 JSON → 「重新解析」生成新版本可用；投影与 html 类型同构（chunker/证据链路复用）；大纲=页面标题；缓存命名空间 `requirement_htmlzip_v1`（指纹覆盖上下文+证据条目）。
+- 前端：标签「HTML 原型包」、上传 accept + `.zip`、reparse 白名单、支持文案。
+
+**修改（证据链 3 处修复，真实 Axure 样本验证发现）**
+- 正文段落缺失证据条目：HTML 解析器每个可见文字段自身成为原子证据条目（此前纯正文页面的 LLM 引文无从校验）。
+- 空条目列表回退修复：HTML 家族分块 `evidence_text=[]`（无条目）不再回退 `chunk.text`——无条目=无证据，合成标注不可冒充原文。
+- Axure div 换行折叠误杀修复：仅 HTML 家族在**单个原子条目内**增加"去空白"兜底匹配（跨控件拼接仍被拒）；其余格式 `_quote_ok` 语义零变化。
+
+**性能/易用性验证（真实开源样本）**
+- 真实 Axure 导出包（GitHub Axure-QQMusic，411 成员/解压 36MB）解析 **56ms**；261KB 单页 **33ms**；5MB 大页 **1.6s**；41 页合成包 <5s（测试固化）。
+- 错误提示/诊断/重解析/GKB 文件名全链路实测；验证报告 `docs/test-reports/html-prototype-perf-usability-20261207.md`。
+- 真实库端到端（项目「HTML 原型验收」重解析+真实 LLM 重分析）：doc 9 单 HTML 6 需求/证据 38、doc 10 自造 3 页包 15 需求/证据 42、doc 11 **真实 Axure 包 35 需求/87 规则/证据 176**——**越界全部 0**。
+
+**测试**
+- 新增 `tests/test_html_zip_ingest.py`（18 例：穿越/绝对路径/加密/压缩炸弹/成员与页面上限/超大页跳过/非 ZIP/无 HTML 包/入口与资源排除/投影/manifest 重解析不变/GBK 文件名/chunker 与大纲/性能冒烟/API 闭环）；`test_html_ingest.py` 补 3 例证据回归；全量 **728 passed, 1 warning**；前端 build 通过；无迁移、无新端点。
+
+**兼容性**
+- 仅加性变更：`.zip` 新文档类型与上传白名单扩展；既有格式解析/分块/证据/缓存行为不变（证据修复仅影响 HTML 家族分块）；数据库结构无变化（无迁移）。
+
+---
+
 ## 2026-12-07 · HTML 原型摄取与需求分析（docs/plans/31 阶段 A，pytest 707 passed）
 
 **新增**

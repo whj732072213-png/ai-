@@ -1,5 +1,7 @@
 import io
+import json
 import re
+import zipfile
 from html import unescape
 from html.parser import HTMLParser
 
@@ -129,7 +131,9 @@ class _HTMLStructureParser(HTMLParser):
             self.truncated = True
             return
         self.visible_text_chars += len(text)
-        self.units.append({"kind": "text", "text": text, "heading_path": list(self._heading_path())})
+        # 可见文字段本身即原子证据条目（docs/plans/31 P0-2·b）：
+        # 正文段落与标题/控件/链接一样都是原文，逐条匹配、不拼接。
+        self.units.append({"kind": "text", "text": text, "heading_path": list(self._heading_path()), "evidence": [text]})
 
     def _capture_label_from_seg(self) -> bool:
         """包裹式 <label>文案<input></label>：控件前的短文本视为标签（≤30 字启发式）。"""
@@ -472,6 +476,242 @@ def extract_html(data) -> dict:
     parsed["diagnosis"]["charset"] = charset
     parsed["source"] = source
     return parsed
+
+
+# ---------- ZIP 原型包（docs/plans/31 阶段 B） ----------
+
+_ZIP_MAX_MEMBERS = 5000
+_ZIP_MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+_ZIP_MAX_PAGES = 500
+_ZIP_MAX_PAGE_HTML_BYTES = 5 * 1024 * 1024
+_ZIP_MAX_TOTAL_HTML_BYTES = 50 * 1024 * 1024
+_ZIP_COMPRESSION_RATIO_LIMIT = 200
+_ZIP_RATIO_MIN_FILE_BYTES = 1024 * 1024
+_ZIP_RUNTIME_DIRS = ("resources/", "plugins/", "data/", "__macosx/")
+_ZIP_HTML_EXTS = (".html", ".htm")
+
+
+def _zip_member_name(info) -> str:
+    """成员名解码（易用性）：UTF-8 标志直接使用；否则 zipfile 已按 cp437 解码，
+    常见两类真实 zip：①UTF-8 字节但未置标志（macOS/多数现代工具）；②GBK 字节（中文 Windows 工具）。
+    以 cp437 可逆回编码后依次尝试 utf-8、gbk 严格解码还原真实名，均失败保持原样。"""
+    name = info.filename
+    if info.flag_bits & 0x800:
+        return name
+    try:
+        raw = name.encode("cp437")
+    except UnicodeEncodeError:
+        return name
+    for encoding in ("utf-8", "gbk"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return name
+
+
+def _zip_member_safe(info) -> str:
+    """防路径穿越：拒绝绝对路径与 .. 跳级（docs/plans/31 阶段 B 安全约束）。"""
+    normalized = _zip_member_name(info).replace("\\", "/")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:/", normalized):
+        raise ValueError("压缩包内存在绝对路径成员，已拒绝（路径穿越防护）")
+    if ".." in normalized.split("/"):
+        raise ValueError("压缩包内存在 .. 跳级路径成员，已拒绝（路径穿越防护）")
+    return normalized
+
+
+def _extract_html_zip_from_bytes(raw: bytes) -> dict:
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("不是有效的 ZIP 压缩包，请重新导出后上传") from exc
+    try:
+        infos = archive.infolist()
+        member_count = sum(1 for i in infos if not i.is_dir())
+        unpacked_bytes = sum(i.file_size for i in infos)
+        if member_count > _ZIP_MAX_MEMBERS:
+            raise ValueError(f"压缩包成员过多（{member_count} 个，上限 {_ZIP_MAX_MEMBERS}），请拆分后上传")
+        if unpacked_bytes > _ZIP_MAX_UNPACKED_BYTES:
+            raise ValueError(
+                f"压缩包解压后总量过大（{unpacked_bytes // (1024 * 1024)} MB，上限 "
+                f"{_ZIP_MAX_UNPACKED_BYTES // (1024 * 1024)} MB），请移除图片/视频等大资源后上传"
+            )
+
+        pages: list[dict] = []
+        assets_ignored = 0
+        runtime_ignored = 0
+        warnings: list[str] = []
+        total_html_bytes = 0
+
+        for info in infos:
+            if info.is_dir():
+                continue
+            name = _zip_member_safe(info)
+            lower = name.lower()
+            if lower.startswith(_ZIP_RUNTIME_DIRS):
+                runtime_ignored += 1
+                continue
+            if info.flag_bits & 0x1:
+                raise ValueError("压缩包内有加密文件，无法解析；请导出未加密的原型包后上传")
+            if (
+                info.file_size > _ZIP_RATIO_MIN_FILE_BYTES
+                and info.compress_size > 0
+                and info.file_size / info.compress_size > _ZIP_COMPRESSION_RATIO_LIMIT
+            ):
+                raise ValueError("压缩包压缩比异常（疑似压缩炸弹），已拒绝解析")
+            if not lower.endswith(_ZIP_HTML_EXTS):
+                assets_ignored += 1
+                continue
+            if len(pages) >= _ZIP_MAX_PAGES:
+                raise ValueError(f"压缩包内页面过多（超过 {_ZIP_MAX_PAGES} 页），请拆分后上传")
+            if info.file_size > _ZIP_MAX_PAGE_HTML_BYTES:
+                warnings.append(f"页面 {name} 超过 {_ZIP_MAX_PAGE_HTML_BYTES // (1024 * 1024)} MB，已跳过")
+                continue
+            total_html_bytes += info.file_size
+            if total_html_bytes > _ZIP_MAX_TOTAL_HTML_BYTES:
+                raise ValueError(
+                    f"压缩包内页面源码总量过大（超过 {_ZIP_MAX_TOTAL_HTML_BYTES // (1024 * 1024)} MB），请拆分后上传"
+                )
+            page_bytes = archive.read(info)
+            try:
+                page = extract_html(page_bytes)
+            except ValueError as exc:
+                warnings.append(f"页面 {name} 解析失败（{exc}），已跳过")
+                continue
+            page_title = (page.get("title") or "").strip() or name.rsplit("/", 1)[-1]
+            if not (page["diagnosis"].get("visible_text_chars") or page["diagnosis"].get("control_count")):
+                warnings.append(f"页面 {name} 无可见文字与控件，已跳过")
+                continue
+            pages.append(
+                {
+                    "path": name,
+                    "title": page_title,
+                    "charset": page.get("charset"),
+                    "parsed": page,
+                }
+            )
+    finally:
+        archive.close()
+
+    if not pages:
+        raise ValueError(
+            "压缩包内未找到可解析的 HTML 页面（若是 Axure `.rp` 源文件，请先在 Axure 中『发布 → 生成 HTML 文件』后打包上传；"
+            "若是 AI 生成的代码项目，请导出/构建为静态 HTML 后打包）"
+        )
+
+    entry = next(
+        (page for page in pages if page["path"].lower().split("/")[-1] in {"index.html", "index.htm"}),
+        pages[0],
+    )
+    return _build_html_zip_projection(entry, pages, runtime_ignored, assets_ignored, warnings)
+
+
+def _build_html_zip_projection(entry: dict, pages: list[dict], runtime_ignored: int, assets_ignored: int, warnings: list[str]) -> dict:
+    """把各页面解析投影合并为与 html 类型同构的投影（chunker/证据链路零改动复用）。"""
+    sections: list[dict] = []
+    text_parts: list[str] = []
+    page_summaries: list[dict] = []
+    total = {
+        "control_count": 0,
+        "link_count": 0,
+        "heading_count": 0,
+        "visible_text_chars": 0,
+        "form_count": 0,
+        "script_count_ignored": 0,
+    }
+    for page in pages:
+        page_title = page["title"]
+        diagnosis = page["parsed"]["diagnosis"]
+        text_parts.append(f"页面：{page_title}\n{page['parsed']['text']}")
+        for section in page["parsed"].get("sections") or []:
+            path = list(section.get("heading_path") or [])
+            if path and path[0] == page_title:
+                heading_path = path
+            else:
+                heading_path = [page_title] + path
+            sections.append(
+                {
+                    "heading_path": heading_path,
+                    "text": section.get("text") or "",
+                    "evidence_text": list(section.get("evidence_text") or []),
+                }
+            )
+        page_summaries.append(
+            {
+                "path": page["path"],
+                "title": page_title,
+                "charset": page.get("charset"),
+                "visible_text_chars": diagnosis.get("visible_text_chars", 0),
+                "heading_count": diagnosis.get("heading_count", 0),
+                "link_count": diagnosis.get("link_count", 0),
+                "form_count": diagnosis.get("form_count", 0),
+                "control_count": diagnosis.get("control_count", 0),
+                "script_count_ignored": diagnosis.get("script_count_ignored", 0),
+                "spa_shell_suspect": diagnosis.get("spa_shell_suspect", False),
+            }
+        )
+        for key in total:
+            total[key] += diagnosis.get(key, 0) or 0
+    manifest_pages = [
+        {"path": page["path"], "charset": page.get("charset"), "source": page["parsed"]["source"]}
+        for page in pages
+    ]
+    return {
+        "parser_version": "htmlzip-v1",
+        "title": entry["title"],
+        "entry_page": entry["path"],
+        "text": "\n\n".join(text_parts),
+        "sections": sections,
+        "pages": page_summaries,
+        "diagnosis": {
+            "title": entry["title"],
+            "entry_page": entry["path"],
+            "page_count": len(pages),
+            "asset_files_ignored": assets_ignored,
+            "runtime_files_ignored": runtime_ignored,
+            "total_html_bytes": sum(len(p["source"].encode("utf-8")) for p in manifest_pages),
+            "spa_shell_suspect": any(p["spa_shell_suspect"] for p in page_summaries),
+            "warnings": warnings,
+            **total,
+        },
+        "source": json.dumps({"parser": "htmlzip-v1", "pages": manifest_pages}, ensure_ascii=False),
+    }
+
+
+def _extract_html_zip_from_manifest(manifest_text: str) -> dict:
+    """重解析路径：Document.raw 存的页面清单 JSON（str 输入禁止再编码，GBK 页面重解析不变）。"""
+    try:
+        manifest = json.loads(manifest_text)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("HTML 原型包版本数据损坏，请删除后重新上传") from exc
+    pages = []
+    warnings = []
+    for item in manifest.get("pages") or []:
+        source = item.get("source") or ""
+        if not source.strip():
+            continue
+        try:
+            page = extract_html(source)
+        except ValueError as exc:
+            warnings.append(f"页面 {item.get('path')} 解析失败（{exc}），已跳过")
+            continue
+        page_title = (page.get("title") or "").strip() or (item.get("path") or "").rsplit("/", 1)[-1]
+        pages.append({"path": item.get("path") or "", "title": page_title, "charset": item.get("charset"), "parsed": page})
+    if not pages:
+        raise ValueError("HTML 原型包内没有可解析的页面，请删除后重新上传")
+    entry = next(
+        (page for page in pages if page["path"].lower().split("/")[-1] in {"index.html", "index.htm"}),
+        pages[0],
+    )
+    return _build_html_zip_projection(entry, pages, 0, 0, warnings)
+
+
+def extract_html_zip(data) -> dict:
+    """ZIP 原型包静态摄取（docs/plans/31 阶段 B）：内存解压、防穿越/压缩炸弹、资源目录不落库、
+    按 index.html 构建页面清单；bytes=压缩包原始字节；str=已存页面清单 JSON（重解析路径）。"""
+    if isinstance(data, str):
+        return _extract_html_zip_from_manifest(data)
+    return _extract_html_zip_from_bytes(bytes(data))
 
 
 def _safe_cell(value):

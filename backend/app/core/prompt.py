@@ -112,7 +112,7 @@ def requirement_extraction_prompt(
     doc_type: str = "",
 ) -> tuple[str, str]:
     system = REQUIREMENT_EXTRACTION_SYSTEM
-    if doc_type == "html":
+    if doc_type in ("html", "html_zip"):
         system += "\n" + HTML_EXTRACTION_TAIL
     if fine_grained:
         system += FINE_GRAINED_TAIL

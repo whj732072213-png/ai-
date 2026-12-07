@@ -36,6 +36,8 @@ def detect_doc_type(filename: str, text: str) -> str:
         return "spreadsheet"
     if ext in {".html", ".htm"}:
         return "html"
+    if ext == ".zip":
+        return "html_zip"
     if ext == ".txt":
         return "text"
     return "text"

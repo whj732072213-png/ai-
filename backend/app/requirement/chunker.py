@@ -162,6 +162,9 @@ def build_document_outline(parsed: dict, doc_type: str, *, max_chars: int = 800)
         if not headings:
             title = (parsed.get("title") or "").strip()
             headings = [title] if title else []
+    elif doc_type == "html_zip":
+        headings = [(p.get("title") or "").strip() for p in parsed.get("pages") or []]
+        headings = [h for h in headings if h]
     else:
         return ""
     headings = [h for h in headings if h]
@@ -563,8 +566,9 @@ def _html(parsed: dict, max_chars: int) -> list[Chunk]:
             continue
         evidence = [entry for entry in (section.get("evidence_text") or []) if entry]
         for block in _split_blocks(text, max_chars):
+            # 注意：保留空列表语义（区别于 None）——HTML 家族按原子条目校验，不得回退 chunk.text
             chunks.append(
-                Chunk(len(chunks), section_name, None, None, None, block, evidence_text=evidence or None)
+                Chunk(len(chunks), section_name, None, None, None, block, evidence_text=evidence)
             )
     return chunks
 
@@ -579,6 +583,8 @@ def chunk_document(parsed: dict, doc_type: str, *, max_chars: int = 1200, min_ch
     elif doc_type == "spreadsheet":
         chunks = _spreadsheet(parsed, max_chars)
     elif doc_type == "html":
+        chunks = _html(parsed, max_chars)
+    elif doc_type == "html_zip":
         chunks = _html(parsed, max_chars)
     else:
         chunks = _text(parsed, max_chars)

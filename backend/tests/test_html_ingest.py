@@ -204,6 +204,35 @@ def test_quote_ok_in_chunk_atomic_boundary():
     assert not _quote_ok_in_chunk("请输入客户名称minlength=2", chunk)
 
 
+def test_quote_ok_in_chunk_whitespace_flexible_only_html_family():
+    # div 排版换行折叠：HTML 家族允许去空白兜底（仍限定单条目），其余格式零变化
+    html_chunk = Chunk(0, "", None, None, None, "隐私保护 指引概要", evidence_text=["隐私保护 指引概要"])
+    assert _quote_ok_in_chunk("隐私保护指引概要", html_chunk)
+    text_chunk = Chunk(0, "", None, None, None, "隐私保护 指引概要", evidence_text=None)
+    assert not _quote_ok_in_chunk("隐私保护指引概要", text_chunk)
+
+
+def test_html_prose_text_is_atomic_evidence():
+    # 纯正文段落也是原文原子条目（P0-2·b 回归）：正文 quote 可通过、拼接仍被拒
+    parsed = extract_html(
+        "<html><meta charset='utf-8'><body><p>业务人员录入客户信息。</p><p>财务人员审核报销单。</p></body></html>".encode(
+            "utf-8"
+        )
+    )
+    section = parsed["sections"][0]
+    assert "业务人员录入客户信息。" in section["evidence_text"]
+    assert "财务人员审核报销单。" in section["evidence_text"]
+    chunk = Chunk(0, "", None, None, None, section["text"], evidence_text=section["evidence_text"])
+    assert _quote_ok_in_chunk("业务人员录入客户信息。", chunk)
+    assert not _quote_ok_in_chunk("业务人员录入客户信息。财务人员审核报销单。", chunk)
+
+
+def test_quote_ok_in_chunk_empty_entries_never_fall_back():
+    # 空条目列表 ≠ None：HTML 家族无原子条目时不得回退 chunk.text（P0-2·b 回归）
+    chunk = Chunk(0, "", None, None, None, "上下文里的合成标注", evidence_text=[])
+    assert not _quote_ok_in_chunk("上下文里的合成标注", chunk)
+
+
 def test_quote_ok_in_chunk_falls_back_to_text():
     chunk = Chunk(0, "", None, None, None, "普通文本块内容", evidence_text=None)
     assert _quote_ok_in_chunk("普通文本块内容", chunk)

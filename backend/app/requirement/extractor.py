@@ -75,11 +75,12 @@ def extract_from_chunk(
         content_fp = chunk_fingerprint(chunk.text)
         outline_suffix = f"_o{chunk_fingerprint(outline)}" if outline else ""
         if getattr(chunk, "evidence_text", None) is not None:
-            # docs/plans/31 P1-1：HTML 独立命名空间，不动既有 v5；
+            # docs/plans/31 P1-1：HTML/HTML 原型包独立命名空间，不动既有 v5；
             # 指纹覆盖模型上下文与 evidence_text（证据口径变化即缓存失效）。
             evidence_fp = chunk_fingerprint("\n".join(chunk.evidence_text))
-            namespace = "requirement_html_fine_v1" if fine_grained else "requirement_html_v1"
-            operation_id = f"{namespace}_{chunk.index}_{content_fp}_e{evidence_fp}{outline_suffix}"
+            namespace = {"html": "requirement_html", "html_zip": "requirement_htmlzip"}.get(doc_type, "requirement_html")
+            base = f"{namespace}_fine_v1" if fine_grained else f"{namespace}_v1"
+            operation_id = f"{base}_{chunk.index}_{content_fp}_e{evidence_fp}{outline_suffix}"
         else:
             operation_id = (
                 f"requirement_chunk_fine_v5_{chunk.index}_{content_fp}{outline_suffix}"

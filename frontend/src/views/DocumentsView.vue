@@ -11,12 +11,12 @@
       <el-upload
         :show-file-list="false"
         :http-request="handleUpload"
-        accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql,.html,.htm"
+        accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql,.html,.htm,.zip"
       >
         <el-button type="primary" :loading="uploading" :disabled="!projectId" :title="projectId ? '上传文档' : '请先在「项目管理」创建/选择项目'">上传文档</el-button>
       </el-upload>
       <el-button @click="loadDocuments">刷新</el-button>
-      <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL/HTML 原型；（图片需视觉模型）</span>
+      <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL/HTML/ZIP 原型包；（图片需视觉模型）</span>
     </div>
 
     <el-table :data="documents" v-loading="loading" size="small">
@@ -385,8 +385,8 @@ async function selectVersion(row: Record<string, unknown>) {
 
 function reparsable(row: DocumentItem): boolean {
   // 仅文本类文档支持重新解析；OpenAPI/接口 Markdown 解析结果依赖源文件，二进制文档只存解析文本。
-  // HTML 存解码后的原始源码（docs/plans/31），重新解析即按新解析器版本生成新文档版本。
-  return ["text", "markdown", "db_schema", "html"].includes(row.doc_type);
+  // HTML 存解码后的原始源码、HTML 原型包存页面源码清单（docs/plans/31），重新解析生成新版本。
+  return ["text", "markdown", "db_schema", "html", "html_zip"].includes(row.doc_type);
 }
 
 async function reparse(row: DocumentItem) {
