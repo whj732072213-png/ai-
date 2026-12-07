@@ -243,6 +243,6 @@ flowchart LR
 
 ## 11. 参考资料
 
-- 上游方案：`docs/plans/28-HTML原型需求分析方案.md`（初版，含官方产品文档与 OWASP 参考链接）。
+- 上游方案：`docs/archive/28-HTML原型需求分析方案.md`（初版，含官方产品文档与 OWASP 参考链接）。
 - 行为规范：`docs/00-AI开发工程规范.md`、`AGENTS.md`。
 - 代码事实来源（全部以符号名定位）：`backend/app/ingest/{service,detect,extractors}.py`、`backend/app/api/routes.py`、`backend/app/requirement/{chunker,extractor,service}.py`、`backend/app/core/{prompt,cache,fingerprint,jobs}.py`、`backend/app/models/__init__.py`、`frontend/src/views/DocumentsView.vue`、`frontend/src/utils/labels.ts`。
