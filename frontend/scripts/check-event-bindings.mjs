@@ -4,8 +4,9 @@
 // 约定：带参数的方法必须显式调用（@click="generateCases()" / @click="fn(row)"）。
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = process.argv[2] || new URL("../src", import.meta.url).pathname;
+const root = process.argv[2] || fileURLToPath(new URL("../src", import.meta.url));
 const problems = [];
 
 function walk(dir) {

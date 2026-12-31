@@ -1,3 +1,10 @@
+/* ============================================================
+ * AI 自动化测试平台 · 全局设计规范（Design System）
+ * docs/plans/36 —— 所有页面统一从本文件取色/取圆角/取阴影，
+ * 业务页面禁止再硬编码十六进制颜色（Element Plus 组件由
+ * --el-* 桥接变量一次性统一，自定义样式用 --app-* 变量）。
+ * ============================================================ */
+
 html,
 body,
 #app {
@@ -6,18 +13,205 @@ body,
 }
 
 :root {
-  --app-bg: #f5f7fa;
-  --text-primary: #303133;
-  --text-secondary: #606266;
-  --text-muted: #909399;
-  --border-light: #ebeef5;
-  --brand: #2563eb;
-  --card-radius: 10px;
+  /* ---------- 色彩：品牌与语义（任务书建议值） ---------- */
+  --app-bg: #f5f7fa;            /* 页面背景 */
+  --app-card-bg: #ffffff;       /* 卡片背景 */
+  --app-sidebar-bg: #fcfdff;    /* 侧栏背景 */
+  --app-text-primary: #1f2937;  /* 主文字 */
+  --app-text-secondary: #5b6677;/* 次级文字（F2：白底 5.81 / #f9fafb 5.56 / 页面底 #f5f7fa 5.42 / #f3f4f6 5.28） */
+  --app-text-hint: #64748b;     /* 信息性小字（F2：白底 4.76 / #f9fafb 4.55；页面底/浅色底上请用 secondary，避免 4.3x 临界） */
+  --app-text-muted: #94a3b8;    /* 仅装饰/分隔点/水印（信息性文字禁止使用；占位符已改用 hint） */
+  --app-brand: #2563eb;         /* 品牌主色 */
+  --app-success: #16a34a;       /* 成功/通过（大数字/状态点/装饰；小字文本用 --app-success-text） */
+  --app-warning: #d97706;       /* 警告/待处理（大数字/状态点/装饰；小字文本用 --app-warning-text） */
+  --app-danger: #dc2626;        /* 错误/失败（白底 4.83:1；浅色底/浅蓝底上用 --app-danger-text） */
+  --app-success-text: #15803d;  /* 成功语义文本（F2：白底 5.02:1 / #f9fafb 4.80:1 / #f3f4f6 4.56:1） */
+  --app-warning-text: #b45309;  /* 警告语义文本（F2：白底 5.02:1 / #f9fafb 4.81:1 / #f3f4f6 4.56:1） */
+  --app-danger-text: #b01e1e;   /* 错误语义文本（F2：白底 6.88:1 / 浅红底 #fce9e9 5.89:1 / 浅蓝底 #eef4ff 6.23:1） */
+  --app-hover-bg: #f1f5f9;      /* 可点行/按钮统一 hover 背景（F2） */
+  --app-focus-ring: #2563eb;    /* 键盘 focus-visible 轮廓（F2：白底 5.17:1 / #f9fafb 4.95:1） */
+  --app-border: #e5e7eb;        /* 常规边框 */
+  --app-border-light: #f3f4f6;  /* 分隔线/浅边框 */
+  --app-fill: #f9fafb;          /* 浅灰底（hover 统一走 --app-hover-bg） */
+
+  /* ---------- 方案 63：工作台状态表面补充（仅新增，不改既有值；供工作台状态标签/错误块使用） ---------- */
+  --app-border-strong: #cbd5e1; /* 主面板/强调边界 */
+  --app-success-surface: #dcfce7;
+  --app-success-border: #86efac;
+  --app-warning-surface: #fef3c7;
+  --app-warning-border: #fcd34d;
+  --app-danger-surface: #fee2e2;
+  --app-danger-border: #fca5a5;
+  --app-info-surface: #eef4ff;
+  --app-info-border: #bfdbfe;
+
+  /* ---------- 侧栏导航 ---------- */
+  --app-sidebar-border: #dfe5ef;
+  --app-sidebar-text: #34445d;
+  --app-sidebar-text-hover: #142a4b;
+  --app-sidebar-group-text: #586a85;
+  --app-sidebar-icon: #627796;
+  --app-sidebar-scrollbar: #c4cede;
+  --app-sidebar-active-bg: #e7efff;
+  --app-sidebar-active-text: #194dc2;
+  --app-sidebar-accent: var(--app-brand);
+  --app-sidebar-hover-bg: #eff3f9;
+  --app-sidebar-line: #e0e7f1;
+  --app-sidebar-brand-text: #162b4c;
+  --app-on-brand: #ffffff;               /* 品牌色底上的白字 */
+
+  /* ---------- 字体 ---------- */
+  --app-font-family: -apple-system, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "微软雅黑", "Helvetica Neue", Arial, sans-serif;
+  --app-font-size: 14px;
+
+  /* ---------- 间距（4px 基础栅格） ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* ---------- 圆角 ---------- */
+  --radius-sm: 6px;  /* 控件 */
+  --radius-md: 8px;  /* 卡片内块/小卡 */
+  --radius-lg: 10px; /* 卡片 */
+
+  /* ---------- 阴影（克制使用：卡片平铺 sm、hover 至多 md、弹层 lg） ---------- */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 10px 24px rgba(15, 23, 42, 0.12);
+
+  /* ==========================================================
+   * Element Plus 主题桥接：一次覆盖、全站组件生效。
+   * 派生色按 EP 官方公式（light-i = 白 i0% + 主色 (1−i0)%，
+   * dark-2 = 主色 80% + 黑 20%）计算。
+   * ========================================================== */
+  --el-font-family: var(--app-font-family);
+
+  /* 品牌主色 #2563EB */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #6692f1;
+  --el-color-primary-light-5: #92b1f5;
+  --el-color-primary-light-7: #bed0f9;
+  --el-color-primary-light-8: #d3e0fb;
+  /* F2：原 #e9effd 上品牌蓝仅 4.49:1（primary 标签/浅蓝底链接临界失败）；#eef4ff 上 4.68:1 */
+  --el-color-primary-light-9: #eef4ff;
+  --el-color-primary-dark-2: #1e4fbc;
+
+  /* 成功 #16A34A → F2：EP 文本/标签/按钮基色改用 #15803D（白底 5.02:1；浅底 4.55:1），
+   * --app-success 仍保留给大数字/状态点/装饰（≥3:1 即可）。 */
+  --el-color-success: #15803d;
+  --el-color-success-light-3: #5cbf80;
+  --el-color-success-light-5: #8bd1a5;
+  --el-color-success-light-7: #b9e3c9;
+  --el-color-success-light-8: #d0eddb;
+  --el-color-success-light-9: #eaf7ee; /* #15803D 在其上 4.55:1（原 #e8f6ed 为 4.50 临界） */
+  --el-color-success-dark-2: #12823b;
+
+  /* 警告 #D97706 → F2：#B45309（白底 5.02:1）；--app-warning 保留给大数字/状态点/装饰 */
+  --el-color-warning: #b45309;
+  --el-color-warning-light-3: #e4a051;
+  --el-color-warning-light-5: #ecbb83;
+  --el-color-warning-light-7: #f4d6b4;
+  --el-color-warning-light-8: #f7e4cd;
+  --el-color-warning-light-9: #fffbeb; /* 信息小字 #64748B 在其上 4.59:1（原 #fbf1e6 仅 4.27） */
+  --el-color-warning-dark-2: #ae5f05;
+
+  /* 错误 #DC2626（白底 4.83:1 已达标）；同步桥接 EP error 系列（原本未桥接，
+   * el-alert type=error 用的是默认 #F56C6C，在 #FEF0F0 上仅约 2.9:1）。 */
+  --el-color-danger: #dc2626;
+  --el-color-danger-light-3: #e76767;
+  --el-color-danger-light-5: #ee9393;
+  --el-color-danger-light-7: #f5bebe;
+  --el-color-danger-light-8: #f8d4d4;
+  --el-color-danger-light-9: #fce9e9;
+  --el-color-danger-dark-2: #b01e1e;
+  --el-color-error: #dc2626;
+  --el-color-error-light-3: #e76767;
+  --el-color-error-light-5: #ee9393;
+  --el-color-error-light-7: #f5bebe;
+  --el-color-error-light-8: #f8d4d4;
+  --el-color-error-light-9: #fce9e9;
+  --el-color-error-dark-2: #b01e1e;
+
+  /* 信息 #909399 → F2：#5B6677（浅底 #F4F4F5 上 5.29:1、白底 5.81:1；原 #909399 仅约 2.8–3.1:1） */
+  --el-color-info: #5b6677;
+
+  /* 文字（EP 三级 + 占位/禁用） */
+  --el-text-color-primary: #1f2937;
+  --el-text-color-regular: #64748b;
+  --el-text-color-secondary: var(--app-text-secondary); /* F2：原 #94a3b8 仅 2.56:1；el-descriptions 等灰底次级文字同步可读 */
+  --el-text-color-placeholder: var(--app-text-hint); /* F2：原 #94a3b8 仅 2.56:1；占位提示也是信息文本（筛选器/输入提示） */
+  --el-text-color-disabled: #cbd5e1;
+
+  /* 边框（base/light/lighter/extra-light → slate 系） */
+  --el-border-color: #e5e7eb;
+  --el-border-color-light: #e5e7eb;
+  --el-border-color-lighter: #f3f4f6;
+  --el-border-color-extra-light: #f9fafb;
+  --el-border-color-dark: #d1d5db;
+  --el-border-color-hover: #cbd5e1;
+
+  /* 填充 */
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f5f7fa;
+  --el-fill-color-lighter: #f9fafb;
+  --el-fill-color-extra-light: #fcfcfd;
+  --el-fill-color-dark: #e5e7eb;
+  --el-fill-color-darker: #d1d5db;
+  --el-fill-color: #f3f4f6;
+
+  /* 背景 */
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f5f7fa;
+  --el-bg-color-overlay: #ffffff;
+
+  /* 禁用态 */
+  --el-disabled-bg-color: #f3f4f6;
+  --el-disabled-text-color: #cbd5e1;
+  --el-disabled-border-color: #e5e7eb;
+
+  /* 圆角（控件 6px、小控件 4px，卡片走 --radius-lg） */
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+}
+
+/* 高密度工作台的文字和操作对比度单独控制，其他页面仍使用全局基线。 */
+.page.dashboard {
+  --app-text-primary: #152238;
+  --app-text-secondary: #526075;
+  --app-brand: #1d55d8;
+  --app-action-hover: #1949ba;
+  --app-action-pressed: #163993;
+  --app-review-bg: #fff4dc;
+  --app-review-text: #914905;
+  --app-error-bg: #fef1f0;
 }
 
 body {
-  font-size: 14px;
-  color: var(--text-primary);
+  font-family: var(--app-font-family);
+  font-size: var(--app-font-size);
+  color: var(--app-text-primary);
+}
+
+/* ============================================================
+ * 键盘焦点可见性（F2 / WCAG 2.4.7、1.4.11）
+ * 统一 2px 高对比轮廓；EP 组件保留自身 focus 机制，但 outline 改用
+ * --app-focus-ring（原 primary-light-5 对白底仅约 2.1:1）。
+ * 不覆盖 input/textarea/select 的 EP box-shadow 焦点样式。
+ * ============================================================ */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible,
+[role="link"]:focus-visible {
+  outline: 2px solid var(--app-focus-ring);
+  outline-offset: 2px;
+}
+.el-button {
+  --el-button-outline-color: var(--app-focus-ring);
 }
 
 .page {
@@ -35,14 +229,21 @@ body {
 }
 
 .muted {
-  color: var(--text-muted);
+  /* F2：信息性小字改可读色（原 #94a3b8 仅 2.56:1）。用 secondary 而非 hint：
+   * 页面里 .muted 常直接放在页面底 #f5f7fa / 浅色块上（#64748b 在其上仅 4.43:1）。 */
+  color: var(--app-text-secondary);
   font-size: 12px;
 }
 
+/* 下拉浮层：统一加强阴影，明确「浮在页面上方」（避免与表格/表头背景混在一起） */
+.el-select__popper.el-popper {
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16) !important;
+}
+
 pre.json {
-  background: #f5f7fa;
+  background: var(--app-bg);
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   max-height: 360px;
   overflow: auto;
   font-size: 12px;
@@ -50,19 +251,24 @@ pre.json {
   word-break: break-all;
 }
 
-/* 统一卡片层级：与页面标题/面板标题形成一致的层级感 */
+/* ---------- 统一卡片层级：与页面标题/面板标题形成一致的层级感 ---------- */
 .el-card {
-  border-radius: var(--card-radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 .el-card__header {
   padding: 16px 20px;
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--app-text-primary);
+}
+.el-table {
+  /* F2：表格行 hover 与全站统一（原 #f5f7fa，与白底几乎无差别） */
+  --el-table-row-hover-bg-color: var(--app-hover-bg);
 }
 .el-table th.el-table__cell {
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--app-text-secondary);
 }
 /* 表格行内操作按钮间距收紧：避免操作列在宽屏/窄列下折行，同时保持可点 */
 .el-table .el-button + .el-button {
@@ -72,4 +278,142 @@ pre.json {
 .el-drawer__title {
   font-size: 16px;
   font-weight: 600;
+}
+
+/* ============================================================
+ * hover 反馈统一（F2 / docs/plans/60 §6.2）
+ * 原则：hover 只加深/加底，不让文字或按钮对比度变浅。
+ * - 链接/文字按钮：hover 文本加深（原 primary-light-5 对白底约 2.2:1）；
+ * - 实心语义按钮：hover 加深而非变浅（原 primary-light-3 上白字仅 3.02:1）；
+ * - 文字按钮：hover 底色用 --app-hover-bg（原 #f5f7fa 几乎不可见）。
+ * ============================================================ */
+.el-button.is-link {
+  --el-button-hover-link-text-color: var(--el-color-primary-dark-2);
+}
+.el-button.is-link.el-button--primary {
+  --el-button-hover-link-text-color: var(--el-color-primary-dark-2);
+}
+.el-button.is-link.el-button--success {
+  --el-button-hover-link-text-color: var(--app-success-text);
+}
+.el-button.is-link.el-button--warning {
+  --el-button-hover-link-text-color: var(--app-warning-text);
+}
+.el-button.is-link.el-button--danger {
+  --el-button-hover-link-text-color: var(--el-color-danger-dark-2);
+}
+.el-button.is-link.el-button--info {
+  --el-button-hover-link-text-color: var(--app-text-primary);
+}
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed) {
+  --el-button-hover-bg-color: var(--el-color-primary-dark-2);
+  --el-button-hover-border-color: var(--el-color-primary-dark-2);
+}
+.el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed) {
+  --el-button-hover-bg-color: var(--el-color-success-dark-2);
+  --el-button-hover-border-color: var(--el-color-success-dark-2);
+}
+.el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed) {
+  --el-button-hover-bg-color: var(--el-color-warning-dark-2);
+  --el-button-hover-border-color: var(--el-color-warning-dark-2);
+}
+.el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed) {
+  --el-button-hover-bg-color: var(--el-color-danger-dark-2);
+  --el-button-hover-border-color: var(--el-color-danger-dark-2);
+}
+.el-button.is-text:not(.is-disabled):hover,
+.el-button.is-text:not(.is-disabled).is-has-bg:hover {
+  background-color: var(--app-hover-bg);
+}
+
+/* F2：浅底语义标签/错误提示的文本加深到 ≥4.5:1（底色保持原浅色，只换文本 token）。 */
+.el-tag.el-tag--danger:not(.el-tag--dark) {
+  --el-tag-text-color: var(--app-danger-text); /* #b01e1e 在 #fce9e9 上 5.89:1，白底 6.88:1（EP 原选择器 .el-tag.el-tag--danger 优先级更高） */
+}
+.el-alert--error.is-light,
+.el-alert--error.is-light .el-alert__description {
+  color: var(--app-danger-text); /* #b01e1e 在 #fce9e9 上 5.89:1（原 #f56c6c 约 2.9:1） */
+}
+/* F2：错误消息/图标原 #dc2626 在 #fce9e9 上 4.13:1 → 文本改 danger-text（5.89:1） */
+.el-message--error {
+  --el-message-text-color: var(--app-danger-text);
+}
+.el-message-icon--error {
+  color: var(--app-danger-text);
+}
+/* F2：带边框 el-descriptions 的标签原为 regular #64748b，在 #f5f7fa 底上 4.43:1 → 改 secondary（5.42:1） */
+.el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  color: var(--app-text-secondary);
+}
+/* F2：下拉选项 hover 时文字加深（原 #64748b 在 #f5f7fa 上 4.43:1）；已选中项保持品牌蓝 */
+.el-select-dropdown__item.is-hovering:not(.is-selected) {
+  color: var(--app-text-primary);
+}
+/* F2：复选框/单选框标签原为 regular #64748b，在灰底（如弹窗内浅灰区块 #f5f7fa）上 4.43:1 → 改 secondary（5.42:1） */
+.el-checkbox {
+  --el-checkbox-text-color: var(--app-text-secondary);
+}
+.el-radio {
+  --el-radio-text-color: var(--app-text-secondary);
+}
+
+/* ============================================================
+ * 公共 UI 样式类（关键公共组件规范，docs/plans/36 阶段 3）
+ * 供工作台与各业务页面复用，避免每页重复定义。
+ * ============================================================ */
+
+/* 面板头部：标题 + 右侧操作/提示 */
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--app-text-primary);
+}
+.panel-hint {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--app-text-secondary); /* F2：信息性提示改可读色（原 #94a3b8 仅 2.56:1） */
+}
+
+/* 状态圆点：8px，语义色只表达业务状态；非文本 UI 需 ≥3:1（F2） */
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--app-text-hint); /* 中性/待定：原 #94a3b8 对白底 2.56:1 → 现 4.76:1 */
+  flex: none;
+}
+.status-dot.ok {
+  background: var(--app-success); /* 3.30:1（大色块/圆点 ≥3:1） */
+}
+.status-dot.running {
+  background: var(--app-warning); /* 3.19:1 */
+}
+.status-dot.fail {
+  background: var(--app-danger); /* 4.83:1 */
+}
+.status-dot.pending {
+  background: var(--app-text-hint); /* 4.76:1（F2：原 muted 仅 2.56:1） */
+}
+.status-dot.info {
+  background: var(--app-brand); /* 5.17:1 */
+}
+
+/* 数字排版：表格数字对齐 */
+.stat-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 空态提示：面板内居中弱化文案（F2：改可读色，不再使用 muted） */
+.empty-hint {
+  padding: 14px 0;
+  font-size: 13px;
+  color: var(--app-text-secondary);
+  text-align: center;
 }

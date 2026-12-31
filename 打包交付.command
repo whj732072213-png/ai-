@@ -27,7 +27,7 @@ set -u
 #   - 前端改含完整源码（src/public/scripts/配置），不含 dist（开发者自行构建）
 #   - 包含 backend/tests 全量测试（开发者自行回归）
 #
-# 两者共同排除：本机数据库与运行数据（backend/storage/）、真实 backend/.env、
+# 两者共同排除：本机数据库与运行数据（backend/storage/）、真实 backend/.env 及前端本机环境文件、
 #   缓存（__pycache__/.pytest_cache/.tmp/.DS_Store/*.pyc）、开发依赖（.venv/node_modules）。
 # ============================================================
 
@@ -61,6 +61,7 @@ backend/.venv
 backend/.env
 backend/storage
 backend/.hypothesis
+frontend/.env*
 frontend/node_modules
 .pytest_cache
 .tmp

@@ -1,0 +1,1901 @@
+{
+  "projectId": 15,
+  "env": {
+    "id": 32,
+    "name": "业务链路C-mock环境",
+    "base_url": "http://127.0.0.1:4173"
+  },
+  "scenario": {
+    "id": 167,
+    "code": "bizchain-c-employee-list",
+    "name": "业务链路C-员工列表页校验"
+  },
+  "suite": {
+    "id": 44,
+    "name": "业务链路C-失败定位套件"
+  },
+  "scenarioApprovePrompt": "审核 确认审核通过该场景？ 取消 确定",
+  "failureRunId": 134,
+  "failureRun": {
+    "id": 134,
+    "status": "failed",
+    "total": 1,
+    "passed": 0,
+    "failed": 1,
+    "error": 0,
+    "skipped": 0,
+    "error_summary": "文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」",
+    "duration_ms": 3067,
+    "started_at": "2026-12-15T13:10:31.862485",
+    "finished_at": "2026-12-15T13:10:35.309656"
+  },
+  "failureSteps": [
+    {
+      "step_index": 0,
+      "action": "navigate",
+      "status": "passed",
+      "error_code": "",
+      "error_message": "",
+      "expected": {},
+      "actual": null
+    },
+    {
+      "step_index": 1,
+      "action": "assert_text",
+      "status": "passed",
+      "error_code": "",
+      "error_message": "",
+      "expected": "员工列表",
+      "actual": null
+    },
+    {
+      "step_index": 2,
+      "action": "assert_text",
+      "status": "failed",
+      "error_code": "E2E_006",
+      "error_message": "文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」",
+      "expected": "业务链路C-故意不匹配的期望文案",
+      "actual": null
+    }
+  ],
+  "failedSteps": [
+    {
+      "step_index": 2,
+      "action": "assert_text",
+      "status": "failed",
+      "error_code": "E2E_006",
+      "error_message": "文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」",
+      "expected": "业务链路C-故意不匹配的期望文案",
+      "actual": null
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 237,
+      "artifact_type": "SCREENSHOT",
+      "file_size": 8838
+    },
+    {
+      "id": 238,
+      "artifact_type": "TRACE",
+      "file_size": 4236
+    }
+  ],
+  "failureReportText": "执行报告 #134 状态 发现缺陷 项目 业务链路E2E-20261215 耗时 3.1s 通过 / 失败 / 异常 0 / 1 / 0 进度 1 / 1 跳过 0 阶段 前置 0 过 / 0 败 · 主体 0 过 / 1 败 · 清理 0 过 / 0 败 浏览器模式 无头 执行模式 冒烟（关键路径快速验证，不执行循环） 失败原因摘要 文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」 来源追溯（执行时冻结） 场景 来源 业务链路C-员工列表页校验 用例 #- （v-） · 需求 #- · 测试点 #- 下一步建议：本次执行存在失败步骤，建议先查看失败步骤证据。首个失败步骤：场景 #167 · 验证：文本正确（E2E_006）。 AI 辅助分析失败原因 AI 辅助分析失败原因 步骤 2 的文本断言失败：页面实际展示「员工列表」，但期望包含「业务链路C-故意不匹配的期望文案」，属于断言期望值与页面实际文案不一致。（置信度 95%） 可能原因： · 测试用例中配置的期望文案本身就与页面实际文案不一致（期望串名称含「故意不匹配」，疑似用于负向验证或占位数据未替换） · 断言目标元素定位到了列表容器，导致取到的文本为页面标题「员工列表」，而非被断言的业务字段 · 被测页面文案因版本变更未同步到测试数据/期望配置 · 步骤 1 已通过的断言与步骤 2 断言复用同一来源或同一文本，步骤 2 期望值配置错误 建议：先确认该用例是否刻意构造负向验证：若为故意不匹配，应将其标记为预期失败或移出冒烟通过集；若为正常用例，则将期望文案更正为页面真实文案，并把断言限定到具体业务字段元素而非列表容器标题，以消除标题文案被误取的问题，随后重跑验证。 AI 分析仅供参考，不改变执行结果 步骤结果（每个动作是否真的生效） 仅看失败 / 未执行步骤 场景 步 动作 状态 错误码 错误信息 167 0 打开页面 通过 167 1 验证：文本正确 通过 167 2 验证：文本正确 失败 E2E_006 文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」 执行证据（失败时的页面截图与操作回放） 类型 大小 操作 失败截图 8.6 KB 下载查看 操作回放 4.1 KB 下载查看 重跑",
+  "failureScreenshot": {
+    "artifact_id": 237,
+    "path": "docs/test-reports/review/20261215-homepage-audit/business/runs/chain-c-failure-run-134-screenshot.png",
+    "bytes": 8838
+  },
+  "failureAnalysis": {
+    "alert": "步骤 2 的文本断言失败：页面实际展示「员工列表」，但期望包含「业务链路C-故意不匹配的期望文案」，属于断言期望值与页面实际文案不一致。（置信度 95%） 可能原因： · 测试用例中配置的期望文案本身就与页面实际文案不一致（期望串名称含「故意不匹配」，疑似用于负向验证或占位数据未替换） · 断言目标元素定位到了列表容器，导致取到的文本为页面标题「员工列表」，而非被断言的业务字段 · 被测页面文案因版本变更未同步到测试数据/期望配置 · 步骤 1 已通过的断言与步骤 2 断言复用同一来源或同一文本，步骤 2 期望值配置错误 建议：先确认该用例是否刻意构造负向验证：若为故意不匹配，应将其标记为预期失败或移出冒烟通过集；若为正常用例，则将期望文案更正为页面真实文案，并把断言限定到具体业务字段元素而非列表容器标题，以消除标题文案被误取的问题，随后重跑验证。 AI 分析仅供参考，不改变执行结果",
+    "analysis": {
+      "failure_category": "ASSERTION",
+      "confidence": 0.95,
+      "summary": "步骤 2 的文本断言失败：页面实际展示「员工列表」，但期望包含「业务链路C-故意不匹配的期望文案」，属于断言期望值与页面实际文案不一致。",
+      "possible_causes": [
+        "测试用例中配置的期望文案本身就与页面实际文案不一致（期望串名称含「故意不匹配」，疑似用于负向验证或占位数据未替换）",
+        "断言目标元素定位到了列表容器，导致取到的文本为页面标题「员工列表」，而非被断言的业务字段",
+        "被测页面文案因版本变更未同步到测试数据/期望配置",
+        "步骤 1 已通过的断言与步骤 2 断言复用同一来源或同一文本，步骤 2 期望值配置错误"
+      ],
+      "evidence": [
+        "步骤 2 assert_text 返回失败码 E2E_006：预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」",
+        "步骤 0 navigate 与步骤 1 assert_text 均通过，说明页面已正常加载且基本渲染完成",
+        "实际文本「员工列表」为页面级标题类文案，与期望的业务文案粒度不一致",
+        "总体错误与步骤 -1 汇总一致，失败仅来自该文本断言，无 JS_ERROR/NETWORK/ENVIRONMENT 相关信号"
+      ],
+      "recommendation": "先确认该用例是否刻意构造负向验证：若为故意不匹配，应将其标记为预期失败或移出冒烟通过集；若为正常用例，则将期望文案更正为页面真实文案，并把断言限定到具体业务字段元素而非列表容器标题，以消除标题文案被误取的问题，随后重跑验证。"
+    }
+  },
+  "homeAfterFailure": {
+    "now": "NOW · 现在最该处理 当前未解决异常 Web 执行 #134 有 1 个失败待定位 通过 0 · 失败 1 / 刚刚 / 业务链路E2E-20261215 · 业务链路C-失败定位套件 尚未出现后续通过执行；失败未定位前，回归结论不可信。 查看失败记录 #134 全部执行记录 当前未解决异常 16 项 最近 8 次 · 旧→新 2 当前失败 · 6 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "nowBadge": "当前未解决异常",
+    "execRows": [
+      "Web #134 执行失败 当前 通过 0 · 失败 1 刚刚",
+      "Web #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+      "Web #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web#121执行失败当前通过 1 · 失败 35 天前",
+      "Web#119执行失败当前通过 1 · 失败 35 天前"
+    ],
+    "sigBars": [
+      {
+        "cls": "sig-bar fail",
+        "title": "Web 执行 #127 · 执行失败（当前未解决） · 通过 2 / 失败 1 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #128 · 全部通过 · 通过 3 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #129 · 全部通过 · 通过 3 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #130 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #131 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #132 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #133 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar fail",
+        "title": "Web 执行 #134 · 执行失败（当前未解决） · 通过 0 / 失败 1 · 点击打开报告"
+      }
+    ],
+    "qRows": [
+      "01 执行失败 当前 16 项 Web 执行 #134 · 与历史失败分开记录 查看 #134",
+      "02 待复核需求 115 条 未复核通过将阻断下游测试设计，通过后锁定基线 去复核",
+      "03 待复核用例 217 条 未复核用例不参与执行与导出，影响验证闭环 去复核",
+      "04 待复核测试点 5 条 未确认测试点不会生成功能用例，影响测试设计覆盖 去复核",
+      "05 待审核 Web 场景 13 个 未审核场景不能加入套件执行，影响 Web 回归覆盖 去审核",
+      "06 治理事项 5 类 开放质疑点总量 2,999（≠ 待办数）· 当前可处理 214 展开 5 类",
+      "07已失效资产待恢复1043 条失效资产不参与生成/执行/导出，需先恢复再复核去恢复",
+      "08已通过需求待回溯开放质疑点 127 条已通过需求上的开放质疑点需确认是否回溯，避免基线漂移去确认"
+    ],
+    "summary": {
+      "api": {
+        "runs": 1,
+        "terminal_runs": 1,
+        "completed_runs": 1,
+        "failed_runs": 0,
+        "cancelled_runs": 0,
+        "items_passed": 2,
+        "items_failed": 1,
+        "skipped": 0
+      },
+      "web": {
+        "runs": 134,
+        "terminal_runs": 134,
+        "passed_runs": 55,
+        "failed_runs": 73,
+        "error_runs": 6,
+        "cancelled_runs": 4,
+        "interrupted_runs": 2,
+        "items_passed": 243,
+        "items_failed": 120,
+        "skipped": 23
+      },
+      "run_level": {
+        "runs": 135,
+        "terminal": 135,
+        "passed": 56,
+        "failed": 73,
+        "cancelled": 4,
+        "interrupted": 2,
+        "rate": 0.4148,
+        "denominator": "terminal_runs"
+      },
+      "item_level": {
+        "passed": 245,
+        "failed": 121,
+        "rate": 0.6694,
+        "denominator": "passed+failed"
+      },
+      "excluded_no_started_at": 0
+    }
+  },
+  "scenarioFix": {
+    "before_version": 1,
+    "after_version": 2,
+    "after_status": "draft",
+    "review_records": [
+      {
+        "id": 2808,
+        "action": "edit",
+        "created_at": "2026-12-15T13:11:00.469390"
+      },
+      {
+        "id": 2807,
+        "action": "approve",
+        "created_at": "2026-12-15T13:10:26.505904"
+      },
+      {
+        "id": 2805,
+        "action": "create",
+        "created_at": "2026-12-15T13:10:24.719520"
+      }
+    ]
+  },
+  "passRunId": 135,
+  "passRun": {
+    "id": 135,
+    "status": "passed",
+    "total": 1,
+    "passed": 1,
+    "failed": 0,
+    "error": 0,
+    "skipped": 0,
+    "error_summary": "",
+    "duration_ms": 2232,
+    "started_at": "2026-12-15T13:11:06.108359",
+    "finished_at": "2026-12-15T13:11:08.687952"
+  },
+  "passSteps": [
+    {
+      "step_index": 0,
+      "action": "navigate",
+      "status": "passed",
+      "error_code": ""
+    },
+    {
+      "step_index": 1,
+      "action": "assert_text",
+      "status": "passed",
+      "error_code": ""
+    },
+    {
+      "step_index": 2,
+      "action": "assert_text",
+      "status": "passed",
+      "error_code": ""
+    }
+  ],
+  "homeAfterPass": {
+    "now": "NOW · 现在最该处理 当前未解决异常 Web 执行 #127 有 1 个失败待定位 通过 2 · 失败 1 / 5 天前 / Directus合同全生命周期-20261210-171551 尚未出现后续通过执行；失败未定位前，回归结论不可信。 查看失败记录 #127 全部执行记录 当前未解决异常 15 项 最近 8 次 · 旧→新 1 历史失败（已覆盖） · 7 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "nowBadge": "当前未解决异常",
+    "execRows": [
+      "Web #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+      "Web #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web #121 执行失败 当前 通过 1 · 失败 3 5 天前",
+      "Web#119执行失败当前通过 1 · 失败 35 天前",
+      "Web#117执行失败当前通过 1 · 失败 35 天前"
+    ],
+    "sigBars": [
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #128 · 全部通过 · 通过 3 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #129 · 全部通过 · 通过 3 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #130 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #131 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #132 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #133 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #134 · 执行失败（已覆盖） · 通过 0 / 失败 1 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #135 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      }
+    ],
+    "qRows": [
+      "01 执行失败 当前 15 项 Web 执行 #127 · 与历史失败分开记录 查看 #127",
+      "02 待复核需求 115 条 未复核通过将阻断下游测试设计，通过后锁定基线 去复核",
+      "03 待复核用例 217 条 未复核用例不参与执行与导出，影响验证闭环 去复核",
+      "04 待复核测试点 5 条 未确认测试点不会生成功能用例，影响测试设计覆盖 去复核",
+      "05 待审核 Web 场景 13 个 未审核场景不能加入套件执行，影响 Web 回归覆盖 去审核",
+      "06 治理事项 5 类 开放质疑点总量 2,999（≠ 待办数）· 当前可处理 214 展开 5 类",
+      "07已失效资产待恢复1043 条失效资产不参与生成/执行/导出，需先恢复再复核去恢复",
+      "08已通过需求待回溯开放质疑点 127 条已通过需求上的开放质疑点需确认是否回溯，避免基线漂移去确认"
+    ],
+    "summary": {
+      "api": {
+        "runs": 1,
+        "terminal_runs": 1,
+        "completed_runs": 1,
+        "failed_runs": 0,
+        "cancelled_runs": 0,
+        "items_passed": 2,
+        "items_failed": 1,
+        "skipped": 0
+      },
+      "web": {
+        "runs": 135,
+        "terminal_runs": 135,
+        "passed_runs": 56,
+        "failed_runs": 73,
+        "error_runs": 6,
+        "cancelled_runs": 4,
+        "interrupted_runs": 2,
+        "items_passed": 244,
+        "items_failed": 120,
+        "skipped": 23
+      },
+      "run_level": {
+        "runs": 136,
+        "terminal": 136,
+        "passed": 57,
+        "failed": 73,
+        "cancelled": 4,
+        "interrupted": 2,
+        "rate": 0.4191,
+        "denominator": "terminal_runs"
+      },
+      "item_level": {
+        "passed": 246,
+        "failed": 121,
+        "rate": 0.6703,
+        "denominator": "passed+failed"
+      },
+      "excluded_no_started_at": 0
+    }
+  },
+  "failureReportTextFinal": "执行报告 #134 状态 发现缺陷 项目 业务链路E2E-20261215 耗时 3.1s 通过 / 失败 / 异常 0 / 1 / 0 进度 1 / 1 跳过 0 阶段 前置 0 过 / 0 败 · 主体 0 过 / 1 败 · 清理 0 过 / 0 败 浏览器模式 无头 执行模式 冒烟（关键路径快速验证，不执行循环） 失败原因摘要 文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」 来源追溯（执行时冻结） 场景 来源 业务链路C-员工列表页校验 用例 #- （v-） · 需求 #- · 测试点 #- 下一步建议：本次执行存在失败步骤，建议先查看失败步骤证据。首个失败步骤：场景 #167 · 验证：文本正确（E2E_006）。 AI 辅助分析失败原因 AI 辅助分析失败原因 步骤 2 的文本断言失败：页面实际展示「员工列表」，但期望包含「业务链路C-故意不匹配的期望文案」，属于断言期望值与页面实际文案不一致。（置信度 95%） 可能原因： · 测试用例中配置的期望文案本身就与页面实际文案不一致（期望串名称含「故意不匹配」，疑似用于负向验证或占位数据未替换） · 断言目标元素定位到了列表容器，导致取到的文本为页面标题「员工列表」，而非被断言的业务字段 · 被测页面文案因版本变更未同步到测试数据/期望配置 · 步骤 1 已通过的断言与步骤 2 断言复用同一来源或同一文本，步骤 2 期望值配置错误 建议：先确认该用例是否刻意构造负向验证：若为故意不匹配，应将其标记为预期失败或移出冒烟通过集；若为正常用例，则将期望文案更正为页面真实文案，并把断言限定到具体业务字段元素而非列表容器标题，以消除标题文案被误取的问题，随后重跑验证。 AI 分析仅供参考，不改变执行结果 步骤结果（每个动作是否真的生效） 仅看失败 / 未执行步骤 场景 步 动作 状态 错误码 错误信息 167 0 打开页面 通过 167 1 验证：文本正确 通过 167 2 验证：文本正确 失败 E2E_006 文本断言失败，预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」 执行证据（失败时的页面截图与操作回放） 类型 大小 操作 失败截图 8.6 KB 下载查看 操作回放 4.1 KB 下载查看 重跑",
+  "failureRunFinal": {
+    "status": "failed",
+    "analysis": {
+      "failure_category": "ASSERTION",
+      "confidence": 0.95,
+      "summary": "步骤 2 的文本断言失败：页面实际展示「员工列表」，但期望包含「业务链路C-故意不匹配的期望文案」，属于断言期望值与页面实际文案不一致。",
+      "possible_causes": [
+        "测试用例中配置的期望文案本身就与页面实际文案不一致（期望串名称含「故意不匹配」，疑似用于负向验证或占位数据未替换）",
+        "断言目标元素定位到了列表容器，导致取到的文本为页面标题「员工列表」，而非被断言的业务字段",
+        "被测页面文案因版本变更未同步到测试数据/期望配置",
+        "步骤 1 已通过的断言与步骤 2 断言复用同一来源或同一文本，步骤 2 期望值配置错误"
+      ],
+      "evidence": [
+        "步骤 2 assert_text 返回失败码 E2E_006：预期包含「业务链路C-故意不匹配的期望文案」，实际为「员工列表」",
+        "步骤 0 navigate 与步骤 1 assert_text 均通过，说明页面已正常加载且基本渲染完成",
+        "实际文本「员工列表」为页面级标题类文案，与期望的业务文案粒度不一致",
+        "总体错误与步骤 -1 汇总一致，失败仅来自该文本断言，无 JS_ERROR/NETWORK/ENVIRONMENT 相关信号"
+      ],
+      "recommendation": "先确认该用例是否刻意构造负向验证：若为故意不匹配，应将其标记为预期失败或移出冒烟通过集；若为正常用例，则将期望文案更正为页面真实文案，并把断言限定到具体业务字段元素而非列表容器标题，以消除标题文案被误取的问题，随后重跑验证。"
+    }
+  },
+  "homeFinal": {
+    "now": "NOW · 现在最该处理 当前未解决异常 「Directus合同全生命周期-20261210-171551」有 1 个场景未通过 Web 自动化执行记录 #127 / 通过 2 · 失败 1 / 5 天前 / 没有找到匹配元素（等待超时） 需要先查明失败原因；在处理前，这次回归不能算通过。 查看失败报告 Web 执行记录 当前未解决异常 32 项 最近 8 次 · 旧→新 6 历史失败（已覆盖） · 2 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "nowBadge": "当前未解决异常",
+    "nowTitle": "「Directus合同全生命周期-20261210-171551」有 1 个场景未通过",
+    "execRows": [
+      "Web 执行 #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+      "Web 执行 #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web 执行 #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+      "Web 执行 #121 执行失败 当前 通过 1 · 失败 3 5 天前",
+      "Web 执行#119执行失败当前通过 1 · 失败 35 天前",
+      "Web 执行#117执行失败当前通过 1 · 失败 35 天前"
+    ],
+    "execRowsTitle": [
+      "Web 执行 #127「Directus合同全生命周期-20261210-171551」\n状态：执行失败（当前未解决）\n通过 2 · 失败 1\n错误摘要：没有找到匹配元素（等待超时）\n开始时间：2026-12-10 17:17:18",
+      "Web 执行 #125「Directus合同全生命周期-20261210-171344」\n状态：执行失败（当前未解决）\n通过 0 · 失败 3\n错误摘要：定位器匹配到 2 个元素\n开始时间：2026-12-10 17:14:48",
+      "Web 执行 #123「Directus合同全生命周期-20261210-171215」\n状态：执行失败（当前未解决）\n通过 0 · 失败 3\n错误摘要：定位器匹配到 2 个元素\n开始时间：2026-12-10 17:12:45",
+      "Web 执行 #121「Directus合同全生命周期-20261210-170534」\n状态：执行失败（当前未解决）\n通过 1 · 失败 3\n错误摘要：没有找到匹配元素（等待超时）\n开始时间：2026-12-10 17:06:08",
+      "Web 执行 #119「Directus合同全生命周期-20261210-170236」\n状态：执行失败（当前未解决）\n通过 1 · 失败 3\n错误摘要：没有找到匹配元素（等待超时）\n开始时间：2026-12-10 17:03:04",
+      "Web 执行 #117「Directus合同全生命周期-20261210-170137」\n状态：执行失败（当前未解决）\n通过 1 · 失败 3\n错误摘要：没有找到匹配元素（等待超时）\n开始时间：2026-12-10 17:02:05"
+    ],
+    "sigBars": [
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告",
+        "aria": "Web 执行 #134 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #135 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告",
+        "aria": "Web 执行 #135 全部通过"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #136 · 执行失败（已覆盖：同组后续已通过） · 通过 6 / 失败 7 · 点击打开报告",
+        "aria": "Web 执行 #136 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #137 · 执行失败（已覆盖：同组后续已通过） · 通过 9 / 失败 4 · 点击打开报告",
+        "aria": "Web 执行 #137 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #138 · 执行失败（已覆盖：同组后续已通过） · 通过 10 / 失败 3 · 点击打开报告",
+        "aria": "Web 执行 #138 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #139 · 执行失败（已覆盖：同组后续已通过） · 通过 8 / 失败 5 · 点击打开报告",
+        "aria": "Web 执行 #139 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #140 · 执行失败（已覆盖：同组后续已通过） · 通过 11 / 失败 2 · 点击打开报告",
+        "aria": "Web 执行 #140 执行失败，历史已覆盖"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #141 · 全部通过 · 通过 13 / 失败 0 · 点击打开报告",
+        "aria": "Web 执行 #141 全部通过"
+      }
+    ],
+    "signalLegend": "6 历史失败（已覆盖） · 2 通过",
+    "rpills": [
+      {
+        "text": "最近失败 Web #140 已覆盖",
+        "title": "打开最近失败记录：Web 执行 #140（已被后续通过覆盖，不计入当前待办）",
+        "cls": "rpill red hist"
+      },
+      {
+        "text": "最近成功 Web #141",
+        "title": "打开最近成功记录：Web 执行 #141",
+        "cls": "rpill green"
+      }
+    ],
+    "qRows": [
+      "01 执行失败 当前 32 项 Web 执行记录 #127「Directus合同全生命周期-20261210-171551」 · 历史失败不计入待办 查看报告",
+      "02 待复核需求 113 条 未复核通过将阻断下游测试设计，通过后锁定基线 去复核",
+      "03 待复核用例 216 条 未复核用例不参与执行与导出，影响验证闭环 去复核",
+      "04 待复核测试点 5 条 未确认测试点不会生成功能用例，影响测试设计覆盖 去复核",
+      "05 待审核 Web 场景 13 个 未审核场景不能加入套件执行，影响 Web 回归覆盖 去审核",
+      "06 开放质疑点 5 类 总量 2,999 条（≠ 待办数）· 当前可处理 207 条 展开 5 类",
+      "07已失效资产待恢复1043 条失效资产不参与生成/执行/导出，需先恢复再复核去恢复",
+      "08已通过需求待回溯开放质疑点 134 条开放质疑点位于 82 条已通过需求上，需逐条确认是否回溯，避免基线漂移去核实 82 条需求"
+    ],
+    "summary": {
+      "api": {
+        "runs": 1,
+        "terminal_runs": 1,
+        "completed_runs": 1,
+        "failed_runs": 0,
+        "cancelled_runs": 0,
+        "items_passed": 2,
+        "items_failed": 1,
+        "skipped": 0
+      },
+      "web": {
+        "runs": 141,
+        "terminal_runs": 141,
+        "passed_runs": 57,
+        "failed_runs": 78,
+        "error_runs": 6,
+        "cancelled_runs": 4,
+        "interrupted_runs": 2,
+        "items_passed": 301,
+        "items_failed": 141,
+        "skipped": 23
+      },
+      "run_level": {
+        "runs": 142,
+        "terminal": 142,
+        "passed": 58,
+        "failed": 78,
+        "cancelled": 4,
+        "interrupted": 2,
+        "rate": 0.4085,
+        "denominator": "terminal_runs"
+      },
+      "item_level": {
+        "passed": 303,
+        "failed": 142,
+        "rate": 0.6809,
+        "denominator": "passed+failed"
+      },
+      "excluded_no_started_at": 0,
+      "anomalies": {
+        "web": {
+          "unresolved": [
+            {
+              "id": 127,
+              "status": "failed",
+              "started_at": "2026-12-10T09:17:18.705051+00:00",
+              "passed_count": 2,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 40,
+              "suite_name": "Directus合同全生命周期-20261210-171551"
+            },
+            {
+              "id": 125,
+              "status": "failed",
+              "started_at": "2026-12-10T09:14:48.856053+00:00",
+              "passed_count": 0,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "定位器匹配到 2 个元素",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 39,
+              "suite_name": "Directus合同全生命周期-20261210-171344"
+            },
+            {
+              "id": 123,
+              "status": "failed",
+              "started_at": "2026-12-10T09:12:45.580994+00:00",
+              "passed_count": 0,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "定位器匹配到 2 个元素",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 38,
+              "suite_name": "Directus合同全生命周期-20261210-171215"
+            },
+            {
+              "id": 121,
+              "status": "failed",
+              "started_at": "2026-12-10T09:06:08.471461+00:00",
+              "passed_count": 1,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 37,
+              "suite_name": "Directus合同全生命周期-20261210-170534"
+            },
+            {
+              "id": 119,
+              "status": "failed",
+              "started_at": "2026-12-10T09:03:04.648824+00:00",
+              "passed_count": 1,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 36,
+              "suite_name": "Directus合同全生命周期-20261210-170236"
+            },
+            {
+              "id": 117,
+              "status": "failed",
+              "started_at": "2026-12-10T09:02:05.419120+00:00",
+              "passed_count": 1,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 35,
+              "suite_name": "Directus合同全生命周期-20261210-170137"
+            },
+            {
+              "id": 115,
+              "status": "failed",
+              "started_at": "2026-12-10T09:01:05.380893+00:00",
+              "passed_count": 1,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 34,
+              "suite_name": "Directus合同全生命周期-20261210-170037"
+            },
+            {
+              "id": 113,
+              "status": "failed",
+              "started_at": "2026-12-10T08:59:38.035423+00:00",
+              "passed_count": 1,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "没有找到匹配元素（等待超时）",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 33,
+              "suite_name": "Directus合同全生命周期-20261210-165910"
+            },
+            {
+              "id": 111,
+              "status": "failed",
+              "started_at": "2026-12-10T08:58:47.553563+00:00",
+              "passed_count": 0,
+              "failed_count": 2,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 2,
+              "error_summary": "URL 不匹配，实际为 http://127.0.0.1:8055/admin/content/contract/+",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 32,
+              "suite_name": "Directus合同全生命周期-20261210-165832"
+            },
+            {
+              "id": 109,
+              "status": "failed",
+              "started_at": "2026-12-10T08:57:25.103397+00:00",
+              "passed_count": 0,
+              "failed_count": 2,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 2,
+              "error_summary": "URL 不匹配，实际为 http://127.0.0.1:8055/admin/login",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 31,
+              "suite_name": "Directus合同全生命周期-20261210-165711"
+            },
+            {
+              "id": 107,
+              "status": "failed",
+              "started_at": "2026-12-10T08:56:35.174873+00:00",
+              "passed_count": 0,
+              "failed_count": 2,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 2,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('Content').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 30,
+              "suite_name": "Directus合同全生命周期-20261210-165617"
+            },
+            {
+              "id": 105,
+              "status": "failed",
+              "started_at": "2026-12-10T08:53:53.911127+00:00",
+              "passed_count": 0,
+              "failed_count": 2,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 2,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('Content').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 29,
+              "suite_name": "Directus合同全生命周期-20261210-165336"
+            },
+            {
+              "id": 101,
+              "status": "failed",
+              "started_at": "2026-12-10T05:51:51.169698+00:00",
+              "passed_count": 2,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "反向断言失败：元素应不可见但当前可见",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 27,
+              "suite_name": "多业务长链-20261210-135140"
+            },
+            {
+              "id": 99,
+              "status": "error",
+              "started_at": "2026-12-10T05:51:14.561006+00:00",
+              "passed_count": 0,
+              "failed_count": 0,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "Runner 退出码 3",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 26,
+              "suite_name": "多业务长链-20261210-135112"
+            },
+            {
+              "id": 96,
+              "status": "error",
+              "started_at": "2026-12-10T05:51:01.406543+00:00",
+              "passed_count": 0,
+              "failed_count": 0,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "Runner 退出码 3",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 25,
+              "suite_name": "多业务长链-20261210-135101"
+            },
+            {
+              "id": 82,
+              "status": "failed",
+              "started_at": "2026-12-09T17:54:04.340895+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "元素数量不匹配，预期 3，实际 0",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": null,
+              "suite_name": null
+            },
+            {
+              "id": 81,
+              "status": "failed",
+              "started_at": "2026-12-09T17:53:54.223853+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "弹窗未打开",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": null,
+              "suite_name": null
+            },
+            {
+              "id": 79,
+              "status": "failed",
+              "started_at": "2026-12-09T17:53:11.056299+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "弹窗未打开",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": null,
+              "suite_name": null
+            },
+            {
+              "id": 67,
+              "status": "failed",
+              "started_at": "2026-12-09T16:21:37.138156+00:00",
+              "passed_count": 3,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByRole('button', { name: '查看' }).first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 21,
+              "suite_name": "长链自测-58步（002012）"
+            },
+            {
+              "id": 57,
+              "status": "failed",
+              "started_at": "2026-12-09T16:16:26.867551+00:00",
+              "passed_count": 3,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByRole('button', { name: '刷新' }).first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 19,
+              "suite_name": "长链自测-58步（001509）"
+            },
+            {
+              "id": 52,
+              "status": "failed",
+              "started_at": "2026-12-09T11:04:06.897883+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "locator.waitFor: Timeout 15000ms exceeded. Call log:   - waiting for locator('input[name=\"username\"]').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": null,
+              "suite_name": null
+            },
+            {
+              "id": 46,
+              "status": "failed",
+              "started_at": "2026-12-09T07:55:07.772205+00:00",
+              "passed_count": 15,
+              "failed_count": 3,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('选择项目').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 17,
+              "suite_name": "平台全模块冒烟-20261209-v2"
+            },
+            {
+              "id": 45,
+              "status": "failed",
+              "started_at": "2026-12-09T07:53:38.630083+00:00",
+              "passed_count": 9,
+              "failed_count": 7,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByPlaceholder('选择项目').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 16,
+              "suite_name": "平台全模块冒烟-20261209"
+            },
+            {
+              "id": 43,
+              "status": "failed",
+              "started_at": "2026-12-09T05:32:25.845126+00:00",
+              "passed_count": 1,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('不存在XYZ').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 5,
+              "suite_name": "b6-suite-cont"
+            },
+            {
+              "id": 42,
+              "status": "error",
+              "started_at": "2026-12-09T05:31:50.612108+00:00",
+              "passed_count": 2,
+              "failed_count": 0,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 1,
+              "error_summary": "业务链超过时限",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 8,
+              "suite_name": "F2 登录链"
+            },
+            {
+              "id": 41,
+              "status": "error",
+              "started_at": "2026-12-09T05:31:23.218568+00:00",
+              "passed_count": 0,
+              "failed_count": 0,
+              "error_count": 1,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "会话状态缺失（登录前置未生效），拒绝无状态执行",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 14,
+              "suite_name": "F6 缺会话链"
+            },
+            {
+              "id": 40,
+              "status": "failed",
+              "started_at": "2026-12-09T05:31:19.569194+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "未定义变量: ${nope}",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": null,
+              "suite_name": null
+            },
+            {
+              "id": 38,
+              "status": "failed",
+              "started_at": "2026-12-09T05:30:50.686131+00:00",
+              "passed_count": 0,
+              "failed_count": 2,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('工作台').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 4,
+              "suite_name": "演示套件"
+            },
+            {
+              "id": 37,
+              "status": "failed",
+              "started_at": "2026-12-09T05:30:41.477100+00:00",
+              "passed_count": 1,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 1,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('不存在的登录成功').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 9,
+              "suite_name": "F2 失败前置链"
+            },
+            {
+              "id": 34,
+              "status": "failed",
+              "started_at": "2026-12-09T05:24:30.164622+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 1,
+              "blocked_count": 0,
+              "skipped_count": 1,
+              "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('已登录').first() to be visible ",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 12,
+              "suite_name": "F5 残留演示链"
+            },
+            {
+              "id": 20,
+              "status": "failed",
+              "started_at": "2026-12-09T04:01:08.996161+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 1,
+              "error_summary": "",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 6,
+              "suite_name": "b6-suite-stop"
+            },
+            {
+              "id": 2,
+              "status": "failed",
+              "started_at": "2026-12-08T07:28:24.630052+00:00",
+              "passed_count": 0,
+              "failed_count": 1,
+              "error_count": 0,
+              "blocked_count": 0,
+              "skipped_count": 0,
+              "error_summary": "",
+              "project_id": null,
+              "project_name": null,
+              "suite_id": 2,
+              "suite_name": "缺陷检出套件"
+            }
+          ],
+          "covered_failed_ids": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            28,
+            32,
+            48,
+            134,
+            136,
+            137,
+            138,
+            139,
+            140
+          ],
+          "latest_failed": {
+            "id": 140,
+            "status": "failed",
+            "started_at": "2026-12-15T13:38:10.491486+00:00",
+            "passed_count": 11,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "locator.waitFor: Timeout 60000ms exceeded. Call log:   - waiting for getByText('编辑业务链').first() to be visible ",
+            "project_id": 16,
+            "project_name": "平台自测（工作台 UI 自检）",
+            "suite_id": 45,
+            "suite_name": "工作台首页 2.0 冒烟套件",
+            "covered": true
+          },
+          "latest_passed": {
+            "id": 141,
+            "status": "passed",
+            "started_at": "2026-12-15T13:41:25.623230+00:00",
+            "passed_count": 13,
+            "failed_count": 0,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "",
+            "project_id": 16,
+            "project_name": "平台自测（工作台 UI 自检）",
+            "suite_id": 45,
+            "suite_name": "工作台首页 2.0 冒烟套件"
+          }
+        },
+        "api": {
+          "unresolved": [],
+          "covered_failed_ids": [],
+          "latest_failed": null,
+          "latest_passed": null
+        }
+      }
+    },
+    "anomalies": {
+      "web": {
+        "unresolved": [
+          {
+            "id": 127,
+            "status": "failed",
+            "started_at": "2026-12-10T09:17:18.705051+00:00",
+            "passed_count": 2,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 40,
+            "suite_name": "Directus合同全生命周期-20261210-171551"
+          },
+          {
+            "id": 125,
+            "status": "failed",
+            "started_at": "2026-12-10T09:14:48.856053+00:00",
+            "passed_count": 0,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "定位器匹配到 2 个元素",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 39,
+            "suite_name": "Directus合同全生命周期-20261210-171344"
+          },
+          {
+            "id": 123,
+            "status": "failed",
+            "started_at": "2026-12-10T09:12:45.580994+00:00",
+            "passed_count": 0,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "定位器匹配到 2 个元素",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 38,
+            "suite_name": "Directus合同全生命周期-20261210-171215"
+          },
+          {
+            "id": 121,
+            "status": "failed",
+            "started_at": "2026-12-10T09:06:08.471461+00:00",
+            "passed_count": 1,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 37,
+            "suite_name": "Directus合同全生命周期-20261210-170534"
+          },
+          {
+            "id": 119,
+            "status": "failed",
+            "started_at": "2026-12-10T09:03:04.648824+00:00",
+            "passed_count": 1,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 36,
+            "suite_name": "Directus合同全生命周期-20261210-170236"
+          },
+          {
+            "id": 117,
+            "status": "failed",
+            "started_at": "2026-12-10T09:02:05.419120+00:00",
+            "passed_count": 1,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 35,
+            "suite_name": "Directus合同全生命周期-20261210-170137"
+          },
+          {
+            "id": 115,
+            "status": "failed",
+            "started_at": "2026-12-10T09:01:05.380893+00:00",
+            "passed_count": 1,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 34,
+            "suite_name": "Directus合同全生命周期-20261210-170037"
+          },
+          {
+            "id": 113,
+            "status": "failed",
+            "started_at": "2026-12-10T08:59:38.035423+00:00",
+            "passed_count": 1,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "没有找到匹配元素（等待超时）",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 33,
+            "suite_name": "Directus合同全生命周期-20261210-165910"
+          },
+          {
+            "id": 111,
+            "status": "failed",
+            "started_at": "2026-12-10T08:58:47.553563+00:00",
+            "passed_count": 0,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 2,
+            "error_summary": "URL 不匹配，实际为 http://127.0.0.1:8055/admin/content/contract/+",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 32,
+            "suite_name": "Directus合同全生命周期-20261210-165832"
+          },
+          {
+            "id": 109,
+            "status": "failed",
+            "started_at": "2026-12-10T08:57:25.103397+00:00",
+            "passed_count": 0,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 2,
+            "error_summary": "URL 不匹配，实际为 http://127.0.0.1:8055/admin/login",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 31,
+            "suite_name": "Directus合同全生命周期-20261210-165711"
+          },
+          {
+            "id": 107,
+            "status": "failed",
+            "started_at": "2026-12-10T08:56:35.174873+00:00",
+            "passed_count": 0,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 2,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('Content').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 30,
+            "suite_name": "Directus合同全生命周期-20261210-165617"
+          },
+          {
+            "id": 105,
+            "status": "failed",
+            "started_at": "2026-12-10T08:53:53.911127+00:00",
+            "passed_count": 0,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 2,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('Content').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 29,
+            "suite_name": "Directus合同全生命周期-20261210-165336"
+          },
+          {
+            "id": 101,
+            "status": "failed",
+            "started_at": "2026-12-10T05:51:51.169698+00:00",
+            "passed_count": 2,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "反向断言失败：元素应不可见但当前可见",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 27,
+            "suite_name": "多业务长链-20261210-135140"
+          },
+          {
+            "id": 99,
+            "status": "error",
+            "started_at": "2026-12-10T05:51:14.561006+00:00",
+            "passed_count": 0,
+            "failed_count": 0,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "Runner 退出码 3",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 26,
+            "suite_name": "多业务长链-20261210-135112"
+          },
+          {
+            "id": 96,
+            "status": "error",
+            "started_at": "2026-12-10T05:51:01.406543+00:00",
+            "passed_count": 0,
+            "failed_count": 0,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "Runner 退出码 3",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 25,
+            "suite_name": "多业务长链-20261210-135101"
+          },
+          {
+            "id": 82,
+            "status": "failed",
+            "started_at": "2026-12-09T17:54:04.340895+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "元素数量不匹配，预期 3，实际 0",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": null,
+            "suite_name": null
+          },
+          {
+            "id": 81,
+            "status": "failed",
+            "started_at": "2026-12-09T17:53:54.223853+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "弹窗未打开",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": null,
+            "suite_name": null
+          },
+          {
+            "id": 79,
+            "status": "failed",
+            "started_at": "2026-12-09T17:53:11.056299+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "弹窗未打开",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": null,
+            "suite_name": null
+          },
+          {
+            "id": 67,
+            "status": "failed",
+            "started_at": "2026-12-09T16:21:37.138156+00:00",
+            "passed_count": 3,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByRole('button', { name: '查看' }).first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 21,
+            "suite_name": "长链自测-58步（002012）"
+          },
+          {
+            "id": 57,
+            "status": "failed",
+            "started_at": "2026-12-09T16:16:26.867551+00:00",
+            "passed_count": 3,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByRole('button', { name: '刷新' }).first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 19,
+            "suite_name": "长链自测-58步（001509）"
+          },
+          {
+            "id": 52,
+            "status": "failed",
+            "started_at": "2026-12-09T11:04:06.897883+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "locator.waitFor: Timeout 15000ms exceeded. Call log:   - waiting for locator('input[name=\"username\"]').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": null,
+            "suite_name": null
+          },
+          {
+            "id": 46,
+            "status": "failed",
+            "started_at": "2026-12-09T07:55:07.772205+00:00",
+            "passed_count": 15,
+            "failed_count": 3,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('选择项目').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 17,
+            "suite_name": "平台全模块冒烟-20261209-v2"
+          },
+          {
+            "id": 45,
+            "status": "failed",
+            "started_at": "2026-12-09T07:53:38.630083+00:00",
+            "passed_count": 9,
+            "failed_count": 7,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByPlaceholder('选择项目').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 16,
+            "suite_name": "平台全模块冒烟-20261209"
+          },
+          {
+            "id": 43,
+            "status": "failed",
+            "started_at": "2026-12-09T05:32:25.845126+00:00",
+            "passed_count": 1,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('不存在XYZ').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 5,
+            "suite_name": "b6-suite-cont"
+          },
+          {
+            "id": 42,
+            "status": "error",
+            "started_at": "2026-12-09T05:31:50.612108+00:00",
+            "passed_count": 2,
+            "failed_count": 0,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 1,
+            "error_summary": "业务链超过时限",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 8,
+            "suite_name": "F2 登录链"
+          },
+          {
+            "id": 41,
+            "status": "error",
+            "started_at": "2026-12-09T05:31:23.218568+00:00",
+            "passed_count": 0,
+            "failed_count": 0,
+            "error_count": 1,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "会话状态缺失（登录前置未生效），拒绝无状态执行",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 14,
+            "suite_name": "F6 缺会话链"
+          },
+          {
+            "id": 40,
+            "status": "failed",
+            "started_at": "2026-12-09T05:31:19.569194+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "未定义变量: ${nope}",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": null,
+            "suite_name": null
+          },
+          {
+            "id": 38,
+            "status": "failed",
+            "started_at": "2026-12-09T05:30:50.686131+00:00",
+            "passed_count": 0,
+            "failed_count": 2,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('工作台').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 4,
+            "suite_name": "演示套件"
+          },
+          {
+            "id": 37,
+            "status": "failed",
+            "started_at": "2026-12-09T05:30:41.477100+00:00",
+            "passed_count": 1,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 1,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('不存在的登录成功').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 9,
+            "suite_name": "F2 失败前置链"
+          },
+          {
+            "id": 34,
+            "status": "failed",
+            "started_at": "2026-12-09T05:24:30.164622+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 1,
+            "blocked_count": 0,
+            "skipped_count": 1,
+            "error_summary": "断言失败（等待超时）: locator.waitFor: Timeout 5000ms exceeded. Call log:   - waiting for getByText('已登录').first() to be visible ",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 12,
+            "suite_name": "F5 残留演示链"
+          },
+          {
+            "id": 20,
+            "status": "failed",
+            "started_at": "2026-12-09T04:01:08.996161+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 1,
+            "error_summary": "",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 6,
+            "suite_name": "b6-suite-stop"
+          },
+          {
+            "id": 2,
+            "status": "failed",
+            "started_at": "2026-12-08T07:28:24.630052+00:00",
+            "passed_count": 0,
+            "failed_count": 1,
+            "error_count": 0,
+            "blocked_count": 0,
+            "skipped_count": 0,
+            "error_summary": "",
+            "project_id": null,
+            "project_name": null,
+            "suite_id": 2,
+            "suite_name": "缺陷检出套件"
+          }
+        ],
+        "covered_failed_ids": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          28,
+          32,
+          48,
+          134,
+          136,
+          137,
+          138,
+          139,
+          140
+        ],
+        "latest_failed": {
+          "id": 140,
+          "status": "failed",
+          "started_at": "2026-12-15T13:38:10.491486+00:00",
+          "passed_count": 11,
+          "failed_count": 2,
+          "error_count": 0,
+          "blocked_count": 0,
+          "skipped_count": 0,
+          "error_summary": "locator.waitFor: Timeout 60000ms exceeded. Call log:   - waiting for getByText('编辑业务链').first() to be visible ",
+          "project_id": 16,
+          "project_name": "平台自测（工作台 UI 自检）",
+          "suite_id": 45,
+          "suite_name": "工作台首页 2.0 冒烟套件",
+          "covered": true
+        },
+        "latest_passed": {
+          "id": 141,
+          "status": "passed",
+          "started_at": "2026-12-15T13:41:25.623230+00:00",
+          "passed_count": 13,
+          "failed_count": 0,
+          "error_count": 0,
+          "blocked_count": 0,
+          "skipped_count": 0,
+          "error_summary": "",
+          "project_id": 16,
+          "project_name": "平台自测（工作台 UI 自检）",
+          "suite_id": 45,
+          "suite_name": "工作台首页 2.0 冒烟套件"
+        }
+      },
+      "api": {
+        "unresolved": [],
+        "covered_failed_ids": [],
+        "latest_failed": null,
+        "latest_passed": null
+      }
+    },
+    "unresolvedWeb": [
+      {
+        "id": 127,
+        "suite_id": 40,
+        "status": "failed"
+      },
+      {
+        "id": 125,
+        "suite_id": 39,
+        "status": "failed"
+      },
+      {
+        "id": 123,
+        "suite_id": 38,
+        "status": "failed"
+      },
+      {
+        "id": 121,
+        "suite_id": 37,
+        "status": "failed"
+      },
+      {
+        "id": 119,
+        "suite_id": 36,
+        "status": "failed"
+      },
+      {
+        "id": 117,
+        "suite_id": 35,
+        "status": "failed"
+      },
+      {
+        "id": 115,
+        "suite_id": 34,
+        "status": "failed"
+      },
+      {
+        "id": 113,
+        "suite_id": 33,
+        "status": "failed"
+      },
+      {
+        "id": 111,
+        "suite_id": 32,
+        "status": "failed"
+      },
+      {
+        "id": 109,
+        "suite_id": 31,
+        "status": "failed"
+      },
+      {
+        "id": 107,
+        "suite_id": 30,
+        "status": "failed"
+      },
+      {
+        "id": 105,
+        "suite_id": 29,
+        "status": "failed"
+      },
+      {
+        "id": 101,
+        "suite_id": 27,
+        "status": "failed"
+      },
+      {
+        "id": 99,
+        "suite_id": 26,
+        "status": "error"
+      },
+      {
+        "id": 96,
+        "suite_id": 25,
+        "status": "error"
+      },
+      {
+        "id": 82,
+        "suite_id": null,
+        "status": "failed"
+      },
+      {
+        "id": 81,
+        "suite_id": null,
+        "status": "failed"
+      },
+      {
+        "id": 79,
+        "suite_id": null,
+        "status": "failed"
+      },
+      {
+        "id": 67,
+        "suite_id": 21,
+        "status": "failed"
+      },
+      {
+        "id": 57,
+        "suite_id": 19,
+        "status": "failed"
+      },
+      {
+        "id": 52,
+        "suite_id": null,
+        "status": "failed"
+      },
+      {
+        "id": 46,
+        "suite_id": 17,
+        "status": "failed"
+      },
+      {
+        "id": 45,
+        "suite_id": 16,
+        "status": "failed"
+      },
+      {
+        "id": 43,
+        "suite_id": 5,
+        "status": "failed"
+      },
+      {
+        "id": 42,
+        "suite_id": 8,
+        "status": "error"
+      },
+      {
+        "id": 41,
+        "suite_id": 14,
+        "status": "error"
+      },
+      {
+        "id": 40,
+        "suite_id": null,
+        "status": "failed"
+      },
+      {
+        "id": 38,
+        "suite_id": 4,
+        "status": "failed"
+      },
+      {
+        "id": 37,
+        "suite_id": 9,
+        "status": "failed"
+      },
+      {
+        "id": 34,
+        "suite_id": 12,
+        "status": "failed"
+      },
+      {
+        "id": 20,
+        "suite_id": 6,
+        "status": "failed"
+      },
+      {
+        "id": 2,
+        "suite_id": 2,
+        "status": "failed"
+      }
+    ],
+    "coveredFailedIds": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      28,
+      32,
+      48,
+      134,
+      136,
+      137,
+      138,
+      139,
+      140
+    ],
+    "latestFailed": {
+      "id": 140,
+      "status": "failed",
+      "started_at": "2026-12-15T13:38:10.491486+00:00",
+      "passed_count": 11,
+      "failed_count": 2,
+      "error_count": 0,
+      "blocked_count": 0,
+      "skipped_count": 0,
+      "error_summary": "locator.waitFor: Timeout 60000ms exceeded. Call log:   - waiting for getByText('编辑业务链').first() to be visible ",
+      "project_id": 16,
+      "project_name": "平台自测（工作台 UI 自检）",
+      "suite_id": 45,
+      "suite_name": "工作台首页 2.0 冒烟套件",
+      "covered": true
+    }
+  },
+  "ourFailedRunHomeRow": "",
+  "ourFailedRunSignal": {
+    "cls": "sig-bar hist",
+    "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告",
+    "aria": "Web 执行 #134 执行失败，历史已覆盖"
+  },
+  "forNextChains": {
+    "projectId": 15,
+    "envId": 32,
+    "scenarioId": 167,
+    "suiteId": 44,
+    "failureRunId": 134,
+    "passRunId": 135
+  },
+  "anomaliesFinal": {
+    "unresolved_count": 32,
+    "unresolved_ids": [
+      127,
+      125,
+      123,
+      121,
+      119,
+      117,
+      115,
+      113,
+      111,
+      109,
+      107,
+      105,
+      101,
+      99,
+      96,
+      82,
+      81,
+      79,
+      67,
+      57,
+      52,
+      46,
+      45,
+      43,
+      42,
+      41,
+      40,
+      38,
+      37,
+      34,
+      20,
+      2
+    ],
+    "covered_ids": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      28,
+      32,
+      48,
+      134,
+      136,
+      137,
+      138,
+      139,
+      140
+    ],
+    "latest_failed": {
+      "id": 140,
+      "status": "failed",
+      "started_at": "2026-12-15T13:38:10.491486+00:00",
+      "passed_count": 11,
+      "failed_count": 2,
+      "error_count": 0,
+      "blocked_count": 0,
+      "skipped_count": 0,
+      "error_summary": "locator.waitFor: Timeout 60000ms exceeded. Call log:   - waiting for getByText('编辑业务链').first() to be visible ",
+      "project_id": 16,
+      "project_name": "平台自测（工作台 UI 自检）",
+      "suite_id": 45,
+      "suite_name": "工作台首页 2.0 冒烟套件",
+      "covered": true
+    },
+    "now_text": "NOW · 现在最该处理 当前未解决异常 「Directus合同全生命周期-20261210-171551」有 1 个场景未通过 Web 自动化执行记录 #127 / 通过 2 · 失败 1 / 5 天前 / 没有找到匹配元素（等待超时） 需要先查明失败原因；在处理前，这次回归不能算通过。 查看失败报告 Web 执行记录 当前未解决异常 32 项 最近 8 次 · 旧→新 6 历史失败（已覆盖） · 2 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "signal_legend": "6 历史失败（已覆盖） · 2 通过",
+    "rpills": [
+      {
+        "text": "最近失败 Web #140 已覆盖",
+        "title": "打开最近失败记录：Web 执行 #140（已被后续通过覆盖，不计入当前待办）",
+        "cls": "rpill red hist"
+      },
+      {
+        "text": "最近成功 Web #141",
+        "title": "打开最近成功记录：Web 执行 #141",
+        "cls": "rpill green"
+      }
+    ],
+    "our_sig_bar": {
+      "cls": "sig-bar hist",
+      "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告",
+      "aria": "Web 执行 #134 执行失败，历史已覆盖"
+    },
+    "uncovered_examples": [
+      {
+        "id": 126,
+        "status": "failed",
+        "suite_id": 40
+      },
+      {
+        "id": 124,
+        "status": "failed",
+        "suite_id": 39
+      },
+      {
+        "id": 122,
+        "status": "failed",
+        "suite_id": 38
+      }
+    ]
+  }
+}

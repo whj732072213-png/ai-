@@ -3,21 +3,9 @@ import json
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.fingerprint import llm_key
-from app.core.prompt import get_prompt_version, semantic_prompt
+from app.core.prompt import api_spec_payload, get_prompt_version, semantic_prompt
 from app.models import ApiSpec
 from app.schemas import LLMPointList
-
-
-def _spec_payload(api: ApiSpec) -> dict:
-    return {
-        "method": api.method,
-        "path": api.path,
-        "summary": api.summary,
-        "parameters": api.params_schema,
-        "request_body": api.request_body_schema,
-        "responses": api.response_schema,
-        "auth_required": api.auth_required,
-    }
 
 
 def _summarize(base_points: list[dict]) -> str:
@@ -45,7 +33,7 @@ def _needs_review_point(api: ApiSpec) -> dict:
 
 def generate_points(api: ApiSpec, base_points: list[dict]) -> tuple[list[dict], dict]:
     system, user = semantic_prompt(
-        json.dumps(_spec_payload(api), ensure_ascii=False),
+        json.dumps(api_spec_payload(api), ensure_ascii=False),
         _summarize(base_points),
     )
     # 缓存键必须含 prompt 内容指纹：规则/fuzz 基础点集合变化后不得命中旧缓存
@@ -57,6 +45,7 @@ def generate_points(api: ApiSpec, base_points: list[dict]) -> tuple[list[dict], 
             LLMPointList,
             spec_hash=api.spec_hash,
             operation_id=f"{api.operation_id}:{content_fp}",
+            task_type="point_gen",
         )
     except LLMUnavailableError as exc:
         return [], {"status": "unavailable", "error": str(exc)[:200]}

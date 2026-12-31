@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>WS 连接页</title>
+  <h1>WebSocket 连接</h1>
+  <p id="marker">页面已加载</p>
+  <script>
+    const target = new URLSearchParams(location.search).get("target");
+    if (target) {
+      try {
+        const socket = new WebSocket(target);
+        socket.onopen = () => socket.close();
+        socket.onerror = () => {};
+      } catch {
+        /* ignore */
+      }
+    }
+  </script>
+</html>

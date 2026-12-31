@@ -8,12 +8,25 @@ export interface DocumentItem {
   size_bytes: number;
   diagnosis: Record<string, unknown>;
   created_at: string;
+  /** 方案 60 §10：文档归属（GET /documents 全部项目视图下发 project_name；单项目接口可缺省） */
+  project_id?: number | null;
+  project_name?: string | null;
   /** A3：需求计数（后端口径=排除软删、包含 stale，与一致性分析输入一致）；为 0 时一致性分析入口置灰 */
   requirement_count?: number;
+  api_design?: {specs:number;points:number;available:number;cases:number} | null;
 }
 
 export function listProjectDocuments(projectId: number) {
   return http.get(`/projects/${projectId}/documents`) as unknown as Promise<DocumentItem[]>;
+}
+
+/** 方案 60 §10：全部项目文档视图（GET /documents 不带 project_id = 全部；补 project_id/project_name/created_at/requirement_count）。 */
+export function listAllDocuments(projectId?: number) {
+  return http.get("/documents", { params: { project_id: projectId } }) as unknown as Promise<DocumentItem[]>;
+}
+
+export function getDocument(documentId: number, config?: Record<string, unknown>) {
+  return http.get(`/documents/${documentId}`, config) as unknown as Promise<Record<string, any>>;
 }
 
 export interface DocumentSummaryEntry {
@@ -36,11 +49,11 @@ export function uploadDocument(form: FormData) {
 }
 
 export function listDocumentVersions(documentId: number) {
-  return http.get(`/documents/${documentId}/versions`) as unknown as Promise<Record<string, unknown>[]>;
+  return http.get(`/documents/${documentId}/versions`, {silent:true} as Record<string,unknown>) as unknown as Promise<Record<string, unknown>[]>;
 }
 
 export function getDocumentVersion(documentId: number, version: number) {
-  return http.get(`/documents/${documentId}/versions/${version}`) as unknown as Promise<Record<string, unknown>>;
+  return http.get(`/documents/${documentId}/versions/${version}`, {silent:true} as Record<string,unknown>) as unknown as Promise<Record<string, unknown>>;
 }
 
 export function reparseDocument(documentId: number) {
@@ -83,11 +96,20 @@ export function consistencyReviewDocument(documentId: number, wait = false, useL
   }) as unknown as Promise<{ job_id: number; status: string; type: string; reused?: boolean }>;
 }
 
+interface DocumentGeneration {
+  prefix?: string;
+  method?: string;
+  limit?: number;
+  wait?: boolean;
+  expected_version?: number;
+  expected_project_id?: number;
+}
+
 export function generateApiPoints(
   documentId: number,
   useSchemathesis = true,
   useLlm = true,
-  options: { prefix?: string; method?: string; limit?: number; wait?: boolean } = {},
+  options: DocumentGeneration & {include_cases?:boolean} = {},
 ) {
   return http.post(`/documents/${documentId}/points`, {
     use_schemathesis: useSchemathesis,
@@ -101,7 +123,7 @@ export function generateApiPoints(
 export function generateApiCases(
   documentId: number,
   useLlm = true,
-  options: { prefix?: string; method?: string; limit?: number; wait?: boolean } = {},
+  options: DocumentGeneration = {},
 ) {
   return http.post(`/documents/${documentId}/cases`, {
     use_llm: useLlm,
@@ -115,10 +137,12 @@ export function documentStats(documentId: number) {
   return http.get(`/documents/${documentId}/stats`) as unknown as Promise<Record<string, unknown>>;
 }
 
-export function deleteDocument(documentId: number, confirm = false) {
-  return http.delete(`/documents/${documentId}`, { params: { confirm } }) as unknown as Promise<{
+export function deleteDocument(documentId: number, preview_token?: string) {
+  return http.delete(`/documents/${documentId}`, { params: { confirm: !!preview_token, preview_token } }) as unknown as Promise<{
     deleted: boolean;
     requires_confirm?: boolean;
     affected?: Record<string, number>;
+    preview_token?: string;
+    blockers?: unknown[];
   }>;
 }

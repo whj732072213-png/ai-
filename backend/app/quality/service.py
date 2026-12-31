@@ -14,12 +14,13 @@ from app.models import (
 )
 from app.quality import (
     evidence_support,
+    recheck,
     relationship_validator,
     requirement_validator,
     test_case_validator,
     test_point_validator,
 )
-from app.quality.base import aggregate_status, cap_issues
+from app.quality.base import LEVEL_RANK, aggregate_status, cap_issues
 from app.testpoint import rule_refs
 
 SCOPES = ("requirement", "test_point", "test_case", "all")
@@ -141,6 +142,27 @@ def _collect(db: Session, project_id: int | None) -> dict:
     return data
 
 
+def _capture_issue_names(issues: list[dict], data: dict) -> None:
+    """名称取自本次校验的有效资产。报告不回查当前名称，也不跨项目补来源。"""
+    requirements = {row.id: row for row in data["requirements"]}
+    by_kind = {
+        "requirement": requirements,
+        "test_point": {row.id: row for row in data["points"]},
+        "test_case": {row.id: row for row in data["cases"]},
+    }
+    for issue in issues:
+        kind = issue["object_type"]
+        row = by_kind.get(kind, {}).get(issue["object_id"])
+        if row is None:
+            continue
+        title = row.name if kind == "test_case" else row.title
+        issue["object_title"] = (title or "").strip()[:512]
+        issue["object_project_id"] = row.project_id
+        owner = requirements.get(issue.get("requirement_id"))
+        if owner is None or owner.project_id != row.project_id:
+            issue["requirement_title"] = ""
+
+
 def run_quality_check(
     db: Session,
     *,
@@ -148,9 +170,13 @@ def run_quality_check(
     scope: str = "all",
     job_id: int | None = None,
     trigger: str = "manual",
+    recheck_of: int | None = None,
 ) -> dict:
     if scope not in SCOPES:
         raise ValueError(f"scope 仅支持：{', '.join(SCOPES)}")
+    original = None
+    if recheck_of is not None:
+        original = recheck.original_report(db, recheck_of, project_id, scope, job_id, trigger)
     # 自动触发幂等：同一生成任务只产生一条检查记录
     if job_id is not None:
         existing = db.query(QualityCheck).filter(QualityCheck.job_id == job_id).first()
@@ -220,15 +246,22 @@ def run_quality_check(
         api_chain_cases_excluded=data["api_chain_cases_excluded"],
     )
 
-    issues, truncated = cap_issues(issues, ISSUE_CAP)
+    # 明细可能只保存一部分，状态和条数始终以本次完整检查为准。旧报告不回填。
     status = aggregate_status(issues)
+    summary = {level: sum(item["level"] == level for item in issues) for level in LEVEL_RANK}
+    sections["issue_summary"] = {"total": len(issues), **summary}
+    issues, truncated = cap_issues(issues, ISSUE_CAP)
+    sections["issue_summary"]["truncated"] = truncated
+    _capture_issue_names(issues, data)
+    if original is not None:
+        sections["recheck"] = recheck.compare(original, data, issues, sections["issue_summary"])
 
     # 总数聚合只统计三个校验分节（evidence_support 为观测指标，不参与对象计数）
     score_sections = {key: sections[key] for key in ("requirement", "test_point", "test_case") if key in sections}
     total_objects = sum(section.get("total", 0) for section in score_sections.values())
     failed_count = sum(section.get("failed", 0) for section in score_sections.values())
     warning_count = sum(section.get("warning", 0) for section in score_sections.values())
-    passed_count = max(0, total_objects - failed_count - warning_count)
+    passed_count = sum(section["passed"] for section in score_sections.values())
 
     check = QualityCheck(
         project_id=project_id,

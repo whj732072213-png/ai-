@@ -1,7 +1,17 @@
+import type { BulkReviewResult } from "./testcases";
+import type { DocumentItem } from "./documents";
 import http from "./http";
 
 export interface Requirement {
   id: number;
+  review_revision?: string;
+  preparation_mode?: string;
+  preparation_line?: number;
+  document_version_id?: number;
+  review_notes?: import("./preparation").ReviewNote[];
+  user_story?: string;
+  source_section?: string;
+  preparation_children?: import("./preparation").Entry[];
   project_id: number | null;
   document_id: number;
   module_name: string;
@@ -23,7 +33,19 @@ export interface Requirement {
   testpoint_count?: number;
   case_count?: number;
   pending_clarification_count?: number;
+  preparation_questions?: {
+    state: "current" | "historical" | "unavailable";
+    items: import("./preparation").Sheet["questions"];
+    editable?: boolean;
+  };
+  analysis_notes?: string[];
+  has_unresolved_conflict?: boolean;
+  pending_conflicts?: { id: string; reason: string }[];
   prompt_version?: string;
+  semantic_review?: {document_version_id: number;
+    manual_classifications?: Record<string,{kind:string;source_kind:string;reason:string;approval_basis:string}>;
+    source_classifications: {evidence_id:number;target_type:string;target_id:number;section:string;clauses:{kind:string;quote:string;start:number;end:number}[]}[];
+  } | null;
 }
 
 /** B1 详情返回的拆分子需求条目 */
@@ -35,6 +57,7 @@ export interface SplitRequirementChild {
 }
 
 export interface Clarification {
+  preparation_answer?: string;
   id: number;
   question: string;
   reason: string;
@@ -44,19 +67,18 @@ export interface Clarification {
 }
 
 export function analyzeDocument(
-  documentId: number,
-  dryRun = false,
-  wait = false,
-  retryFailed = false,
-  resume = false,
-  restart = false,
+  document: Pick<DocumentItem, "id" | "version" | "project_id">,
+  {retryFailed = false, resume = false, restart = false, skipCache = false} = {},
 ) {
-  return http.post(`/documents/${documentId}/analyze`, {
-    dry_run: dryRun,
-    wait,
+  return http.post(`/documents/${document.id}/analyze`, {
+    expected_version: document.version,
+    expected_project_id: document.project_id,
+    dry_run: false,
+    wait: false,
     retry_failed: retryFailed,
     resume,
     restart,
+    skip_cache: skipCache,
   }) as unknown as Promise<{
     job_id: number | null;
     status: string;
@@ -93,8 +115,8 @@ export function previewAnalysis(documentId: number) {
   }>;
 }
 
-export function listRequirements(params?: Record<string, unknown>) {
-  return http.get("/requirements", { params }) as unknown as Promise<{
+export function listRequirements(params?: Record<string, unknown>, options?: {silent:boolean; timeout:number}) {
+  return http.get("/requirements", { ...options, params }) as unknown as Promise<{
     items: Requirement[];
     total: number;
     page: number;
@@ -102,8 +124,14 @@ export function listRequirements(params?: Record<string, unknown>) {
   }>;
 }
 
-export function getRequirement(id: number) {
-  return http.get(`/requirements/${id}`) as unknown as Promise<{
+export function acknowledgeRequirementConflict(id: number, conflictId: string, reason: string) {
+  return http.post(`/requirements/${id}/conflict-ack`, {
+    conflict_id: conflictId, confirm: true, reason, reviewer: "人工复核",
+  });
+}
+
+export function getRequirement(id: number, config?: Record<string, unknown>) {
+  return http.get(`/requirements/${id}`, config) as unknown as Promise<{
     requirement: Requirement;
     rules: any[];
     evidence: any[];
@@ -119,23 +147,93 @@ export function updateRequirement(id: number, data: Record<string, unknown>) {
   return http.patch(`/requirements/${id}`, data) as unknown as Promise<Requirement>;
 }
 
-export function deleteRequirement(id: number, confirm = false) {
-  return http.delete(`/requirements/${id}`, { params: { confirm } }) as unknown as Promise<{
-    requires_confirm?: boolean;
-    deleted?: boolean;
-    affected?: Record<string, number>;
+// 单条恢复：只清 stale 三列，不恢复下游资产；confirm + reason 必填（人工核实）
+export function restoreRequirement(id: number, reason: string) {
+  return http.post(`/requirements/${id}/restore`, { confirm: true, reason, reviewer: "ui" }) as unknown as Promise<{
+    restored: boolean;
+    id: number;
+    asset_type: string;
   }>;
 }
 
-export function bulkReviewRequirements(data: Record<string, unknown>) {
-  return http.post("/requirements/bulk-review", data) as unknown as Promise<Record<string, unknown>>;
-}
-
-export function bulkDeleteRequirements(ids: number[], confirm = false) {
-  return http.post("/requirements/bulk-delete", { ids, confirm }) as unknown as Promise<{
+export function deleteRequirement(id: number, preview_token?: string) {
+  return http.delete(`/requirements/${id}`, { params: { confirm: !!preview_token, preview_token } }) as unknown as Promise<{
     requires_confirm?: boolean;
     deleted?: boolean;
     affected?: Record<string, number>;
+    preview_token?: string;
+    blockers?: unknown[];
+  }>;
+}
+
+/** 批量复核返回：affected=实际处理数（不含失效跳过）；skipped=失效跳过数（方案 60 F0）。 */
+export type { BulkReviewResult };
+
+export type ReviewAction = "approve" | "reject";
+
+export function bulkReviewRequirements(data: Record<string, unknown>) {
+  return http.post("/requirements/bulk-review", data) as unknown as Promise<BulkReviewResult>;
+}
+
+/**
+ * 单条人工复核（方案 60 §5.4）：走 manual-review 而非 PATCH，
+ * 审计记为 approve/reject（不误记成 update、不误置 manual_edited），stale → 409。
+ */
+export function manualReviewRequirement(
+  id: number,
+  data: { action: ReviewAction; reason?: string; reviewer?: string; expected_revision: string },
+) {
+  return http.post(`/requirements/${id}/manual-review`, {
+    reason: data.reason ?? "",
+    reviewer: data.reviewer ?? "ui",
+    action: data.action,
+    expected_revision: data.expected_revision,
+  }) as unknown as Promise<Requirement>;
+}
+
+/** 批量恢复返回口径：restored/affected=恢复数；skipped_* 为分类跳过数；不存在/已删除写 not_found。 */
+export interface BulkRestoreResult {
+  restored: number;
+  affected?: number;
+  ids?: number[];
+  requested?: number;
+  unique?: number;
+  not_found?: number;
+  dry_run?: boolean;
+  batch_id?: string;
+  skipped_not_stale?: number;
+  skipped_manual?: number;
+  skipped_protected?: number;
+  skipped_unverified?: number;
+  skipped_unresolved_upstream?: number;
+  skipped_manual_upstream?: number;
+  skipped_conflict_upstream?: number;
+}
+
+/** 批量恢复失效需求（方案 60 F1b/F2）：先 dry_run=true 预演，正式提交需 confirm=true + reason。 */
+export function bulkRestoreRequirements(data: {
+  ids: number[];
+  dry_run?: boolean;
+  confirm?: boolean;
+  reason?: string;
+  reviewer?: string;
+}) {
+  return http.post("/requirements/bulk-restore", {
+    ids: data.ids,
+    dry_run: data.dry_run ?? false,
+    confirm: data.confirm ?? false,
+    reason: data.reason ?? "",
+    reviewer: data.reviewer ?? "ui",
+  }) as unknown as Promise<BulkRestoreResult>;
+}
+
+export function bulkDeleteRequirements(ids: number[], preview_token?: string) {
+  return http.post("/requirements/bulk-delete", { ids, confirm: !!preview_token, preview_token }) as unknown as Promise<{
+    requires_confirm?: boolean;
+    deleted?: boolean;
+    affected?: Record<string, number>;
+    preview_token?: string;
+    blockers?: unknown[];
   }>;
 }
 
@@ -204,4 +302,9 @@ export function clarificationSummary(projectId?: number) {
   return http.get("/clarifications/summary", {
     params: projectId === undefined ? undefined : { project_id: projectId },
   }) as unknown as Promise<{ pending: number; by_kind: Record<string, number> }>;
+}
+
+
+export function classifyRequirementEvidence(id:number,data:{evidence_id:number;document_version_id:number;clause_start:number;kind:string;reason:string;approval_basis:string}) {
+  return http.post(`/requirements/${id}/semantic-classification`,data);
 }

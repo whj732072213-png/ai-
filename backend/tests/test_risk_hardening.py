@@ -467,6 +467,7 @@ def test_snapshot_masks_sensitive_body_keys_and_values(monkeypatch):
             "path": "/login",
             "body": {
                 "username": "admin",
+                "role": "operator",
                 "password": "plain-password",
                 "profile": {"access_token": "nested-token"},
                 "note": "token=super-secret-token",
@@ -478,7 +479,9 @@ def test_snapshot_masks_sensitive_body_keys_and_values(monkeypatch):
         allow_hosts=["api.demo.test"],
     )
     snapshot = result["request_snapshot"]
-    assert snapshot["body"]["username"] == "admin"
+    assert snapshot["body"]["username"] == "***"
+    assert "admin" not in str(snapshot)
+    assert snapshot["body"]["role"] == "operator"
     assert snapshot["body"]["password"] == "***"
     assert snapshot["body"]["profile"]["access_token"] == "***"
     assert "plain-password" not in str(snapshot)
@@ -777,6 +780,38 @@ def test_environment_base_url_scheme_validated():
         json={"name": "非法环境", "base_url": "file:///etc/passwd", "allow_hosts": [], "timeout": 30, "max_response_bytes": 2000},
     )
     assert response.status_code == 400
+
+
+def test_call_structured_empty_content_is_failure_and_not_cached(monkeypatch):
+    """P0-02：空 content 不得退化为 "{}"（会通过空列表 schema 校验并被缓存）。"""
+    from types import SimpleNamespace
+
+    cached: list[tuple[str, str]] = []
+
+    class EmptyContentCompletions:
+        @staticmethod
+        def create(**kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=""))],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=0),
+            )
+
+    class FakeChat:
+        completions = EmptyContentCompletions()
+
+    class FakeClient:
+        chat = FakeChat()
+
+    monkeypatch.setattr(llm_client, "_resolve_config", lambda: {"api_key": "k", "base_url": "https://x/v1", "model": "m", "temperature": 0})
+    monkeypatch.setattr(llm_client, "_client", lambda config=None: FakeClient())
+    monkeypatch.setattr(llm_client, "get_cached", lambda key: None)
+    monkeypatch.setattr(llm_client, "set_cached", lambda key, response: cached.append((key, response)))
+    monkeypatch.setattr(llm_client, "_log", lambda **kwargs: None)
+    monkeypatch.setattr(llm_client.settings, "llm_max_retries", 0)
+
+    with pytest.raises(llm_client.LLMGenerationError):
+        llm_client.call_structured("sys", "user", _DummySchema, operation_id="op-empty-content")
+    assert cached == [], "空输出不得写入 LLM 缓存"
 
 
 def test_call_structured_empty_choices_becomes_generation_error(monkeypatch):

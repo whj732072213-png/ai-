@@ -77,8 +77,27 @@ class JobCancelled(Exception):
 
 
 def is_cancelled(db: Session, job_id: int) -> bool:
-    job = db.get(AiJob, job_id)
-    return bool(job and job.cancel_requested_at is not None and job.status == "running")
+    """读取取消标志时必须绕开 Session identity map。
+
+    runner 会话配置为 expire_on_commit=False，且启动时已经加载过同一个 AiJob；
+    直接 db.get 只会命中缓存对象，运行期间由取消端点写入的 cancel_requested_at
+    永远不可见（P0-01）。这里用同一 engine 的新连接做列查询，拿到已提交的最新值，
+    同时不打断 runner 当前事务/未提交进度。
+    """
+    from sqlalchemy import select
+
+    statement = select(AiJob.cancel_requested_at, AiJob.status).where(AiJob.id == job_id)
+    bind = db.get_bind()
+    row = None
+    if hasattr(bind, "connect"):
+        connection = bind.connect()
+        try:
+            row = connection.execute(statement).first()
+        finally:
+            connection.close()
+    else:  # 会话绑定的已是 Connection 时退回会话查询
+        row = db.execute(statement).first()
+    return bool(row and row[0] is not None and row[1] == "running")
 
 
 def mark_cancelled(db: Session, job_id: int) -> None:
@@ -121,51 +140,68 @@ def create_job(
 
     唯一约束 (type, resource_type, resource_id, input_fingerprint, retry_count) 只对
     input_fingerprint 非空的行生效（部分索引）；指纹为空的行不参与防重（与旧行为一致）。
+    冲突后若活跃行已在查询前收敛终态（如并发重试启动失败被立即落 failed），按「终态不阻塞
+    再次运行」做有界重试创建（最多 3 次），避免调用方收到裸 IntegrityError。
     """
     attempt = 0
     if retry_of is not None:
         parent = db.get(AiJob, retry_of)
         if parent is not None:
             attempt = (parent.retry_count or 0) + 1
-    job = AiJob(
-        type=job_type,
-        status="running",  # 创建即运行：与现状一致（无排队机制；规范值 pending 留给未来队列）
-        params=params,
-        prompt_version=prompt_version,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        idempotency_key=build_idempotency_key(job_type, resource_type, resource_id, input_fingerprint, attempt),
-        input_fingerprint=input_fingerprint,
-        config_snapshot=config_snapshot,
-        retry_count=attempt,
-        max_retries=settings.job_max_retries,
-        heartbeat_at=datetime.utcnow(),
-        current_stage="starting",
-    )
-    db.add(job)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        existing = (
-            db.query(AiJob)
-            .filter(
-                AiJob.type == job_type,
-                AiJob.resource_type == resource_type,
-                AiJob.resource_id == resource_id,
-                AiJob.input_fingerprint == input_fingerprint,
-                AiJob.retry_count == attempt,
-                AiJob.status == "running",  # 唯一索引只覆盖活跃行：终态任务不阻塞再次运行
-            )
-            .order_by(AiJob.id.asc())
-            .first()
+    last_conflict: IntegrityError | None = None
+    # 唯一索引只覆盖活跃行。冲突后若先查不到活跃行，说明冲突行在「插入失败 → 查询」之间
+    # 已收敛终态（例如并发重试子任务启动失败被落 failed）；终态不阻塞再次运行，故有界重试插入。
+    # 最多 3 次，避免极端并发下无限循环；仍失败则抛出最后一次 IntegrityError 由调用方处理。
+    for _ in range(3):
+        job = AiJob(
+            type=job_type,
+            status="running",  # 创建即运行：与现状一致（无排队机制；规范值 pending 留给未来队列）
+            params=params,
+            prompt_version=prompt_version,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            idempotency_key=build_idempotency_key(job_type, resource_type, resource_id, input_fingerprint, attempt),
+            input_fingerprint=input_fingerprint,
+            config_snapshot=config_snapshot,
+            retry_count=attempt,
+            max_retries=settings.job_max_retries,
+            heartbeat_at=datetime.utcnow(),
+            current_stage="starting",
         )
-        if existing is not None:
-            logger.info("任务幂等命中（type=%s resource=%s/%s attempt=%s），复用 job#%s", job_type, resource_type, resource_id, attempt, existing.id)
-            return existing, False
-        raise
-    db.refresh(job)
-    return job, True
+        db.add(job)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            last_conflict = exc
+            db.rollback()
+            existing = (
+                db.query(AiJob)
+                .filter(
+                    AiJob.type == job_type,
+                    AiJob.resource_type == resource_type,
+                    AiJob.resource_id == resource_id,
+                    AiJob.input_fingerprint == input_fingerprint,
+                    AiJob.retry_count == attempt,
+                    AiJob.status == "running",  # 唯一索引只覆盖活跃行：终态任务不阻塞再次运行
+                )
+                .order_by(AiJob.id.asc())
+                .first()
+            )
+            if existing is not None:
+                logger.info("任务幂等命中（type=%s resource=%s/%s attempt=%s），复用 job#%s", job_type, resource_type, resource_id, attempt, existing.id)
+                return existing, False
+            logger.info(
+                "任务幂等冲突行已收敛终态（type=%s resource=%s/%s attempt=%s），重试创建",
+                job_type,
+                resource_type,
+                resource_id,
+                attempt,
+            )
+            continue
+        db.refresh(job)
+        return job, True
+    assert last_conflict is not None
+    raise last_conflict
 
 
 # ---------------------------------------------------------------------------
@@ -193,10 +229,18 @@ def thread_alive(job_id: int) -> bool:
 
 
 def start_background_thread(job: AiJob, target, args=(), kwargs=None) -> threading.Thread:
-    """注册并启动后台任务线程（全部 AiJob 任务统一走这里，保证 stall 判定能识别存活线程）。"""
+    """注册并启动后台任务线程（全部 AiJob 任务统一走这里，保证 stall 判定能识别存活线程）。
+
+    线程启动失败（如系统线程资源不足）时必须撤销注册后再抛出，避免注册表残留
+    与「任务仍在运行」的假象；任务状态收敛由调用方负责（见 routes 的启动失败收敛）。
+    """
     thread = threading.Thread(target=target, args=args, kwargs=kwargs or {}, daemon=True)
     register_thread(job.id, thread)
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        unregister_thread(job.id)
+        raise
     return thread
 
 

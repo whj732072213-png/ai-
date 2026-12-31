@@ -6,6 +6,7 @@ from app.quality.base import (
     LEVEL_WARNING,
     compute_score,
     make_issue,
+    section_stats,
     normalize_for_dup,
 )
 
@@ -80,10 +81,14 @@ def validate_requirements(
             )
             source_ok = False
         if requirement.reasoning_type == "unknown":
+            # 审核单项用例不会给整份材料补上依据，保留原来的警告级别和评分。
+            from app.requirement.preparation_rules import is_pasted
+            message = ("请逐条核对准备单原文。进入「已存准备单」，查看「待澄清问题与答复」，确认每条规则的适用条件。"
+                       if is_pasted(requirement) else "需求依据尚未确认。请查看原文，把没有明确依据的部分标为待确认。")
             issues.append(
                 make_issue(
                     object_type="requirement", object_id=rid, code="REQ_UNCONFIRMED",
-                    level=LEVEL_WARNING, message="需求依据不明确（unknown），应有待确认标记", field="reasoning_type",
+                    level=LEVEL_WARNING, message=message, field="reasoning_type",
                     requirement_id=rid, requirement_title=title,
                 )
             )
@@ -179,12 +184,4 @@ def validate_requirements(
         passed_dimensions.add("ambiguity")
 
     score = compute_score(REQUIREMENT_WEIGHTS, passed_dimensions)
-    problem_ids = {item["object_id"] for item in issues}
-    stats = {
-        "total": total,
-        "passed": max(0, total - len(problem_ids)),
-        "warning": len({item["object_id"] for item in issues if item["level"] == LEVEL_WARNING}),
-        "failed": len({item["object_id"] for item in issues if item["level"] == LEVEL_ERROR}),
-        "score": score,
-    }
-    return issues, stats
+    return issues, section_stats(total, issues, score)

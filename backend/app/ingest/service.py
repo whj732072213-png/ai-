@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import sha256, sha256_bytes
 from app.core.db import release_content_hash
-from app.ingest import detect, extractors
+from app.ingest import detect, extractors, word_material
 from app.models import Document, DocumentVersion
 from app.parsers.docx_api import looks_like_interface, parse_docx_interface
 from app.parsers.markdown_api import parse_markdown_document
@@ -53,6 +53,8 @@ def _extract(doc_type: str, filename: str, data, text: str):
         return parsed, diagnosis, {"page_count": parsed["page_count"]}, parsed["text"]
     if doc_type == "docx":
         parsed = _extract_docx_checked(_to_bytes(data))
+        if ordered := word_material.ordered_text(parsed):
+            parsed = {**parsed, "text": ordered, "body_format": word_material.FORMAT}
         diagnosis = {"paragraphs": len(parsed["paragraphs"]), "tables": len(parsed["tables"])}
         _ensure_has_content(doc_type, parsed, parsed["text"])
         return parsed, diagnosis, diagnosis, parsed["text"]
@@ -130,20 +132,38 @@ def ingest_document(
     project_id: int | None = None,
     doc_type_hint: str | None = None,
 ) -> tuple[Document, bool]:
+    """兼容已有业务调用。上传路由额外读取命中的具体版本。"""
+    document, matched = ingest_with_match(db, filename, data, project_id, doc_type_hint)
+    return document, matched is not None
+
+
+def _current_match(result: tuple[Document, bool]) -> tuple[Document, int | None]:
+    document, hit = result
+    return document, (document.version or 1) if hit else None
+
+
+def ingest_with_match(
+    db: Session,
+    filename: str,
+    data,
+    project_id: int | None = None,
+    doc_type_hint: str | None = None,
+) -> tuple[Document, int | None]:
+    """返回生效文档及本次输入命中的历史版号。新建或新增版本时不返回匹配号。"""
     text = _to_text(data)
     doc_type = detect.detect_doc_type(filename, text)
 
     if doc_type == "openapi":
-        return parse_document(db, filename, text, project_id=project_id)
+        return _current_match(parse_document(db, filename, text, project_id=project_id, scope_unassigned=True))
     if doc_type == "docx":
         # Word 接口文档：显式选择接口类型，或按“请求方式/请求路径/总览表”自动识别。
         parsed_docx = _extract_docx_checked(_to_bytes(data))
         if doc_type_hint == "api" or looks_like_interface(parsed_docx):
-            return parse_docx_interface(
+            return _current_match(parse_docx_interface(
                 db, filename, _to_bytes(data), project_id=project_id, parsed=parsed_docx
-            )
+            ))
     if doc_type_hint == "api" and doc_type in {"markdown", "text"}:
-        return parse_markdown_document(db, filename, text, project_id=project_id)
+        return _current_match(parse_markdown_document(db, filename, text, project_id=project_id))
 
     is_binary = isinstance(data, (bytes, bytearray))
     content_hash = sha256_bytes(_to_bytes(data)) if is_binary else sha256(text)
@@ -152,21 +172,19 @@ def ingest_document(
     existing_query = select(Document).where(
         Document.content_hash == content_hash, Document.deleted_at.is_(None)
     )
-    if project_id is not None:
-        existing_query = existing_query.where(Document.project_id == project_id)
+    existing_query = existing_query.where(Document.project_id == project_id)
     existing = db.execute(existing_query).scalars().first()
     if existing is not None:
-        return existing, True
+        return existing, existing.version or 1
     version_query = select(DocumentVersion).join(
         Document, DocumentVersion.document_id == Document.id
     ).where(DocumentVersion.content_hash == content_hash, Document.deleted_at.is_(None))
-    if project_id is not None:
-        version_query = version_query.where(Document.project_id == project_id)
-    existing_version = db.execute(version_query).scalars().first()
+    version_query = version_query.where(Document.project_id == project_id)
+    existing_version = db.execute(version_query.order_by(DocumentVersion.id.desc())).scalars().first()
     if existing_version is not None:
         document = db.get(Document, existing_version.document_id)
         if document is not None and document.deleted_at is None:
-            return document, True
+            return document, existing_version.version
     release_content_hash(db, content_hash)
 
     parsed, diagnosis, meta, raw_text = _extract(doc_type, filename, data, text)
@@ -230,4 +248,21 @@ def ingest_document(
     )
     db.commit()
     db.refresh(logical)
-    return logical, False
+    return logical, None
+
+
+def add_review_snapshot(db: Session, project_id: int, title: str, text: str) -> tuple[Document, DocumentVersion]:
+    """单项评审的原文须独立留存。调用方在同一事务负责去重、绑定需求和提交。"""
+    parsed, diagnosis, meta, raw = _extract("text", "", text, text)
+    content_hash = sha256(raw)
+    doc = Document(project_id=project_id, name=title, fmt="text", doc_type="text", raw=raw,
+                   size_bytes=len(raw.encode()), content_hash=content_hash, diagnosis_report=diagnosis,
+                   meta={**meta, "review_snapshot": True}, version=1)
+    db.add(doc)
+    db.flush()
+    doc.name = doc.source_filename = f"{title} · 评审原文 {doc.id}.txt"
+    version = DocumentVersion(document_id=doc.id, version=1, content_hash=content_hash,
+                              raw=raw, parsed=parsed, diagnosis=diagnosis)
+    db.add(version)
+    db.flush()
+    return doc, version

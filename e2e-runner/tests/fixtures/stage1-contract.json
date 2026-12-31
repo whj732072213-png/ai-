@@ -1,0 +1,24 @@
+{
+  "说明": "阶段一 T2 跨层契约 fixture：内容为前端 serializeSteps 最终保存格式；valid_scenario 同时交给后端 validate_scenario_steps 与 Node validateScenario 校验，必须双双接受；invalid_unknown_field 必须双双拒绝（E2E_016，含步骤序号与字段名）。",
+  "valid_scenario": {
+    "steps": [
+      { "action": "navigate", "url": "/" },
+      { "action": "fill", "target": { "type": "label", "name": "状态" }, "value": "已生效" },
+      {
+        "action": "assert_value",
+        "target": { "type": "css", "name": ".status-input" },
+        "expected": "已生效",
+        "exact": true,
+        "extract": { "from": "value", "as": "savedValue" }
+      },
+      { "action": "click", "target": { "type": "role", "role": "button", "name": "确认" } }
+    ],
+    "cleanup_steps": []
+  },
+  "invalid_unknown_field": {
+    "steps": [
+      { "action": "click", "target": { "type": "text", "name": "确认" }, "foo": "bar" }
+    ],
+    "cleanup_steps": []
+  }
+}

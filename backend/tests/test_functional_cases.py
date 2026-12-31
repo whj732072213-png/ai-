@@ -312,3 +312,93 @@ def test_c2_prompt_version_backfilled(monkeypatch):
 
     assert case.prompt_version == get_prompt_version()
     assert case.prompt_version != ""
+
+
+def test_formal_generation_reuses_cache_and_records_both_calls(tmp_path, monkeypatch):
+    """模型在工作线程返回时，日志和缓存的独立连接必须能获得 SQLite 写锁。"""
+    from types import SimpleNamespace as NS
+
+    from app.core import cache, llm_client
+    from app.models import GenerationBatch, LlmCache, LlmCallLog
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'generation.db'}", connect_args={"timeout": 0.1})
+    sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(cache, "SessionLocal", sessions)
+    monkeypatch.setattr(llm_client, "SessionLocal", sessions)
+    requests = []
+
+    def reply(**kw):
+        requests.append(True)
+        content = _canned()[0].model_dump_json()
+        return NS(choices=[NS(message=NS(content=content))], usage=None)
+
+    monkeypatch.setattr(llm_client, "_client", lambda _: NS(chat=NS(completions=NS(create=reply))))
+    try:
+        with sessions() as db:
+            point = _seed_point(db)
+            for _ in range(2):
+                assert generate_cases_for_points(db, [point.id])["failed"] == 0
+            assert db.query(LlmCache).count() == 1
+            assert len(requests) == 1
+            assert [r.cache_hit for r in db.query(LlmCallLog).order_by(LlmCallLog.id)] == [False, True]
+            batches = db.query(GenerationBatch).order_by(GenerationBatch.id).all()
+            assert [b.status for b in batches] == ["completed", "completed"]
+            assert db.query(TestCase).one().batch_id == batches[-1].id
+    finally:
+        engine.dispose()
+
+
+def test_identical_model_rows_count_once_in_preview_and_commit(monkeypatch):
+    db = _session()
+    point = _seed_point(db)
+    generated = _canned()[0].cases[0]
+    monkeypatch.setattr("app.casegen.functional.call_structured",
+                        lambda *a, **kw: (FunctionalCaseResult(cases=[generated, generated]), False))
+    for dry in (True, False):
+        summary = generate_cases_for_points(db, [point.id], dry_run=dry)
+        assert (summary["inserted"], summary["updated"]) == (1, 0)
+    assert db.query(TestCase).one().version == 1
+
+
+def test_contradictory_same_scenario_never_overwrites_a_draft(monkeypatch):
+    db = _session()
+    point = _seed_point(db)
+    generated = _canned()[0].cases[0]
+    opposite = generated.model_copy(update={"expected_result": "审批通过后禁止创建账号"})
+    monkeypatch.setattr("app.casegen.functional.call_structured",
+                        lambda *a, **kw: (FunctionalCaseResult(cases=[generated, opposite]), False))
+    for dry in (True, False):
+        summary = generate_cases_for_points(db, [point.id], dry_run=dry)
+        assert summary["failed"] == 1 and summary["errors"][0]["error_code"] == "scenario_collision"
+    assert not db.query(TestCase).count()
+
+
+def test_generation_rechecks_inputs_after_model_returns(monkeypatch):
+    db = _session()
+    point = _seed_point(db)
+    monkeypatch.setattr("app.casegen.functional.call_structured", _canned)
+
+    def concurrent_edit(done, total):
+        if done:
+            with sessionmaker(bind=db.get_bind())() as other:
+                other.get(Requirement, point.requirement_id).description = "审批完成后需财务确认才能创建账号"
+                other.commit()
+
+    result = generate_cases_for_points(db, [point.id], progress_cb=concurrent_edit)
+    assert result["failed"] == 1 and result["errors"][0]["error_code"] == "source_changed"
+    assert not db.query(TestCase).count()
+
+
+def test_fabricated_rule_name_cannot_count_as_coverage(monkeypatch):
+    db = _session()
+    point = _seed_point(db)
+    db.add(BusinessRule(requirement_id=point.requirement_id, name="人事审批后开户", is_explicit=True,
+                        needs_confirmation=False, fingerprint="human"))
+    db.commit()
+    generated = _canned()[0].cases[0].model_copy(update={"covered_rules": ["人事审批后开户的例外"]})
+    monkeypatch.setattr("app.casegen.functional.call_structured",
+                        lambda *a, **kw: (FunctionalCaseResult(cases=[generated]), False))
+    result = generate_cases_for_points(db, [point.id])
+    case = db.query(TestCase).one()
+    assert result["rules_covered"] == 0 and not case.rule_refs and case.status == "needs_review"

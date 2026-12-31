@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>延迟渲染页</title>
+  <h1>SPA 时序注入</h1>
+  <p id="marker">页面已加载</p>
+  <div id="app"></div>
+  <script>
+    // 模拟 SPA：应用挂载后 600ms 才渲染按钮（navigate 完成 ≠ 组件挂载完成）
+    setTimeout(() => {
+      const button = document.createElement("button");
+      button.id = "late";
+      button.textContent = "延迟按钮";
+      document.querySelector("#app").append(button);
+    }, 600);
+  </script>
+</html>

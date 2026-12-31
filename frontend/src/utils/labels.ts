@@ -105,21 +105,47 @@ export const REVIEW_REASON_MAP: Record<string, string> = {
   approve: "人工通过",
   reject: "人工驳回",
   quality_issues: "存在质量问题",
+  preparation_local: "本机按准备单原文起草，等待人工复核",
+  assistant_delivery: "编码助手已提交，等待人工复核",
+  assistant_question: "风险假设，请先确认业务口径",
+  assistant_scope: "原文不能直接证明本场景的预期，请复核",
   incomplete: "内容不完整",
   unconfirmed_rule: "关联规则待确认",
   schema_invalid: "结构校验未通过",
   insufficient_info: "依据信息不足",
   modified_after_approval: "通过后被修改",
   coverage_insufficient: "规则覆盖不足",
+  path_param_placeholder: "路径参数仍是示例值，请填写真实数据或引用前置步骤提取的变量",
 };
 
-export function reviewReasonLabel(value: string | null | undefined): string {
-  if (!value) return "-";
-  return REVIEW_REASON_MAP[value] || value;
+export function reviewReasonInput(value: string | null | undefined): string {
+  if (!value) return "";
+  return Object.prototype.hasOwnProperty.call(REVIEW_REASON_MAP, value) ? REVIEW_REASON_MAP[value] : value;
+}
+
+export function reviewDecided(status?: string): boolean {
+  return status === "approved" || status === "rejected";
+}
+
+export function reviewReasonLabel(value: string | null | undefined, status?: string): string {
+  if (reviewDecided(status)) {
+    if (value === "preparation_local") return "由准备单原文在本机起草";
+    if (value === "assistant_delivery") return "由编码助手提交";
+    if (value === "assistant_question") return "送审时为风险假设";
+    if (value === "assistant_scope") return "送审时的预期源自推断";
+  }
+  return reviewReasonInput(value) || "-";
+}
+
+// A stored code and an identical hand-written explanation have different origins.
+// PATCH only an actual edit, including an explicit clear.
+export function changedReviewReason(original: string | null | undefined, text: string): string | undefined {
+  return text === reviewReasonInput(original) ? undefined : text;
 }
 
 export const CHANGE_SOURCE_MAP: Record<string, string> = {
   ai: "AI 生成",
+  local: "本机起草",
   manual: "人工修改",
   rollback: "版本回滚",
   legacy: "历史迁移",
@@ -130,7 +156,9 @@ export function changeSourceLabel(value: string): string {
 }
 
 export const VERSION_REASON_MAP: Record<string, string> = {
+  preparation_local: "按准备单原文起草",
   functional_generated: "功能用例生成",
+  assistant_delivery: "编码助手送审",
   generated: "用例生成",
   regenerated: "重新生成",
   "manual edit": "人工修改",
@@ -175,7 +203,7 @@ export function credibilityLevel(row: {
       label: "已失效",
       type: "info",
       hint: "依据已变更或需求已合并，需人工确认",
-      action: "重新生成可复活；不再参与执行与导出",
+      action: "可点「恢复」人工复活（不自动恢复下游）；不再参与执行与导出",
     };
   }
   const reviewStatus = row.review_status ?? row.status ?? "";
@@ -278,6 +306,12 @@ export const LLM_TASK_TYPE_MAP: Record<string, string> = {
   requirement_testpoint: "需求测试点生成",
   document_ambiguity_review: "文档歧义评审",
   evaluation_judge: "评测 LLM 评审",
+  evaluation_judge_asset: "评测 LLM 评审（需求/测试点链）",
+  consistency_judge: "需求一致性精审",
+  requirement_resplit: "需求重新拆分",
+  e2e_draft_generation: "Web 场景草稿生成",
+  e2e_chain_draft_generation: "Web 业务链草稿生成",
+  e2e_failure_analysis: "Web 执行失败分析",
   testpoint_llm: "测试点 AI 补充",
   point_gen: "接口测试点生成",
   case_gen: "接口用例生成",
@@ -288,10 +322,12 @@ export function llmTaskTypeLabel(value: string): string {
 }
 
 export const HUMAN_REVIEW_STATUS_MAP: Record<string, string> = {
-  approved: "认可结论",
-  misreport: "标记误报",
-  missed_report: "标记漏报",
-  needs_info: "需补充需求信息",
+  confirmed_issue: "确认问题",
+  confirmed_clean: "确认无问题",
+  misreport: "误报",
+  missed_report: "漏报",
+  needs_info: "暂时无法判断",
+  approved: "认可结论（旧）",
 };
 
 export function humanReviewStatusLabel(value: string | null | undefined): string {
@@ -307,9 +343,30 @@ export const ISSUE_CODE_MAP: Record<string, string> = {
   missing_association: "缺少需求/测试点关联",
   no_association: "缺少需求/测试点关联",
   invalid_association: "关联对象无效",
+  case_point_requirement_mismatch: "用例与测试点指向不同需求",
   vague_expected_result: "预期结果笼统",
+  source_rule_conflict: "原文规则互相冲突",
   duplicate_candidate: "重复候选",
+  metric_result_invalid: "评测指标返回异常，需复核",
   not_traceable: "无法追溯需求",
+  // 需求/测试点/接口评测规则码（backend/app/evaluation/metrics.py，缺映射会直出英文码）
+  no_evidence: "缺少证据引文",
+  quote_not_in_source: "证据引文未在原文中出现",
+  state_inconsistent: "状态与依据不一致",
+  title_empty: "标题为空",
+  title_or_description_empty: "标题或描述为空",
+  priority_invalid: "优先级无效",
+  vague_expected: "预期结果笼统",
+  rule_refs_invalid: "规则关联无效",
+  spec_missing: "缺少接口契约",
+  // docs/plans/55：接口来源分层评测（契约/文档来源追溯）
+  spec_invalid: "契约引用无效",
+  no_document_ref: "契约未引用文档",
+  document_missing: "契约来源文档已删除",
+  no_requirement_by_source: "契约/fuzz 用例不适用业务需求关联",
+  empty_method: "请求方法为空",
+  empty_path: "请求路径为空",
+  reference_missing: "缺少金标参考",
   // P1-04：金标对照（reference_match）差异码
   title_changed: "标题与金标不一致",
   title_rewritten: "标题措辞改写",
@@ -352,6 +409,69 @@ export function issueCodeLabel(value: string): string {
     return detail ? `${ISSUE_CODE_MAP[base]}（${detail}）` : ISSUE_CODE_MAP[base];
   }
   return value;
+}
+
+/** 评测中心「抽样与回归」：缺陷回灌约束类型（后端 evaluation_regression.kind）。 */
+export const REGRESSION_KIND_MAP: Record<string, string> = {
+  must_include: "应包含",
+  must_not: "不得包含",
+  must_be_traceable: "须可追溯",
+  must_be_testable: "须可测试",
+  // docs/plans/55：金标对照型约束（复用 reference_match，不得偏离金标）
+  match_golden: "金标对照（不得偏离金标）",
+};
+
+export function regressionKindLabel(value: string | null | undefined): string {
+  if (!value) return "-";
+  return REGRESSION_KIND_MAP[value] || value;
+}
+
+/** 回归约束状态：人工确认口径（draft→待确认 / confirmed→已确认 / dismissed→已忽略）。 */
+export const REGRESSION_STATUS_MAP: Record<string, string> = {
+  draft: "待确认",
+  confirmed: "已确认",
+  dismissed: "已忽略",
+};
+
+export function regressionStatusLabel(value: string | null | undefined): string {
+  if (!value) return "-";
+  return REGRESSION_STATUS_MAP[value] || value;
+}
+
+export function regressionStatusTagType(value: string): string {
+  const map: Record<string, string> = { confirmed: "success", draft: "warning", dismissed: "info" };
+  return map[value] || "info";
+}
+
+/** 回归约束最近一次命中检查结果。 */
+export const REGRESSION_CHECK_STATUS_MAP: Record<string, string> = {
+  pending: "待检查",
+  incomplete: "覆盖不完整",
+  passed: "通过",
+  failed: "失败",
+  skipped: "跳过",
+};
+
+export function regressionCheckStatusLabel(value: string | null | undefined): string {
+  if (!value) return "-";
+  return REGRESSION_CHECK_STATUS_MAP[value] || value;
+}
+
+export function regressionCheckStatusTagType(value: string): string {
+  const map: Record<string, string> = { passed: "success", failed: "danger", skipped: "info", pending: "info", incomplete: "warning" };
+  return map[value] || "info";
+}
+
+/** LLM 复核建议级别（后端 schema 约束 high|medium|low）。 */
+export const JUDGE_SEVERITY_MAP: Record<string, string> = {
+  high: "高",
+  medium: "中",
+  low: "低",
+};
+
+export function judgeSeverityLabel(value: string | null | undefined): string {
+  if (!value) return "-";
+  return JUDGE_SEVERITY_MAP[value] || value;
 }
 
 export const PROJECT_STATUS_MAP: Record<string, string> = {
@@ -659,4 +779,136 @@ export function clarificationReasonText(reason: string | null | undefined, kind?
   }
   const cleaned = sanitizeUserText(raw);
   return cleaned || (kind === "duplicate" ? "疑似与其他需求重复" : "需要人工确认");
+}
+
+/** Web 测试模块：动作枚举 → 用户可读文案（编辑器中 value 仍为枚举码，展示用中文）。 */
+export const E2E_ACTION_MAP: Record<string, string> = {
+  navigate: "打开页面",
+  click: "点击",
+  fill: "输入文本",
+  select_option: "选择下拉项",
+  wait_for: "等待元素出现",
+  reload: "刷新页面",
+  assert_visible: "验证：元素可见",
+  assert_text: "验证：文本正确",
+  assert_value: "验证：输入值正确",
+  assert_count: "验证：数量正确",
+  assert_url: "验证：网址正确",
+  // T1.3（49 号 1a）表格/弹窗动作与最小交互集
+  check: "勾选",
+  uncheck: "取消勾选",
+  check_table_row: "勾选表格行",
+  click_table_row: "点击行内按钮",
+  select_modal_row: "选择弹窗行",
+  check_all_visible: "全选可见项",
+  repeat: "循环执行（固定次数）",
+  // T4a/T4b（47 号遗留）：反向断言 + 悬停
+  assert_hidden: "验证：元素不可见",
+  hover: "悬停",
+};
+
+export function e2eActionLabel(action: string): string {
+  return E2E_ACTION_MAP[action] || action;
+}
+
+/** Web 测试模块：定位方式 → 用户可读文案（按推荐度排序）。 */
+export const E2E_LOCATOR_MAP: Record<string, string> = {
+  role: "按元素角色（推荐，如「按钮·保存」）",
+  label: "按表单标签（如「项目名称」）",
+  placeholder: "按输入框提示文字",
+  text: "按页面文本",
+  test_id: "按测试标识 test-id",
+  css: "按 CSS 选择器（高级）",
+  xpath: "按 XPath 表达式（高级，如 //button[@id='save']）",
+};
+
+export function e2eLocatorLabel(type: string): string {
+  return E2E_LOCATOR_MAP[type] || type;
+}
+
+/** Web 测试模块：作用域（T1.2）与匹配策略 → 用户可读文案。 */
+export const E2E_SCOPE_MAP: Record<string, string> = {
+  modal: "弹窗内（先定位含标志文本的弹窗）",
+  row: "表格行/列表行内（先定位含标志文本的行）",
+  card: "卡片内（定位器直接指向卡片容器）",
+  container: "指定容器内（定位器直接指向容器元素）",
+};
+
+export const E2E_MATCH_MAP: Record<string, string> = {
+  unique: "唯一匹配（默认，匹配到多个会报错）",
+  first: "第一个匹配",
+  last: "最后一个匹配",
+  nth: "第 N 个匹配（从 0 开始）",
+};
+
+export function e2eScopeLabel(type: string): string {
+  return E2E_SCOPE_MAP[type] || type;
+}
+
+export function e2eMatchLabel(match: string): string {
+  return E2E_MATCH_MAP[match] || match;
+}
+
+/** Web 测试模块：条件执行（T2.1）条件类型 → 用户可读文案。 */
+export const E2E_WHEN_MAP: Record<string, string> = {
+  visible: "元素可见时执行",
+  not_visible: "元素不可见时执行（未出现也算）",
+  exists: "元素存在时执行",
+  count_gt: "匹配数量大于 N 时执行",
+  count_eq: "匹配数量等于 N 时执行",
+};
+
+export function e2eWhenLabel(condition: string): string {
+  return E2E_WHEN_MAP[condition] || condition;
+}
+
+/** Web 测试模块：执行模式（0035，一级执行策略 smoke/regression）。 */
+export const E2E_MODE_MAP: Record<string, string> = {
+  smoke: "冒烟（关键路径快速验证，不执行循环）",
+  regression: "回归（完整业务流程验证，含循环）",
+};
+
+export function e2eModeLabel(mode: string): string {
+  return E2E_MODE_MAP[mode] || mode;
+}
+
+/** Web 测试模块：执行状态 → 用户可读文案 + 颜色。 */
+export const E2E_RUN_STATUS_MAP: Record<string, { label: string; type: string }> = {
+  queued: { label: "排队中", type: "info" },
+  preparing: { label: "准备浏览器", type: "info" },
+  running: { label: "执行中", type: "primary" },
+  passed: { label: "全部通过", type: "success" },
+  failed: { label: "验证失败", type: "danger" },
+  error: { label: "执行异常", type: "danger" },
+  cancelled: { label: "已取消", type: "warning" },
+  interrupted: { label: "已中断", type: "warning" },
+};
+
+export function e2eRunStatusLabel(status: string): string {
+  return E2E_RUN_STATUS_MAP[status]?.label || status;
+}
+
+export function e2eRunStatusType(status: string): string {
+  return E2E_RUN_STATUS_MAP[status]?.type || "info";
+}
+
+/** Web 测试模块：步骤执行状态 → 用户可读文案 + 颜色。 */
+export const E2E_STEP_STATUS_MAP: Record<string, { label: string; type: string }> = {
+  passed: { label: "通过", type: "success" },
+  failed: { label: "失败", type: "danger" },
+  error: { label: "异常", type: "danger" },
+  not_executed: { label: "未执行", type: "info" },
+  running: { label: "执行中", type: "primary" },
+  pending: { label: "待执行", type: "info" },
+  blocked: { label: "阻塞", type: "warning" },
+  skipped: { label: "跳过", type: "info" },
+  cancelled: { label: "已取消", type: "warning" },
+};
+
+export function e2eStepStatusLabel(status: string): string {
+  return E2E_STEP_STATUS_MAP[status]?.label || "未知";
+}
+
+export function e2eStepStatusType(status: string): string {
+  return E2E_STEP_STATUS_MAP[status]?.type || "info";
 }

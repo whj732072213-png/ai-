@@ -1,847 +1,557 @@
-# -*- coding: utf-8 -*-
-"""生成《AI 自动化测试平台 · 用户使用手册》docx（docs/18，含 28 张实测截图；v1.9 同步 B2 后端失效原因/时间可视化 + 执行冲突跳过 + 3 张真实浏览器截图）。
-
-结构（v1.10 起）：封面 → 目录（可点击跳转，含第 1–11 章 + 4.x 子节 + 附录 A/B）→ 正文 → 附录 A 配置 → 附录 B 版本更新日志。"""
-import os
+"""由 manual.md 生成可跳转的 Word 手册，可选输出同内容离线网页。"""
+from argparse import ArgumentParser
+from base64 import b64encode
+from functools import lru_cache
 import re
+from dataclasses import dataclass
+from html import escape
+from itertools import groupby
+from pathlib import Path
 
 from docx import Document
-from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.image.image import Image
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Pt, RGBColor
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-SHOTS = os.path.join(BASE, "..", "assets", "screenshots")
-OUT = os.path.join(BASE, "..", "18-平台用户使用手册.docx")
+DOCS = Path(__file__).resolve().parents[1]
+OUT = DOCS / '18-平台用户使用手册.docx'
+TITLE = 'AI 自动化测试平台用户使用手册'
+INTRO = '按手头的任务选一节。每节都说明从哪里开始、操作后会看到什么，以及遇到不同状态时怎样继续。'
+VERSION = '10.0'
+ASSETS = DOCS / 'assets' / 'manual-v10'
+ORIGINAL = Path(__file__).with_name('manual-example.txt').read_text(encoding='utf-8').strip()
+DATE = '2026 年 12 月 31 日'
+BLACK, DARK, GRAY, TEAL, BLUE = '000000', '203549', '475F71', '06645E', '15577C'
+WIDTH = 504
+ASIAN, LATIN = 'Hiragino Sans GB', 'Arial'
 
-FONT = "Microsoft YaHei"
-ACCENT = RGBColor(0x1F, 0x4E, 0x79)
-GRAY = RGBColor(0x59, 0x59, 0x59)
 
-doc = Document()
+@dataclass
+class Task:
+    no: int
+    group: str
+    name: str
+    path: str
+    intro: str
+    figure: str
+    caption: str
+    steps: list
+    rows: list
+    note: list
 
-# ---------- 全局字体（含中文 eastAsia） ----------
-def set_style_font(style, name=FONT, size=None, color=None, bold=None):
-    style.font.name = name
-    style._element.rPr.rFonts.set(qn("w:eastAsia"), name)
-    if size is not None:
-        style.font.size = Pt(size)
-    if color is not None:
-        style.font.color.rgb = color
-    if bold is not None:
-        style.font.bold = bold
+    @property
+    def key(self):
+        return f'task{self.no:02}'
 
-normal = doc.styles["Normal"]
-set_style_font(normal, size=10.5)
-for level, size in (("Heading 1", 16), ("Heading 2", 13), ("Heading 3", 11.5), ("Title", 26)):
-    try:
-        set_style_font(doc.styles[level], size=size, color=ACCENT, bold=True)
-    except KeyError:
-        pass
 
-for section in doc.sections:
-    section.top_margin = Inches(0.8)
-    section.bottom_margin = Inches(0.8)
-    section.left_margin = Inches(0.9)
-    section.right_margin = Inches(0.9)
+def load():
+    tasks = []
+    group = ''
+    raw = Path(__file__).with_name('manual.md').read_text(encoding='utf-8')
+    for block in raw.strip().split('\n\n'):
+        lines = block.strip().splitlines()
+        if lines[0].startswith('# '):
+            group = lines.pop(0)[2:].strip()
+        if not group or not lines[0].startswith('## '):
+            raise ValueError(f'缺少章节或任务名 {lines[0]}')
+        name, path = lines.pop(0)[3:].split(' | ')
+        intro = lines.pop(0)
+        if not lines[0].startswith('@ '):
+            raise ValueError(f'「{name}」缺截图')
+        figure, caption = lines.pop(0)[2:].split(' | ')
+        if not re.fullmatch('[a-z][a-z0-9-]*', figure) or not caption.strip():
+            raise ValueError(f'请检查「{name}」的截图文件名和图注')
+        screen(figure)
+        steps = [line[2:].split(' | ') for line in lines if line.startswith('- ')]
+        rows = [[t.strip() for t in line.strip('|').split('|')] for line in lines
+                if line.startswith('|') and not line.startswith('|---')]
+        note = lines[-1][2:].split(' | ')
+        if (len(steps) != 3 or any(len(s) != 2 for s in steps) or
+                not lines[-1].startswith('> ') or len(note) != 2 or not rows or
+                len(rows[0]) not in (2, 3) or any(len(r) != len(rows[0]) for r in rows) or
+                len(lines) != len(steps) + len(rows) + 2):
+            raise ValueError(f'请检查「{name}」下的步骤、表格和提示')
+        tasks.append(Task(len(tasks) + 1, group, name, path, intro, figure, caption, steps, rows, note))
+    return tasks
 
-def _slug(text):
-    """把章节标题转成稳定的书签名（中文/字母/数字保留，其余转连字符）。"""
-    s = re.sub(r"[^\w\u4e00-\u9fff]+", "-", text).strip("-")
-    return s or "sec"
 
-_BOOKMARK_SEQ = [0]
+def elem(tag, **kwargs):
+    x = OxmlElement('w:'+tag)
+    for k, v in kwargs.items():
+        x.set(qn('w:'+k), str(v))
+    return x
 
-def _add_bookmark(paragraph, name):
-    """给段落加书签，供目录超链接跳转。"""
-    from docx.oxml import OxmlElement
-    _BOOKMARK_SEQ[0] += 1
-    bid = _BOOKMARK_SEQ[0]
-    start = OxmlElement("w:bookmarkStart")
-    start.set(qn("w:id"), str(bid))
-    start.set(qn("w:name"), name)
-    end = OxmlElement("w:bookmarkEnd")
-    end.set(qn("w:id"), str(bid))
-    paragraph._p.insert(0, start)
-    paragraph._p.append(end)
 
-def H(level, text):
-    p = doc.add_heading(text, level=level)
-    _add_bookmark(p, _slug(text))
+def typeface(node, sz, color, bold=False):
+    f = node.font
+    f.name, f.size, f.color.rgb, f.bold = LATIN, Pt(sz), RGBColor.from_string(color), bold
+    pr = node._element.get_or_add_rPr()
+    fonts = pr.rFonts
+    for k in ('asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme'):
+        fonts.attrib.pop(qn('w:'+k), None)
+    fonts.set(qn('w:eastAsia'), ASIAN)
+    pr.append(elem('lang', val='en-US', eastAsia='zh-CN'))
+    return node
+
+
+def write(p, s, sz=11.5, color=DARK, bold=False):
+    return typeface(p.add_run(s), sz, color, bold)
+
+
+def para(doc, height=19, before=0, after=0, style='Normal', new=False, center=False):
+    p = doc.add_paragraph(style=style)
+    fmt = p.paragraph_format
+    fmt.line_spacing = Pt(height)
+    fmt.space_before, fmt.space_after = Pt(before), Pt(after)
+    fmt.keep_together = fmt.keep_with_next = fmt.widow_control = False
+    fmt.page_break_before = new
+    if center:
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    pr = p._p.get_or_add_pPr()
+    pr.append(elem('snapToGrid', val=0))
     return p
 
-def _toc_item(text, level):
-    """目录条目：超链接到对应章节书签，点击可跳转。"""
-    from docx.oxml import OxmlElement
-    p = doc.add_paragraph()
-    p.paragraph_format.left_indent = Inches(0.22 * (level - 1))
-    p.paragraph_format.space_after = Pt(2)
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("w:anchor"), _slug(text))
-    r = OxmlElement("w:r")
-    rPr = OxmlElement("w:rPr")
-    color = OxmlElement("w:color"); color.set(qn("w:val"), "0563C1")
-    underline = OxmlElement("w:u"); underline.set(qn("w:val"), "single")
-    rPr.append(color); rPr.append(underline)
-    r.append(rPr)
-    t = OxmlElement("w:t"); t.text = text
-    t.set(qn("xml:space"), "preserve")
-    r.append(t)
-    hyperlink.append(r)
-    p._p.append(hyperlink)
-    return p
 
-def P(text, bold=False, italic=False, color=None, align=None, size=None):
-    p = doc.add_paragraph()
-    run = p.add_run(text)
-    run.bold = bold
-    run.italic = italic
-    if color is not None:
-        run.font.color.rgb = color
-    if size is not None:
-        run.font.size = Pt(size)
-    if align is not None:
-        p.alignment = align
-    return p
+def bookmark(p, key, n):
+    p._p.append(elem('bookmarkStart', id=n, name=key))
+    p._p.append(elem('bookmarkEnd', id=n))
 
-def BULLET(items):
-    for item in items:
-        doc.add_paragraph(item, style="List Bullet")
 
-def TABLE(headers, rows, widths=None):
-    table = doc.add_table(rows=1, cols=len(headers))
-    table.style = "Table Grid"
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    hdr = table.rows[0].cells
-    for i, text in enumerate(headers):
-        hdr[i].text = ""
-        run = hdr[i].paragraphs[0].add_run(text)
-        run.bold = True
-        run.font.size = Pt(9.5)
-        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
-        shd = hdr[i]._element.get_or_add_tcPr().makeelement(qn("w:shd"), {qn("w:val"): "clear", qn("w:fill"): "1F4E79"})
-        hdr[i]._element.get_or_add_tcPr().append(shd)
-    for row in rows:
-        cells = table.add_row().cells
-        for i, text in enumerate(row):
-            cells[i].text = ""
-            run = cells[i].paragraphs[0].add_run(str(text))
-            run.font.size = Pt(9)
-    if widths:
-        for i, w in enumerate(widths):
-            for row in table.rows:
-                row.cells[i].width = Inches(w)
-    return table
+def link(p, key, string, sz, color, bold=False):
+    a = elem('hyperlink', anchor=key, history=1)
+    a.append(write(p, string, sz, color, bold)._r)
+    p._p.append(a)
 
-def PIC(name, caption):
-    path = os.path.join(SHOTS, name)
-    p = doc.add_paragraph()
+
+def page_field(p):
+    fld = elem('fldSimple', instr=' PAGE ')
+    fld.append(write(p, '1', 9.5, TEAL, True)._r)
+    p._p.append(fld)
+
+
+def shell(doc):
+    props = doc.core_properties
+    props.title, props.author, props.version = TITLE, 'AI 自动化测试平台', VERSION
+    props.subject, props.comments = INTRO, ''
+    section = doc.sections[0]
+    section.page_width, section.page_height = Pt(595.3), Pt(841.9)
+    section.left_margin = section.right_margin = Pt(45.65)
+    section.top_margin = section.bottom_margin = Pt(46)
+    section.header_distance = section.footer_distance = Pt(21)
+    for style in ('Normal', 'Title', 'Heading 1', 'Heading 2', 'Header', 'Footer'):
+        typeface(doc.styles[style], 11.5, BLACK)
+    # Word's default Title style may add a blue rule under the title.
+    title_props = doc.styles['Title'].element.get_or_add_pPr()
+    for border in title_props.findall(qn('w:pBdr')):
+        title_props.remove(border)
+    header = section.header.paragraphs[0]
+    header.style = 'Normal'
+    header.paragraph_format.tab_stops.add_tab_stop(Pt(WIDTH), WD_TAB_ALIGNMENT.RIGHT)
+    write(header, 'AI 自动化测试平台', 9, TEAL, True)
+    write(header, '\t使用手册   /   '+VERSION, 9, GRAY)
+    footer = section.footer.paragraphs[0]
+    footer.style = 'Normal'
+    footer.paragraph_format.tab_stops.add_tab_stop(Pt(WIDTH), WD_TAB_ALIGNMENT.RIGHT)
+    link(footer, 'contents', '返回目录', 9, BLUE, True)
+    write(footer, '    /    ', 9, GRAY)
+    link(footer, 'practice', '九段练习原文', 9, BLUE)
+    write(footer, '    /    '+DATE+'\t', 9, GRAY)
+    page_field(footer)
+
+
+@lru_cache(maxsize=None)
+def screen(key):
+    path = ASSETS / (key + '.png')
+    img = Image.from_file(str(path))
+    return path, img.px_width, img.px_height
+
+
+def picture(doc, key, caption, width, height, *, first=False):
+    path, w, h = screen(key)
+    size = min(width, height * w / h, w * 0.72)
+    p = doc.paragraphs[0] if first else para(doc)
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = p.add_run()
-    run.add_picture(path, width=Inches(6.0))
-    cap = doc.add_paragraph()
-    cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = cap.add_run("图：" + caption)
-    r.font.size = Pt(9)
-    r.font.color.rgb = GRAY
-
-def NOTE(text, title="注意"):
-    p = doc.add_paragraph()
-    r = p.add_run(f"【{title}】{text}")
-    r.font.size = Pt(9.5)
-    r.font.color.rgb = RGBColor(0x9C, 0x27, 0x00)
-
-# ================= 封面 =================
-P("", size=6)
-p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run("AI 自动化测试平台"); r.bold = True; r.font.size = Pt(30); r.font.color.rgb = ACCENT
-p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run("用户使用手册"); r.bold = True; r.font.size = Pt(22); r.font.color.rgb = ACCENT
-P("", size=8)
-p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-r = p.add_run("把「测试设计」的人工作业，改造成可追溯、可评测的 AI 流水线"); r.italic = True; r.font.size = Pt(12); r.font.color.rgb = GRAY
-P("", size=20)
-for line in ("版本：v1.9 · 2026-12-08", "适用系统：单机版（macOS/Linux，服务固定绑定 127.0.0.1）", "技术基线：FastAPI + Vue3 + SQLite · pytest 750 全绿 · 迁移 0024"):
-    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(line); r.font.size = Pt(10.5); r.font.color.rgb = GRAY
-doc.add_page_break()
-
-# ================= 目录（可点击跳转） =================
-H(1, "目录")
-P("点击下方章节名可跳转到对应章节（在 Word / WPS 中按住 Ctrl 点击；macOS 上可用 Command 点击）。", italic=True, color=GRAY)
-_toc_item("第 1 章  平台是什么、解决什么问题", 1)
-_toc_item("第 2 章  核心概念（11 个词看懂全平台）", 1)
-_toc_item("第 3 章  快速开始（10 步跑通第一个项目）", 1)
-_toc_item("第 4 章  逐页面详解（11 个页面）", 1)
-_toc_item("4.1 工作台（首页 · 驾驶舱）", 2)
-_toc_item("4.2 项目管理", 2)
-_toc_item("4.3 文档中心", 2)
-_toc_item("4.4 AI 需求分析", 2)
-_toc_item("4.5 测试点管理", 2)
-_toc_item("4.6 测试用例管理", 2)
-_toc_item("4.7 质量检查", 2)
-_toc_item("4.8 AI 评测中心", 2)
-_toc_item("4.9 环境管理", 2)
-_toc_item("4.10 执行中心", 2)
-_toc_item("4.11 AI 配置", 2)
-_toc_item("第 5 章  可信度体系与证据链（本平台最重要的设计）", 1)
-_toc_item("第 6 章  审核工作流详解", 1)
-_toc_item("第 7 章  接口自动化链（OpenAPI → 用例 → 执行 → Allure）", 1)
-_toc_item("第 8 章  需求文档迭代与失效复核", 1)
-_toc_item("第 9 章  数据、备份与恢复", 1)
-_toc_item("第 10 章  常见问题（FAQ）", 1)
-_toc_item("第 11 章  术语速查", 1)
-_toc_item("附录 A  配置项速查（.env，前缀 ATP_）", 1)
-_toc_item("附录 B  版本更新日志", 1)
-doc.add_page_break()
-
-# ================= 第 1 章 =================
-H(1, "第 1 章  平台是什么、解决什么问题")
-H(2, "1.1 一句话定位")
-P("这是一个运行在你本机的个人 AI 测试工作台：把 PRD / 接口文档交给大模型，自动拆解需求、生成测试点与测试用例，再由你快速审核，接口用例可直接执行出报告。")
-H(2, "1.2 它解决的四类问题")
-TABLE(
-    ["痛点", "平台的做法"],
-    [
-        ["需求分析费时", "上传 PRD 后 AI 自动拆解需求、业务规则、证据与澄清点，大文档分块并行分析、断点续跑"],
-        ["测试点/用例全靠手写", "规则引擎 + 大模型双引擎生成，规则驱动（有依据才生成），LLM 补充业务场景"],
-        ["AI 产出不敢信", "每条产出标注「可信度」并携带逐字原文证据；覆盖声明经过验证口径；接口用例经过契约校验"],
-        ["人工审核没抓手", "默认只显示待复核条目 + 详情内连续审核流 + 批量预演 + 金标评测闭环"],
-    ],
-    widths=[1.6, 4.4],
-)
-H(2, "1.3 核心工作方式：AI 生成 → 诚实标注 → 人工闭环")
-P("平台对 AI 产出的基本态度是「信任但验证」：AI 负责生成和诚实标注，人负责只看标注出来的部分。所有 AI 生成物默认是草稿，必须人工审核后才参与执行与导出；无依据/推断的内容会明确标「待复核」，不会假装全对。")
-TABLE(
-    ["标签", "颜色", "含义", "你该做什么"],
-    [
-        ["明确", "绿色", "原文有逐字依据", "快速浏览后「通过」"],
-        ["推断 / 待复核", "橙色", "AI 推断，或依据不足/覆盖不足", "点开详情确认后通过或驳回"],
-        ["未知依据", "红色", "模型自己都说不清依据", "建议驳回，补充需求信息后重新生成"],
-        ["已失效", "灰色", "依据已变更（需求改版/被合并）", "重新生成可复活，不再参与执行与导出"],
-    ],
-    widths=[1.1, 0.7, 2.4, 1.8],
-)
-H(2, "1.4 系统组成与安全边界")
-BULLET([
-    "单机运行：FastAPI 后端 + Vue3 前端 + SQLite 数据库，无登录、无多用户（个人工具定位）。",
-    "服务固定绑定 127.0.0.1，不暴露局域网；平台无鉴权，请勿改绑外网地址。",
-    "所有数据都在本机 backend/storage/ 目录：数据库、备份、导出文件、执行结果。",
-])
-doc.add_page_break()
-
-# ================= 第 2 章 =================
-H(1, "第 2 章  核心概念（11 个词看懂全平台）")
-TABLE(
-    ["概念", "是什么", "类比"],
-    [
-        ["项目", "资产的顶层容器（如「电商平台」「人资系统」）", "文件夹"],
-        ["文档", "上传的 PRD/接口文档/DDL，支持多版本", "源文件+版本"],
-        ["需求", "AI 从文档拆出的可测试业务点", "待办事项"],
-        ["业务规则", "需求下的约束（金额上限/审批流/必填字段）", "约束条件"],
-        ["证据", "需求/规则/测试点/用例携带的逐字原文引文", "引文出处"],
-        ["澄清点", "AI 发现的歧义/矛盾/信息缺失，需人回答", "追问清单"],
-        ["测试点", "要测什么（正向/反向/边界/权限/状态/幂等）", "测试大纲"],
-        ["测试用例", "怎么测（步骤+数据+预期），功能/接口两类", "操作手册"],
-        ["审核", "人对 AI 产物的通过/驳回（写审计记录）", "签字盖章"],
-        ["评测", "只读的质量体检（规则指标/金标对照/LLM 复核建议）", "体检报告"],
-        ["执行", "接口用例对真实目标环境运行出结果", "跑测试"],
-    ],
-    widths=[0.9, 3.6, 1.5],
-)
-P("")
-NOTE("「证据」是本平台与其它 AI 工具最大的区别：AI 说一条规则，必须附上原文里逐字存在的引文；引文对不上会被丢弃并降级。因此你可以随时查到每条产出的出处。", "关键概念")
-doc.add_page_break()
-
-# ================= 第 3 章 =================
-H(1, "第 3 章  快速开始（10 步跑通第一个项目）")
-TABLE(
-    ["步骤", "页面", "操作", "结果"],
-    [
-        ["1", "AI 配置", "填模型 Base URL/API Key/模型名，点「测试连接」", "连接成功提示"],
-        ["2", "项目管理", "新建项目", "项目出现在筛选下拉"],
-        ["3", "文档中心", "上传 PRD（Markdown/PDF/DOCX 等）", "解析出文档与版本"],
-        ["4", "AI 需求分析", "选文档点「AI 分析文档」", "后台进度条，产出需求/规则/证据"],
-        ["5", "AI 需求分析", "默认只显示待复核：逐条「通过并锁定/驳回」，审完自动跳下一条", "需求全部通过"],
-        ["6", "AI 需求分析", "对通过的需求点「生成测试点」", "模板点+LLM 点，下游计数出现"],
-        ["7", "测试点管理", "逐条审核测试点（同样连续审核流）", "测试点通过"],
-        ["8", "测试点管理", "勾选测试点「批量生成功能用例」", "后台生成用例"],
-        ["9", "测试用例管理", "审核用例", "通过并锁定"],
-        ["10", "测试用例管理", "「导出 Excel」", "已通过用例的 Excel"],
-    ],
-    widths=[0.5, 1.2, 2.6, 1.7],
-)
-P("")
-NOTE("AI 分析/生成耗时与文档大小和模型速度有关（平台实测：600+ 条需求的分析约 10–20 分钟）。所有长任务都是后台执行，可以离开页面，完成后会弹结果统计。", "时间预期")
-doc.add_page_break()
-
-# ================= 第 4 章 =================
-H(1, "第 4 章  逐页面详解（11 个页面）")
-P("每个页面按「定位 → 功能一览 → 关键流程 → 为什么这样设计」展开；截图于 2026-12-05 取自真实运行环境（1440×900，当前构建）。")
-
-# 4.1 工作台
-H(2, "4.1 工作台（首页 · 驾驶舱）")
-P("定位：进平台的第一个画面。全宽「驾驶舱」布局，第一屏回答两件事——「现在整体状态如何」和「下一步该做什么」。")
-TABLE(
-    ["区域", "功能", "交互"],
-    [
-        ["概览头部", "问候与日期、AI 模型/本地运行状态、运行中任务数、快捷入口（上传文档 / AI 需求分析 / 项目管理）", "按钮直达对应页面；全宽铺满主区"],
-        ["数据链路", "文档 → 需求 → 测试点 → 用例 → 执行 五个环节，用不同状态标记区分进度", "点击任一环节直达对应页面"],
-        ["指标卡", "项目 / 文档 / 需求 / 测试点 / 用例五项真实计数，附「进行中 / 待复核」口径", "点击直达对应列表；桌面一行 5 列自适应"],
-        ["下一步建议", "基于真实数据推导的优先级建议（如先处理待澄清、再审核需求）", "首行高亮，点击直达；处理完自动更新"],
-        ["待办", "待澄清质疑点 / 待复核需求 / 待复核测试点 / 待复核用例四组真实计数", "点击直达并自动带出筛选"],
-        ["最近项目", "最近项目表格（文档/需求/测试点/用例计数与状态）", "点击行进入该项目文档页"],
-        ["右栏", "运行中任务（5 秒自动刷新 + 进度条）/ 最近执行（通过失败比例条）/ 最近操作（审核审计时间线）", "任务可跳转对应页面；中断任务有明确提示"],
-    ],
-    widths=[1.0, 3.1, 1.9],
-)
-H(3, "数据链路的状态颜色与流转")
-P("链路节点不是静态装饰，而是「整条测试资产链」的实时状态汇总；颜色与标记含义如下：")
-TABLE(
-    ["状态", "视觉", "含义", "点击后"],
-    [
-        ["已完成", "绿色圆形 ✓", "该环节已有数据（如已有文档/需求）", "进入对应资产列表"],
-        ["当前建议", "白色高亮卡片 + 蓝色圆形标记", "与「下一步建议」首条一致，提示当前最该推进的环节", "直达该环节页面"],
-        ["未开始", "灰色圆圈 + 环节序号（如 5）", "该环节数据仍为 0", "进入该环节补齐数据"],
-        ["AI 状态", "绿色圆点 = 已配置；黄色圆点 = 未配置", "模型连接是否就绪", "未配置时去「AI 配置」填写"],
-        ["中断任务", "琥珀色提示行", "平台重启导致后台任务失效（is_stalled），不会继续执行", "按任务类型前往重新发起"],
-    ],
-    widths=[0.9, 1.7, 2.5, 1.0],
-)
-P("交互与适配：所有数字、卡片、链路节点、待办格、项目行均可点击；运行中任务每 5 秒自动刷新；页面使用全宽布局（1440 / 1920 / 2560 宽度下均铺满主区，无居中留白）；指标卡在 1200px 以下自动降为 3 列、768px 以下 2 列，左右两栏在 1200px 以下自动堆叠为单列。数据链路与统计只读，展示本身不会写数据库。")
-PIC("dashboard.png", "工作台（驾驶舱）：概览头部 + 数据链路 + 5 项指标卡 + 下一步/待办/最近项目 + 右栏任务/执行/操作")
-PIC("dashboard-chain.png", "数据链路状态：绿色 ✓ = 已完成；白色高亮 = 当前建议推进的环节；灰色序号 = 未开始；点击任一环节直达对应页面")
-
-# 4.2 项目管理
-H(2, "4.2 项目管理")
-P("定位：资产容器管理。新建/编辑/搜索/删除项目。")
-BULLET([
-    "删除前先预演：弹窗展示该项目的文档/需求/测试点/用例真实数量，确认后归档并整链软删除（含已审核资产，数据不物理删除、可追溯）。",
-    "需求/测试点/用例三页支持「全部项目」视图（不选项目即全部）。",
-])
-PIC("projects.png", "项目管理：删除先预演真实影响数")
-
-# 4.3 文档中心
-H(2, "4.3 文档中心")
-P("定位：一切分析的入口——上传 PRD/接口文档，管理版本与解析质量。")
-TABLE(
-    ["功能", "说明"],
-    [
-        ["上传格式", "Markdown/TXT/PDF/DOCX/DOC/图片/XLSX/OpenAPI/SQL/HTML/ZIP 原型包；图片走视觉模型转写；.doc 需 macOS textutil 转换；.xls 不支持（另存 .xlsx）"],
-        ["HTML 原型", ".html/.htm 按标题层级/可见文字/表单控件做静态解析（不执行脚本、不联网、不预览）；证据只认页面原文文字与属性值；支持 UTF-8/GBK/GB2312/GB18030；源码随版本保留可重新解析"],
-        ["HTML 原型包", ".zip 离线 HTML 原型包（Axure/Mockplus 导出）内存解压，按 index.html 构建页面清单，多页面一次上传；防穿越/压缩炸弹；.rp 源文件请先「发布→生成 HTML 文件」再打包"],
-        ["接口文档识别", "Word 含「请求方式/请求路径」或接口总览表会自动识别；也可上传时显式选「接口文档」"],
-        ["上传后引导", "接口文档→询问是否立即生成测试点；需求文档→询问是否去分析"],
-        ["行内生成", "接口文档行内「生成测试点/生成用例」弹参数面板（前缀/方法/上限）；后台任务+行内进度条：显示当前阶段（接口规划与 LLM 调用 / 生成落库）、已完成接口数与已用时/预计剩余"],
-        ["生成互斥", "同一文档的测试点生成与用例生成互斥：另一类任务进行中时入口禁用并提示「已有生成任务进行中」（后端同样拦截，多标签页/API 调用也不会误并发；跨文档可并行）"],
-        ["部分失败提示", "测试点生成中部分接口 LLM 失败会明确列出失败接口并提示重试（规则/fuzz 测试点已保留）；重试不会重复插入已有测试点"],
-        ["歧义评审", "行内按钮：确定性规则（阈值冲突/舍入口径/未明确表述）+ 分块 LLM；结果显示已评审 x/y 与部分完成状态"],
-        ["版本与诊断", "版本抽屉含诊断报告（解析失败原因/校验警告）；重新解析新建版本行（旧版本保留）"],
-        ["删除预演", "弹窗展示该文档链上的需求/测试点/用例真实数量，确认后整链软删"],
-        ["幂等", "同项目同内容上传视为同一文档，不会重复建档"],
-    ],
-    widths=[1.3, 4.7],
-)
-PIC("documents.png", "文档中心：上传、版本、行内生成与歧义评审入口")
-
-H(3, "4.3.1 HTML 原型与原型包（v1.6/v1.7 新增，真实走查截图）")
-P("以下截图为 Chrome 真实按钮走查实拍（2026-12-07，1440×900）：从上传到需求证据的全链路。")
-PIC("documents-htmlzip.png", "文档中心类型标签：HTML 原型（单文件）与 HTML 原型包（ZIP）")
-PIC("upload-zip-guide.png", "上传 ZIP 原型包成功 → 「是否现在进行 AI 需求分析？」引导")
-PIC("htmlzip-analysis.png", "真实 LLM 分析完成：需求列表带可信度/待复核状态")
-PIC("htmlzip-evidence.png", "需求详情抽屉：业务规则与逐字证据引文")
-PIC("htmlzip-diagnosis.png", "版本抽屉「查看」：诊断报告（页面清单/控件/忽略数）")
-PIC("htmlzip-rp-rejected.png", "逆向提示：Axure .rp 源文件被拒并给出可行动指引")
-
-# 4.4 需求分析
-H(2, "4.4 AI 需求分析")
-P("定位：平台的主战场。把文档拆成「需求 + 业务规则 + 证据 + 澄清点」，并完成第一道人工审核。")
-H(3, "4.4.1 分析任务")
-BULLET([
-    "后台异步：进度条显示阶段（分块抽取/持久化）、已完成块数、已用时与预计剩余。",
-    "三种结果：成功 / 部分成功（失败块明细 +「重试失败分块」）/ 失败。",
-    "中断恢复：每完成一块即落库检查点；平台关闭/重启后可「恢复分析」从断点续跑，已完成块不重复调用模型。",
-])
-H(3, "4.4.2 列表——一眼定位该管的事")
-TABLE(
-    ["控件/列", "作用", "为什么这样设计"],
-    [
-        ["「仅看待复核 ✓」开关", "默认只看待复核，一键切回全部", "759 条需求全铺开会淹没重点"],
-        ["可信度列", "五层标签（明确/推断/待复核/未知依据/已失效），悬停显示原因+下一步建议", "把「依据/审核」两列语义合并成一列"],
-        ["待澄清 N 徽标", "该需求有 N 个未处理质疑点", "澄清点=生成测试点的前置障碍"],
-        ["下游：测试点 · 用例", "蓝色数字可点击直达对应列表并带筛选", "追溯链条，生成完找得到"],
-        ["批量通过/驳回", "勾选后批量盖章，确认框先预演（含其中几条待复核/已失效）", "防止一键通过几百条没看过的 AI 产物"],
-        ["行内生成测试点", "已有测试点时变「重新生成」并二次确认", "避免无感覆盖与重复消耗 LLM"],
-    ],
-    widths=[1.4, 2.7, 1.9],
-)
-PIC("req-list.png", "需求列表：默认「仅看待复核」视图 + 可信度列 + 待澄清徽标 + 下游跳转")
-H(3, "4.4.3 详情抽屉——证据可视化 + 连续审核流")
-TABLE(
-    ["区域", "功能"],
-    [
-        ["一句话可信度摘要", "如「可信度：待复核 · 需求证据 1 条 · 规则 1/1 有原文引文」——该需求的体检单"],
-        ["通过并锁定 / 驳回", "抽屉内直接审核，审完自动打开本页下一条待复核（连续审核流）"],
-        ["业务规则表·证据列", "每条规则显示「N 条原文引文」（悬停逐字可读）或「未验证」灰标"],
-        ["需求证据时间线", "需求本身的原文引文清单"],
-        ["AI 评审需求", "输出质疑点（矛盾/歧义/不可行/不完整），可标记已解决/忽略"],
-        ["拆得更细（单条重拆）", "按钮：按原文块把这一条需求重新细拆；预览候选后确认，原需求及其下游规则/测试点/用例标记失效，子需求重新生成测试点（锁定/人工确认的需求不可拆）"],
-        ["Prompt 版本", "该需求生成时所用提示词版本（可追溯）"],
-        ["失效原因 / 失效时间", "需求已失效时，顶部显示「已失效 · <原因>」与失效时间：需求重分析中缺席 / 关联规则已移除 / 本轮未再生成 / 被合并 / 被拆分 / 上游失效（无法确认原因显示「原因未记录」）"],
-    ],
-    widths=[1.7, 4.3],
-)
-PIC("req-detail-evidence.png", "需求详情：顶部可信度摘要 + 通过并锁定/驳回 + 业务规则证据列 + 需求证据时间线 + 粒度反馈")
-PIC("req-detail-review-flow.png", "连续审核流：在详情内点「通过并锁定」后，自动打开下一条待复核需求「上线检查清单（表20）」")
-PIC("req-detail-stale-reason.png", "需求详情失效标签（v1.9）：真实失效原因「被合并」+ 失效时间——由隔离库真实合并操作产生（不再是笼统的「被拆分/合并/替换」）")
-PIC("req-list-stale.png", "需求列表（v1.9）：数据状态筛选「仅已失效」，失效需求行带「已失效」标签")
-H(3, "4.4.4 生成前的预期管理")
-P("首次点「生成测试点」会先弹「生成前说明」：无原文依据/推断的内容会被标记「待复核」，生成不会自动改变需求审核状态。先管理预期，再调大模型——避免把「生成成功」误解为「全部正确」。")
-
-# 4.5 测试点管理
-H(2, "4.5 测试点管理")
-P("定位：测试设计的中间产物——「要测什么」。由规则引擎（有依据才生成）+ LLM（业务场景补充）双引擎产出。")
-TABLE(
-    ["功能", "说明"],
-    [
-        ["列表", "可信度列（五层）+ 审核列带「待复核原因」悬停标签；默认「仅看待复核」视图；深链（从需求页跳入）自动展示全部；可筛「仅已失效」"],
-        ["批量审核", "先预演：处理条数、其中待复核/已失效数；通过待复核项提示会被锁定；失效行不可勾选，通过/驳回均跳过失效条目"],
-        ["生成功能用例", "勾选后批量生成（后台进度）；生成前弹「生成前说明」；已失效（stale）测试点禁用入口并提示原因（后端同样过滤，不会空跑）"],
-        ["连续审核流", "详情抽屉「通过并锁定/驳回」，审完自动跳本页下一条待复核"],
-        ["证据时间线", "详情显示来源证据（引文+章节）"],
-        ["规则覆盖率", "生成统计显示规则覆盖 x/y；未解决缺口有清单提示"],
-        ["失效清理", "接口契约变化后，规则/fuzz 等确定性生成源的旧点自动标「已失效」（已通过/已驳回/锁定/人工编辑的受保护点不失效）；同指纹重新出现自动复活"],
-    ],
-    widths=[1.3, 4.7],
-)
-PIC("tp-list.png", "测试点列表：可信度列 + 待复核原因标签 + 批量操作")
-PIC("tp-detail-review.png", "测试点详情：通过并锁定/驳回（连续审核流自动切换下一条）")
-
-# 4.6 用例管理
-H(2, "4.6 测试用例管理")
-P("定位：测试设计的最终产物——「怎么测」。功能用例（步骤+数据+预期）与接口用例（请求+断言）两类。")
-TABLE(
-    ["功能", "说明"],
-    [
-        ["列表", "项目/类型/来源需求/状态筛选 + 深链「仅测试点 #X」标签；可信度列；默认「仅看待复核」视图"],
-        ["详情", "来源链路、依据业务规则标签行、来源证据时间线、质量提示、版本历史（可回滚）"],
-        ["连续审核流", "「通过并锁定/驳回」+ 审完自动跳下一条待复核"],
-        ["修改语义", "修改已通过用例自动回草稿（需重新审核）"],
-        ["导出 Excel", "仅导出已通过的功能用例"],
-        ["执行范围", "只有 case_type=api 且已通过的用例会执行"],
-    ],
-    widths=[1.3, 4.7],
-)
-PIC("case-list.png", "用例列表：类型筛选 + 可信度列 + 审核列原因标签")
-PIC("case-detail-evidence.png", "用例详情：来源需求/测试点 + 质量提示（用例携带原文证据时展示来源证据时间线），底部为「通过并锁定/驳回」审核动作")
-
-# 4.7 质量检查
-H(2, "4.7 质量检查")
-P("定位：交付底线体检——需求/测试点/用例的全量结构校验（确定性规则、零 LLM 调用，与评测中心互补）。")
-BULLET([
-    "触发：页面手动执行；需求分析/测试点生成/功能用例生成完成后自动触发对应范围校验（同一任务幂等）。",
-    "报告：分节评分 + 关联率（明示「关联率≠业务覆盖率」）+ 三视角问题清单——疑似遗漏（无测试点的需求/有规则无测试点/无用例的测试点/维度缺口）、重复内容（标主记录）、不合格用例（缺步骤/笼统预期等，上溯到具体需求）。",
-    "交互：按等级（阻断/警告/提示）/对象类型/规则码筛选；点击「定位」跳转对应列表；历史报告独立留存。",
-    "口径：仅校验需求链资产（接口链单列未覆盖数量）；失效/已删除资产排除。",
-])
-PIC("quality.png", "质量检查：分节评分 + 三视角问题清单 + 定位跳转")
-
-# 4.8 评测中心
-H(2, "4.8 AI 评测中心")
-P("定位：评测 AI 生成结果质量（只读，不修改正式用例）。与「AI 评审需求」的区别：后者审需求本身，这里审产出的用例。质量评判原则按方案 27 演进（见 4.8.1，规划中）。")
-P("页面由四个页签组成：评测概览（累计任务/样本、最近评测任务、本版评测说明）、评测任务（创建与执行、分页历史）、金标数据集（人工基准的创建与查看）、评测报告（选中任务后展示指标、问题分布与样本明细）。没有评测记录时，概览空态提供「创建第一次评测」直达按钮，避免新用户找不到入口。")
-TABLE(
-    ["能力", "说明"],
-    [
-        ["功能用例评测", "结构完整率/关联率/预期可验证性/重复用例率/需求追溯率"],
-        ["接口用例评测", "契约一致率（复用契约校验）/请求完整率/关联/追溯；契约缺失标「跳过」不伪造"],
-        ["金标数据集", "把人工审核通过的用例快照为参考基准（保留证据/规则关联/断言/请求）；之后以数据集为来源的评测逐样本对照漂移（标题/步骤/预期/断言）。无数据集时页面给出创建引导"],
-        ["LLM 评审（可选）", "对比目标与金标，结论必须携带逐字原文依据（非法引文丢弃），仅作复核建议、不自动批准"],
-        ["报告口径", "每项指标展示分子/分母/口径；分母为 0 显示「无可评测样本」；不合成单一总分"],
-        ["人工复核", "样本详情可标「认可/误报/漏报/需补充信息」，只改评测记录"],
-    ],
-    widths=[1.5, 4.5],
-)
-P("创建任务时可选择：项目 → 用例类型（功能/接口）→ 来源（生成批次 / 按需求 / 手动选择用例 / 金标数据集）→ 评测指标 → 可选开启 LLM 评审；切换项目会自动重载批次、需求、用例与金标数据集选项。创建后可「执行评测」，后台执行并轮询进度，完成后在「评测报告」查看指标与问题分布。")
-PIC("evaluations.png", "AI 评测中心概览：累计指标 + 最近评测任务；空态提供「创建第一次评测」入口")
-PIC("evaluations-create.png", "创建评测任务：项目 / 用例类型 / 评测来源 / 指标勾选 / LLM 评审开关 / 任务名称")
-PIC("evaluations-datasets.png", "金标数据集页签：无数据集时的创建引导；创建后可按项目与类型查看样本快照")
-
-H(3, "4.8.1 质量评判原则（方案 27 · 规划中）")
-P("平台对 AI 产出的质量评判不要求先有人工标准答案，按五条原则演进（功能按阶段陆续上线，当前页面能力不变）：", bold=False)
-BULLET([
-    "全量自动硬校验：每批产出自动检查可确定验证的项——证据引文在原文中、结构/关联/重复、预期可判定性、接口契约与断言字段、上游状态允许生成/执行。检查通过只说明「机器可查项没问题」。",
-    "每周少量盲抽检（已上线）：默认每周最多抽 5 份产出（随机 2 + 高风险 2 + 盲区 1），单份约 2 分钟；结论分「可直接采用 / 小改可用 / 需实质返工 / 争议」，随机与风险样本分开报告，不把抽检结果当总体承诺。",
-    "限定用途的 LLM 评审（规划中）：只对抽样项/规则边界项/版本对比运行；输出带证据的「问题线索/无法判断」，不自动批准、不自动改资产；先与至少 20 条人工结论校准后才进入汇总。",
-    "缺陷回归（已上线）：人工确认、能写成稳定约束的问题才沉淀为回归样本（如「不得把未提及的支付方式当需求」）；发现缺陷不等于标准答案，争议项保留待确认。",
-    "版本盲对比（规划中，暂缓）：模型/Prompt 升级时，同一输入的新旧结果匿名成对比较，选「更好/持平/更差/无法判断」，避免把长度/位置偏好当质量提升。",
-    "报告不合成总分：分「自动检查 / 抽样质量 / 评审器校准 / 效率与版本」四块展示，每项带分子、分母、样本来源与版本；未被人工抽检的产出只能称「自动检查通过」，不称「质量已验证」。",
-])
-P("相关方案文档：`docs/plans/27-评测中心低成本质量评判方案.md`；100 条金标工作簿为候选资料池，不要求先标完。", italic=True, color=GRAY)
-
-H(3, "4.8.2 评测流程详解（怎么用 / 将怎么用）")
-P("第一步 · 创建评测任务（已上线）")
-BULLET([
-    "在「评测任务」页签点「创建评测」：选择项目 → 评测对象（功能用例 / 接口用例 / 需求分析 / 需求测试点）→ 评测来源（生成批次 / 按需求 / 按文档 / 手动选择 / 金标数据集，按对象可选）→ 勾选指标 → 可选 LLM 评审（仅用例链）→ 命名。",
-    "需求/测试点对象为阶段 1 新能力：需求支持「按文档」「手动选择需求」；测试点支持「按需求」「按文档」「生成批次」「手动选择测试点」。",
-])
-P("第二步 · 执行与四块报告（已上线）")
-BULLET([
-    "点「执行评测」后台运行；完成后「评测报告」按指标展示分子/分母/跳过，问题明细可定位到样本；**不合成总分**——机器检查、人工抽样、评审器校准、效率信号各自呈现。",
-    "口径：自动检查通过只说明「机器可查项没问题」；未被人工抽检的产出只能称「自动检查通过」，不称「质量已验证」。",
-])
-P("第三步 · 每周盲抽检（已上线：评测中心「抽样与回归」页签）")
-BULLET([
-    "在评测中心「抽样与回归」页签点「生成本周抽样任务」，系统按周自动抽最多 5 份产出（随机 2 + 高风险 2 + 盲区 1，覆盖需求/测试点链），一键生成抽样任务；每份只做四选一（可直接采用 / 小改可用 / 需实质返工 / 争议）+ 可选实测耗时（分钟）与备注，单份约 2 分钟。",
-    "随机样本与风险样本分开报告；比例带 95% 置信区间；样本不足时明示「样本少，仅供方向判断」。",
-])
-P("第四步 · 缺陷回灌（已上线：抽样与回归页签内）")
-BULLET([
-    "在「抽样与回归」页签发现「漏需求 / 错规则 / 漏歧义 / 误报」时，选链路与类型、写一条短约束（如「不得把未提及的支付方式当需求」）点「回灌」；确认后，相关文档重分析/生成完成时会自动重跑命中检查（结果在约束列表与报告「回归约束」块）。",
-    "无证据、规则不清或争议项保留「待确认」，不参与硬回归；命中检查仅提示，不改资产。",
-])
-P("第五步 · LLM 评审校准（已上线：门禁 + 报告校准状态）")
-BULLET([
-    "评审器只对抽样项/规则边界项/版本对比项运行，输出带证据的「问题线索/无法判断」；在与至少 20 条人工结论校准一致前，其结果仅作筛查，不进入汇总结论。",
-    "引用无法在快照验证或低置信时自动降级「无法判断/需人工复核」；评审器结论与人工结论分栏保存。",
-])
-P("第六步 · 版本盲对比（规划中，暂缓：需前后版本快照，作为后续迭代）")
-BULLET([
-    "模型/Prompt 升级时，对同一输入的新旧版本匿名成对比较，选「左更好 / 右更好 / 持平 / 无法判断」；顺序随机化、允许平局，避免把长度/位置偏好当质量提升。",
-])
-
-# 4.9 环境管理
-H(2, "4.9 环境管理")
-P("定位：接口用例执行的目标环境配置。")
-BULLET([
-    "字段：Base URL、Token（明文存本机数据库，不回显、留空不变；执行快照与导出按值脱敏）、允许 Host（本地目标需加 127.0.0.1 白名单）、超时、响应上限。",
-    "安全：Token 不出现在前端回显、执行快照与导出脚本（导出运行时用环境变量注入）。",
-])
-PIC("environments.png", "环境管理：目标地址、Token（不回显）、白名单与超时")
-
-# 4.10 执行中心
-H(2, "4.10 执行中心")
-P("定位：接口用例对目标环境真实执行，产出结果与 Allure 报告。")
-BULLET([
-    "后台执行：进度条「已出结果 N/M 条」，期间可离开页面；等待上限与后端动态超时一致（按用例数与环境超时放大，最长约 2 小时），超时未收敛时明确提示「执行仍在后台运行」而非误报失败，可刷新或点「详情」继续查看。",
-    "详情：用例级结果 + 请求/响应快照（密码/Token 等敏感字段与值自动打码）+ Allure 目录指引。",
-    "导出 pytest 脚本：不含 Token，运行时用 ATP_EXPORT_BASE_URL/ATP_EXPORT_TOKEN 注入。",
-    "口径：只执行 case_type=api 且已通过的用例；已失效与存在未解决冲突的用例自动跳过，并在开始提示 / 完成摘要 / 详情中披露「跳过失效 M 条、冲突 N 条」（区分未执行与执行失败）。",
-    "并发闸：同一时间只运行一个执行批次（保护本机资源与被测环境），重复发起会明确提示，当前批次结束后可再次开始。",
-])
-PIC("executions.png", "执行中心：环境与优先级选择；无可执行用例时的空态提示（执行后详情含结果、请求/响应快照与 Allure 指引）")
-PIC("execution-skipped.png", "执行详情（v1.9）：跳过失效 1 条、冲突 1 条（不参与执行）——存在未解决冲突的用例被拦截，不再只报失效跳过")
-
-# 4.11 AI 配置
-H(2, "4.11 AI 配置")
-P("定位：大模型连接、Embedding 语义去重、Prompt 管理与调用日志（含成本）。")
-BULLET([
-    "模型配置：Base URL / API Key / 模型名 / 温度；保存前点「测试连接」验证。API Key 加密存储、不回传前端。",
-    "Embedding 模型：用于需求语义去重（把相似需求转成向量后比对，识别「意思相同但措辞不同」的重复需求）。与上方模型共用 Base URL / API Key，因此要求该服务商同时提供 chat 与 OpenAI 兼容的 `/embeddings` 接口；保存前可点「测试 Embedding」验证（返回向量维度即成功）。留空＝关闭语义去重，回退字面相似度（漏检更多），不影响需求分析主流程。",
-    "Prompt 管理：预留能力——当前生成链路使用内置模板，本表保存暂不生效（页面有提示）。",
-    "调用日志：每次 LLM 调用的输入输出 token 与成本，可按任务类型/状态筛选与分页，便于对账。",
-])
-H(3, "Embedding 下拉内置示例说明")
-P("下拉中列出的是不同服务商/部署方式的常见 embedding 模型，仅作示例（也可自由输入模型名）：")
-TABLE(
-    ["模型名", "服务商 / 部署", "维度", "适用说明"],
-    [
-        ["text-embedding-3-small", "OpenAI", "1536", "通用、便宜，适合大多数需求去重"],
-        ["text-embedding-3-large", "OpenAI", "3072", "精度更高，成本也更高"],
-        ["bge-m3", "BAAI 开源（需聚合服务或自建托管）", "1024", "多语言，中文/混合语料常用"],
-        ["bge-large-zh-v1.5", "BAAI 开源（需聚合服务或自建托管）", "1024", "中文场景优化"],
-        ["nomic-embed-text", "Ollama 本地部署", "768", "本机推理、无 API 费用"],
-    ],
-    widths=[1.9, 2.2, 0.6, 1.8],
-)
-P("若当前 Base URL 的服务商不支持 `/embeddings`（点「测试 Embedding」会给出明确错误），留空即可关闭该能力；想启用则换用同时提供 chat 与 embeddings 的服务商/聚合网关，或本地 Ollama。")
-PIC("ai-config.png", "AI 配置：模型连接、Embedding、Prompt 管理与调用日志")
-PIC("ai-config-embedding.png", "Embedding 下拉：每项标注服务商与向量维度，方便按现有服务商选择")
-doc.add_page_break()
-
-# ================= 第 5 章 =================
-H(1, "第 5 章  可信度体系与证据链（本平台最重要的设计）")
-H(2, "5.1 为什么需要它")
-P("大模型会一本正经地编造。本平台的对策不是「更信任」，而是「全部可验证」：AI 的每一条产出都必须说明依据，说明不了的就会被诚实标注。界面把这种诚实做成了第一视觉：三页统一的「可信度」列 + 默认「仅看待复核」视图。")
-H(2, "5.2 五层可信度标签")
-TABLE(
-    ["层级", "标签", "颜色", "判定依据", "下一步建议"],
-    [
-        ["1", "明确", "绿", "原文有逐字依据（reasoning=explicit 且有证据）", "快速浏览后通过；通过即锁定"],
-        ["2", "推断", "橙", "AI 推断场景，原文无明确依据", "复核确认后再通过"],
-        ["3", "待复核", "橙", "review_status=needs_review（依据不足/覆盖不足/规则未确认等）", "点开详情确认，通过或驳回"],
-        ["4", "未知依据", "红", "模型未能说明推导依据", "建议驳回，补充需求信息后重新生成"],
-        ["5", "已失效", "灰", "依据已变更（需求改版/被合并）", "重新生成可复活；不参与执行与导出"],
-    ],
-    widths=[0.5, 1.0, 0.6, 2.6, 1.6],
-)
-H(2, "5.3 证据链：从需求到用例全程可查")
-TABLE(
-    ["环节", "证据形态", "在哪里看"],
-    [
-        ["需求", "需求级引文（quote 必须逐字出现在原文）", "需求详情「需求证据」时间线"],
-        ["业务规则", "规则级引文（2026-12-03 起抽取携带）", "需求详情规则表「证据」列（N 条原文引文，悬停可读）"],
-        ["测试点", "来源证据（模板点带规则引文）", "测试点详情「来源证据」时间线"],
-        ["用例", "来源证据 + 依据业务规则标签", "用例详情「来源证据」时间线 + 规则标签行"],
-    ],
-    widths=[0.9, 2.9, 2.2],
-)
-H(2, "5.4 「未验证」与「待复核」的区别")
-BULLET([
-    "未验证（规则证据列灰标）：历史数据在规则证据机制上线前生成，规则没有逐字引文——诚实显示「未验证」，重新分析后可补齐。",
-    "待复核（橙色标签）：AI 自己标注需要人工确认（依据不足/推断/覆盖不足/契约外），这是审核的入口，不是错误。",
-    "两者都不会被假装成「已覆盖」：覆盖计划把未验证关联单列「待验证维度」，不消除缺口。",
-])
-doc.add_page_break()
-
-# ================= 第 6 章 =================
-H(1, "第 6 章  审核工作流详解")
-H(2, "6.1 状态语义")
-TABLE(
-    ["状态", "含义", "重新生成时的行为"],
-    [
-        ["草稿（draft）", "AI 生成初稿，未人工处理", "可被更新（同指纹幂等，不重复新增）"],
-        ["待复核（needs_review）", "AI 标注需人工确认", "受保护：内容与状态原样保留（计入 deferred）"],
-        ["已通过（approved）", "人工通过并锁定", "受保护：不再被重新生成覆盖"],
-        ["已驳回（rejected）", "人工驳回", "受保护：不再被覆盖；功能/接口链跳过生成"],
-        ["已失效（stale）", "依据已变更", "重新生成可复活（状态复位）"],
-    ],
-    widths=[1.4, 2.2, 2.4],
-)
-H(2, "6.2 连续审核流（推荐工作方式）")
-P("在列表默认「仅看待复核」视图下，打开第一条待复核 → 详情抽屉内「通过并锁定/驳回」→ 确认 → 自动打开本页下一条待复核。审核从「列表-点开-关闭-回列表」的来回切换，变成开一次抽屉连续处理。处理完本页提示刷新查看其余。")
-H(2, "6.2.1 分层复核队列（v1.3 新增）")
-BULLET([
-    "「仅看待复核」视图内按依据类型分子队列：「全部待复核 / 推断（AI 推测）/ 信息不足」，避免把所有待复核项混在一起阻塞处理。",
-    "推断（inferred）产出默认进入「待复核」独立队列——未经人工确认不算已审核，不会作为可直接使用资产流转。",
-    "信息不足（unknown）、存在未解决冲突/歧义的需求，以及预期结果缺失的测试点：生成的用例自动标「待复核」（upstream_uncertain），不会悄悄变成可直接使用的草稿。",
-    "明确来自原文的 explicit 内容仍按现有流程落草稿、走常规审核。",
-])
-H(2, "6.3 批量审核与预演")
-P("勾选多条批量通过/驳回时，平台先预演并展示：处理条数、其中待复核 N 条、已失效 N 条；通过待复核项会锁定，确认框明确提示——防止「一键通过几百条没看过的 AI 产物」。")
-H(2, "6.4 保护机制（人工资产不丢）")
-BULLET([
-    "locked / manual_edited / approved / rejected / needs_review 的资产都不会被重新生成覆盖。",
-    "用户显式删除是整链软删除（写 deleted_at）：列表/统计/导出/执行全部过滤，数据保留可追溯。",
-    "需求/用例状态变更、人工编辑、合并、回滚都写审计记录（ReviewRecord），工作台「最近操作」可查。",
-    "用例内容修改自动版本 +1 并保存快照，支持版本回滚。",
-])
-doc.add_page_break()
-
-# ================= 第 7 章 =================
-H(1, "第 7 章  接口自动化链（OpenAPI → 用例 → 执行 → Allure）")
-H(2, "7.1 全流程")
-TABLE(
-    ["步骤", "说明"],
-    [
-        ["1 上传接口文档", "OpenAPI（JSON/YAML）或 Markdown 接口清单或 Word 接口文档"],
-        ["2 解析", "每个接口提取方法/路径/参数/请求体/响应/鉴权；结构问题进诊断报告不阻断"],
-        ["3 生成测试点", "规则点（正向主流程/必填缺失/类型错误/枚举越界/边界值/鉴权缺失）+ fuzz + LLM 业务补充；文档有业务错误码表时每条码一个断言点"],
-        ["4 生成用例", "结构化点直接转用例；LLM 用例落库前经契约校验（方法/路径/路径参数/必填字段/响应字段/断言状态码）——违约标「待复核」并给出原因"],
-        ["5 审核", "只执行已通过的接口用例"],
-        ["6 执行", "环境管理选目标环境 → 执行中心运行 → 结果快照（自动脱敏）+ Allure 报告"],
-        ["7 导出", "pytest 脚本不含 Token（运行时注入），可进 CI"],
-    ],
-    widths=[1.5, 4.5],
-)
-H(2, "7.2 接口用例的契约校验（什么会被标待复核）")
-BULLET([
-    "请求方法/路径与接口契约不一致（路径允许按路径参数渲染后的具体形式）",
-    "路径参数未提供",
-    "必填 query/header/body 字段缺失（负向用例断言 4xx/5xx/业务码时豁免——有意省略）",
-    "jsonpath 断言字段未在响应 schema/业务码约定中声明",
-    "status_code 期望码不在契约 responses 中（Word 文档「HTTP 200+业务码」约定豁免）",
-    "用例没有任何断言（空壳）",
-])
-NOTE("契约校验只标记不丢弃：标「待复核」+ 质量问题说明，人工确认后放行。规则/fuzz 用例由契约确定性推导，无需重复校验。")
-doc.add_page_break()
-
-# ================= 第 8 章 =================
-H(1, "第 8 章  需求文档迭代与失效复核")
-P("场景：PRD 改了一版，旧测试资产还在库里，怎么知道哪些作废、哪些重做？")
-TABLE(
-    ["步骤", "操作", "平台自动行为"],
-    [
-        ["1", "（建议一次）AI 配置填 Embedding 模型", "语义去重更准（留空回退字面相似度）"],
-        ["2", "上传同名新版 PRD", "自动成为同文档新版本，不丢旧版本"],
-        ["3", "重新分析", "旧规则没再出现→规则+引用它的测试点/用例标「已失效」；换说法→「疑似重复」质疑点；改写→就地更新"],
-        ["4", "处理质疑点", "需求列表「待澄清 N」/详情表格；疑似重复行有「合并到『标题』」按钮"],
-        ["5", "合并", "确认框写明影响；源需求失效并指向保留需求（superseded_by），可追溯"],
-        ["6", "重新生成与复核", "对已失效需求点生成会被直接拒绝；新测试点依据不足标「待复核」"],
-        ["7", "执行与导出", "自动跳过已失效资产并提示「已跳过 N 条已失效用例」"],
-    ],
-    widths=[0.6, 2.4, 3.0],
-)
-P("文档级差异收尾（v1.2 新增）：每次「完整且成功」的文档重分析后，平台会自动对比本轮抽取结果——原文中已不再出现、且未经人工锁定/编辑/审核的旧需求会被标为「已失效」，其规则/测试点/用例同步失效（不删除、可追溯）；受保护需求保持原样并在统计中单独计数。原文中恢复的需求会按稳定指纹自动复活。分析部分失败、取消或只重跑部分分块时不会做全局收尾，避免误伤。", bold=False)
-doc.add_page_break()
-
-# ================= 第 9 章 =================
-H(1, "第 9 章  数据、备份与恢复")
-BULLET([
-    "数据位置：backend/storage/（autotest.db 数据库、backups 备份、exports 导出、allure-results 执行结果、pilot 实验产物）。",
-    "备份：直接复制 storage 目录（或 SQLite .backup 命令），平台已有按日期快照惯例（storage/backups/）。",
-    "恢复：停止服务 → 用备份覆盖 autotest.db → 重启。",
-    ".env 含密钥（ATP_SECRET_KEY），权限已收窄 0600，备份时一并保存；丢失 SECRET_KEY 将无法解密已存的 AI Key 密文。",
-    "数据库结构变更由迁移管理（alembic），升级后自动升级；不要手工改库。",
-])
-doc.add_page_break()
-
-# ================= 第 10 章 =================
-H(1, "第 10 章  常见问题（FAQ）")
-TABLE(
-    ["现象", "处理"],
-    [
-        ["没有配置 LLM Key", "需求分析报错误统计；测试点退化为规则模板点；功能用例无法生成"],
-        ["AI 分析报错/无结果", "检查 Key/Base URL/模型名；点「测试连接」"],
-        ["扫描版 PDF 解析为空", "无 OCR，请用可复制文本的 PDF 或 DOCX"],
-        [".xls 上传被拒", "不支持旧 .xls，请另存为 .xlsx"],
-        ["重新解析报错", "PDF/DOCX/XLSX 本地仅存文本，删除后重传"],
-        ["Excel 导出为空", "只导出 approved 的功能用例，先审核"],
-        ["执行报「安全校验失败」", "本地目标需加环境白名单，或临时 ATP_ALLOW_PRIVATE_NETWORKS=true"],
-        ["执行用例数为 0", "只有 case_type=api 且已通过的用例会执行"],
-        ["执行失败较多", "看详情错误信息；负向用例需目标真实返回声明的 4xx 才通过"],
-        ["分析中途关闭平台", "再次分析该文档会提示中断，可「恢复分析」从断点续跑（已完成块不重复调用）"],
-        ["接口生成点了没反应", "后台生成：文档列表该行出现进度条，完成自动弹统计"],
-        ["OpenAPI 结构有问题", "跳过有问题的接口并在诊断报告说明，文档照常落库"],
-        ["删除弹窗显示的数量", "是预演出的真实影响数（整链软删），确认前请核对"],
-        ["执行快照里密码显示 ***", "自动脱敏（按字段名与 Token 值），安全设计非数据丢失"],
-        ["重新生成后待复核内容没更新", "待复核=人工复核中受保护；先通过/驳回再重新生成"],
-        ["同一需求重复点生成测试点", "已生成后按钮变「重新生成」并二次确认；同指纹幂等不重复新增"],
-        ["测试点生成提示「部分接口 LLM 生成失败」", "规则/fuzz 测试点已保留可用；提示列出失败接口，直接再次生成重试（不会重复插入已有测试点），或检查 AI Key/模型配置"],
-        ["开始执行提示「跳过失效 M 条」", "筛选范围内有失效用例被安全跳过（不执行也不导出）；如需执行请先让对应测试点/用例恢复有效"],
-        ["同时发起第二个执行被拒", "平台同一时间只运行一个执行批次（保护本机资源与被测环境）；等待当前执行结束/取消后可再次开始"],
-        ["重新分析后部分需求变「已失效」", "差异收尾生效：原文中已不存在的旧需求自动标失效（受保护需求除外）；原文恢复后重新分析会按稳定指纹自动复活"],
-        ["生成任务显示「接口规划」阶段较久", "正常：慢 LLM 调用阶段，进度条显示阶段与已处理接口数；完成后自动落库并弹统计"],
-        ["想同时生成同一文档的测试点和用例", "不支持并发：两类生成互斥（后端强制），等一类完成后再发起另一类，避免基于新旧混合状态生成"],
-        ["已失效测试点的「生成用例」点不了", "失效点不会生成任何用例（避免空跑）；请在文档中心重新生成测试点，或查看失效原因"],
-        ["执行等待很久后提示「已停止本页等待」", "执行仍在后台运行（未失败）；可刷新或点「详情」继续查看，也可取消"],
-        ["生成测试点后需求状态没变", "正常：审核状态只由人工改变，生成不写回"],
-        ["需求列表出现很多「推断」待复核", "v1.3 分层复核生效：AI 推断（无原文依据）的产出默认进独立复核队列，未经确认不算已审核；可在「仅看待复核」下用「推断/信息不足」子队列分批处理，观察两轮误报率后再决定是否放宽"],
-        ["生成的用例自动标了「待复核」", "上游门禁生效：需求信息不足/存在未解决冲突歧义、或测试点预期缺失时，用例不得作为可直接使用草稿流转，必须人工确认"],
-        ["生成任务提示「部分完成/LLM 失败」", "降级已统一可见：LLM 不可用且无产出=失败；部分失败=部分完成并列出失败项；规则/结构化资产已保留，重试不会重复插入"],
-        ["列表默认只看到待复核", "体验优化默认视图；点「仅看待复核 ✓」或清空审核状态查看全部"],
-        ["HTML 原型提示「无可解析内容」", "页面既无可见文字也无控件（纯脚本/空壳页）；SPA 类原型需导出为静态 HTML；ZIP 包内这类空壳页会自动跳过并列入诊断警告"],
-        ["HTML 原型 GBK/GB2312 乱码", "支持 UTF-8（含 BOM）/GBK/GB2312/GB18030，按 BOM→声明编码→UTF-8→GBK 严格识别；声明 big5 等不支持编码会被拒绝，请另存 UTF-8 重传"],
-        ["HTML 原型脚本内容会被分析吗", "不会：script/style/隐藏元素一律跳过；按钮与输入框的原生约束（required/minlength 等）会作为原文依据进入分析"],
-        ["HTML 原型能在线预览吗", "暂不支持（有意设计）：转义文本展示、不渲染不执行，上传内容不可能触发脚本；如需预览另立方案"],
-        ["ZIP 原型包能上传吗", "可以：支持 Axure/Mockplus 导出的离线 HTML 原型包，内存解压、按 index.html 构建页面清单、多页面一次上传；.rp 源文件请先在 Axure 中「发布→生成 HTML 文件」；加密包/非 HTML 包/超上限（5000 成员、解压 200MB）会被明确拒绝"],
-    ],
-    widths=[2.2, 3.8],
-)
-doc.add_page_break()
-
-# ================= 第 11 章 =================
-H(1, "第 11 章  术语速查")
-TABLE(
-    ["术语", "解释"],
-    [
-        ["可信度", "AI 产出的依据质量分层（明确/推断/待复核/未知依据/已失效）"],
-        ["证据/引文", "逐字摘自原文的引用，用于追溯产出出处"],
-        ["待复核（needs_review）", "AI 标注需人工确认的状态；受保护不被重新生成覆盖"],
-        ["已失效（stale）", "依据已变更；不参与执行与导出，重新生成可复活"],
-        ["锁定（locked）", "人工通过后锁定，重新生成不覆盖"],
-        ["澄清点", "歧义/矛盾/信息缺失的人工待答问题"],
-        ["双引擎", "规则引擎（有依据才生成）+ LLM（业务场景补充）"],
-        ["契约校验", "接口用例落库前与 OpenAPI 契约的一致性检查"],
-        ["金标数据集", "人工审核通过的用例快照集合，作为评测基准"],
-        ["漂移检测", "当前用例与金标基准的逐样本对照（reference_match）"],
-        ["连续审核流", "详情抽屉内审核并自动跳转下一条待复核"],
-        ["断点续跑", "分析按块落检查点，中断后可恢复不重跑已完成块"],
-        ["软删除", "删除只标记 deleted_at，数据保留可追溯"],
-        ["预演", "批量/删除操作前先计算并展示真实影响数"],
-    ],
-    widths=[1.7, 4.3],
-)
-
-# ================= 附录 A =================
-H(1, "附录 A  配置项速查（.env，前缀 ATP_）")
-TABLE(
-    ["变量", "默认", "说明"],
-    [
-        ["ATP_DATABASE_URL", "sqlite:///./storage/autotest.db", "数据库连接"],
-        ["ATP_LLM_BASE_URL/API_KEY/MODEL", "deepseek 官方", "模型服务"],
-        ["ATP_LLM_TEMPERATURE", "0.0", "温度"],
-        ["ATP_SECRET_KEY", "空", "AI Key 加密密钥（务必保密并备份）"],
-        ["ATP_ALLOW_PRIVATE_NETWORKS", "false", "私网放行（本地 mock 优先用环境白名单）"],
-        ["ATP_SCHEMATHESIS_MAX_EXAMPLES", "30", "单接口 fuzz 上限"],
-        ["ATP_ANALYSIS_STALL_SECONDS", "120", "需求分析僵尸任务判定（心跳超时）"],
-        ["ATP_ANALYZE_CONCURRENCY", "4", "需求分析抽取并发（上限 8；实测 4 并发零 429）"],
-        ["ATP_ANALYSIS_OUTLINE_ENABLED", "false", "全局大纲注入开关（实验性）"],
-        ["ATP_ANALYSIS_OUTLINE_MAX_CHARS", "800", "大纲注入预算"],
-        ["ATP_LLM_MAX_OUTPUT_TOKENS", "0", "结构化调用输出上限（0=provider 默认）"],
-        ["ATP_REQUEST_TIMEOUT", "30", "执行请求超时（秒）"],
-        ["ATP_EXECUTION_MAX_CONCURRENCY", "1", "同时 running 的执行批次上限（超限 429 明确提示）"],
-        ["ATP_ALLURE_RESULTS_DIR", "./storage/allure-results", "Allure 结果目录"],
-    ],
-    widths=[2.4, 1.6, 2.0],
-)
-
-# ================= 附录 B 版本更新日志 =================
-H(1, "附录 B  版本更新日志")
-P("按版本倒序记录更新内容，最新版本 v1.9（2026-12-08）。", italic=True, color=GRAY)
-H(2, "v1.9（2026-12-08）")
-BULLET([
-    "失效原因与时间可视化：需求详情「已失效」标签改为按真实原因显示——「需求重分析中缺席 / 关联规则已移除 / 本轮未再生成 / 被合并 / 被拆分 / 上游失效」，并显示失效时间（历史数据无失效时间则为空，不猜测）；需求列表可用「数据状态」筛选「仅已失效 / 生效中」。",
-    "受保护资产冲突标记（后端落地）：文档重分析、合并、拆分时，已通过/已驳回/锁定/人工编辑的资产不再被静默跳过，而是记录「上游冲突」供人工确认（冲突确认界面在后续版本开放）。",
-    "执行冲突跳过：执行中心跳过「已失效」与「存在未解决冲突」的用例，并在详情/提示中披露「跳过失效 M 条、冲突 N 条」（不再只报失效跳过）。",
-    "本轮截图均为真实浏览器运行画面（1440×900，隔离库副本 + 真实业务操作：合并产生失效、执行跳过冲突），已插入 4.4 / 4.10 节。",
-])
-H(2, "v1.8（2026-12-07）")
-BULLET([
-    "HTML/ZIP 原型摄取通过 Chrome 真实按钮浏览器走查（12/12 场景放行，0 JS 异常，隔离库副本+真实 LLM）：文档中心类型标签、上传引导、AI 分析、需求证据抽屉、重新解析、版本诊断、`.rp` 源文件拒绝提示全部按真实按钮点击验证，并拍摄真实截图（本手册 4.3 节已插入 6 张）。",
-    "本轮截图均为真实浏览器运行画面（1440×900）：文档中心 HTML 原型/原型包标签、上传成功引导、分析完成结果、需求详情证据、版本抽屉诊断（页面清单）、.rp 包拒绝提示。",
-])
-H(2, "v1.7（2026-12-07）")
-BULLET([
-    "HTML 原型包（.zip）上线（方案 31 阶段 B）：Axure/Mockplus 等导出的离线 HTML 原型包可直接上传——内存解压（不写盘、不执行、不联网），防路径穿越/压缩炸弹/加密拒绝，资源目录不落库；按 index.html 自动构建页面清单（每页标题/控件/链接/可见字数/编码/SPA 提示），逐页静态解析后合并进入「AI 需求分析」，多页面一次上传、页面间跳转保留为链接；安全上限 5000 成员 / 解压 200MB / 单页 5MB / 500 页；中文文件名自动还原；Axure .rp 源文件会提示先「发布→生成 HTML 文件」。",
-    "性能与易用性实测（真实开源 Axure 样本）：全量原型包（411 成员/解压 36MB）解析仅 56ms、261KB 单页 33ms、5MB 大页 1.6s；验证中发现并修复 3 个证据链缺陷（正文段落缺失证据条目、空条目回退绕过原子边界、Axure 换行折叠误杀引文），修复后真实 Axure 包 35 条需求/176 条证据全部逐字溯源通过、越界 0。",
-])
-H(2, "v1.6（2026-12-07）")
-BULLET([
-    "HTML 原型摄取上线（方案 31 阶段 A）：文档中心支持上传 .html/.htm 产品原型——按页面标题层级、可见文字与表单控件（输入框/下拉框/按钮/链接 + required/minlength/pattern 等原生约束）做**静态解析**，复用需求分析与下游测试点/用例全链路。脚本不执行、资源不联网、HTML 不渲染不预览；页面文字与属性值是唯一证据来源（解析器结构标注不能当证据，无依据推断自动进待复核）。",
-    "编码与重新解析：支持 UTF-8（含 BOM）/GBK/GB2312/GB18030，按 BOM→页面声明编码→UTF-8→GBK 顺序严格识别，其它编码明确拒绝（不静默乱码）；源码随版本保留，可「重新解析」生成新版本。",
-    "真实数据验收（2026-12-07，真实库）：上传自造「员工请假申请」原型（3 个标题分区 / 1 表单 / 8 控件）→ 真实 LLM 分析产出 7 条需求、14 条规则、30 条证据引文全部逐字溯源通过、6 条待复核；测试基线升至 707。",
-    "暂不支持：SPA 运行时渲染（需导出静态 HTML）、原型在线预览（有意设计）。",
-])
-H(2, "v1.5（2026-12-07）")
-BULLET([
-    "评测流程自动化（方案 29 阶段 2–4 已上线）：① 需求分析、需求测试点生成完成后**自动**跑对应链路的确定性硬检查（无需点击），结果直接出现在评测中心；② 新增「抽样与回归」页签——每周抽样任务一键生成（随机 2 + 风险 2 + 盲区 1，覆盖需求/测试点链），抽检只做四选一（可直接采用/小改可用/需实质返工/争议）+ 可选实测耗时（分钟），单份约 2 分钟；③ 缺陷回灌：在「抽样与回归」页签写一条短约束（应包含/不得包含/须可追溯/须可测试），确认后生成/重分析完成时自动命中检查；④ 报告新增「评审器校准」与「回归约束」汇总；LLM 评审器须先经人工结论校准（≥20 条）才进入汇总，未校准仅作筛查。",
-    "口径与基线：评测口径定义见 docs/plans/30；测试基线 686；迁移 0023（regression_constraint 回归约束表）。",
-])
-H(2, "v1.4（2026-12-07）")
-BULLET([
-    "验收修复：① 执行取消偶发「已取消→执行失败」的竞态已修复——取消状态先落库再终止进程，worker 终态只允许覆盖「仍运行中」的执行；② 慢 LLM 下生成任务进度一启动就显示「接口规划（等待模型响应）」，不再出现 0/0 空窗；③ 并发满时的提示只显示一次准确原因，不再叠加泛化「执行失败」；④ 金标工作簿规则证据已回退需求级引文并标注证据级。",
-    "评测质量评判方案定稿（方案 27，规划中）：不再要求先制作完整标准答案——改为「全量自动硬检查 + 每周少量盲抽检 + 限定用途的 LLM 评审 + 缺陷回归 + 版本盲对比」，报告不合成总分、明确展示分母与样本来源。功能按阶段 0–4 陆续上线（详见第 4.8.1/4.8.2 节），当前页面能力不受影响。",
-    "评测对象通用化（阶段 1 已上线）：评测中心新增「需求分析」「需求测试点」两类评测对象——结构完整、证据可追溯、状态一致性（推断/信息不足须待复核）、预期可判定、重复候选等确定性指标，按文档/按需求/手动选择即可发起，同样只读不改资产。",
-    "金标流程轻量化：原 100 条工作簿降为候选资料池，不再作为评测前置；首轮校准只需从中确认 15–20 条短约束（约 1.5 小时）。",
-])
-H(2, "v1.3（2026-12-06）")
-BULLET([
-    "分层复核队列（产品拍板）：推断（inferred）产出默认进入「待复核」独立队列，未经人工确认不算已审核；「仅看待复核」视图内可按「推断 / 信息不足」分子队列处理；明确来自原文的 explicit 仍按现有流程。",
-    "上游门禁：需求为「信息不足」或存在未解决冲突/歧义、预期结果缺失的测试点，生成出的用例自动标「待复核」，不会作为可直接使用草稿流转（阻止误入可执行用例）。",
-    "生成降级统一可见：需求测试点、接口测试点、接口用例三条生成链的任务状态统一——LLM 不可用且无产出=失败；部分失败/降级=部分完成并列出失败接口；页面提示可重试（不会重复插入已有资产）。",
-    "测试点规则关联精确化：只允许完整规则名唯一命中才挂接规则，短名/多同名不再错挂（显示为「未验证关联」）。",
-    "金标基准（阶段二启动）：新增 AI 预标注工具（backend 目录下 `python -m app.cli golden-export`），按「冲突/歧义 > 信息不足 > 推断 > 明确」抽样导出约 100 条关键需求/规则的标注工作簿，供业务负责人确认、测试人员复核口径、争议第二人仲裁（计划见 docs/plans/25）。",
-])
-H(2, "v1.2（2026-12-06）")
-BULLET([
-    "资产正确性：Schemathesis fuzz 测试点纳入失效清理——接口契约变化后，旧 fuzz 点自动标「已失效」，重新生成按新契约产出（已通过/已驳回/锁定/人工编辑的点不受影响）；接口 LLM 部分失败时明确列出失败接口并引导重试（规则/fuzz 测试点保留，不再被普通成功提示掩盖）。",
-    "需求迭代收尾：文档完整重分析后，原文中已不存在的旧需求自动标「已失效」，其规则/测试点/用例同步失效（受保护需求除外；原文恢复后按稳定指纹自动复活；部分失败或只重跑部分分块不会误伤）。",
-    "执行稳定性：执行等待上限与后端动态超时一致（按用例数与环境超时放大，最长约 2 小时），超过上限时明确提示「执行仍在后台运行」而非误报失败；开始执行与完成摘要披露「跳过失效 M 条」；同一时间只运行一个执行批次（并发超限明确提示，结束后自动释放）。",
-    "生成体验：生成任务显示「接口规划与 LLM 调用」阶段进度（慢 LLM 期间不再出现 0/0 空窗）；同一文档的测试点生成与用例生成互斥由后端强制保证（多标签页/API 调用同样生效，返回明确提示）；失效测试点不可再点「生成用例」。",
-])
-H(2, "v1.1（2026-12-05）")
-BULLET([
-    "工作台改为全宽「驾驶舱」：深色概览头部 + 数据链路状态（已完成 / 当前建议 / 未开始，颜色与标记可区分，点击直达）+ 5 项指标卡 + 下一步建议 / 待办 / 最近项目 + 运行中任务 / 最近执行 / 最近操作；移除居中限宽，1440/1920/2560 宽度下均铺满主区。",
-    "全局字体与布局统一：页面全宽、顶栏 64px、页面标题 16px、卡片标题 15px 加粗、指标数字 24–26px；表格行内操作列不再折行；需求列表固定「操作」列不再遮挡「优先级」列。",
-    "AI 评测中心：补充「创建第一次评测」空态入口、金标数据集空态引导；新增评测任务创建弹窗、金标数据集页签截图。",
-    "AI 配置：Embedding 下拉新增「模型名 + 服务商/维度」两列说明（OpenAI / BAAI / Ollama 等），并明确需与上方 Base URL 同源、服务商需支持 OpenAI 兼容 `/embeddings`；不支持时留空关闭语义去重即可。",
-    "全量页面截图于 2026-12-05 按当前构建重拍（1440×900），共 19 张。",
-])
-doc.add_page_break()
+    fmt = p.paragraph_format
+    fmt.line_spacing = 1.0
+    fmt.space_before = fmt.space_after = Pt(0)
+    shape = p.add_run().add_picture(str(path), width=Pt(size))
+    shape._inline.docPr.set("descr", caption)
+    write(para(doc, 13, before=4, after=3), caption, 9.2, GRAY)
 
 
-doc.save(OUT)
-print("saved:", OUT)
+def cover(doc):
+    write(para(doc, 24, before=9), '快速上手      /      在本机试一次', 11, TEAL, True)
+    write(para(doc, 46, after=4, style='Title'), TITLE, 26, DARK, True)
+    write(para(doc, 20, after=15), '先用一条报销规则看懂边界，再用九段练习完成审核和导出。', 12.5, GRAY)
+    write(para(doc, 24), '报销金额超过500元时需经理审批，否则无需经理审批。', 14, BLUE, True)
+    write(para(doc, 17, after=9), '点工作台「粘贴需求」，输入上面这句话。停下输入，等待本机预览。', 11)
+    picture(doc, 'first', '相邻两档金额只差一分钱。500 元刚好等于门槛，500.01 元才需要经理审批。', WIDTH, 180)
+    write(para(doc, 25, before=12), '接下来，你想做什么？', 15, DARK, True)
+    routes = [
+        ('task04', '先试一条短需求', '看草稿、找操作步骤，选好项目后再保存。'),
+        ('task06', '我有现成文档', '上传、确认版本，选择本机起草或文档分析。'),
+        ('task09', '我要交付 Excel', '逐条核实规则、测试点、用例与导出范围。'),
+        ('task16', '我要检查设计质量', '定位质量问题，在评测中心抽查并复测。'),
+        ('task21', '我要执行自动化', '选择接口或浏览器环境，先检查目标和范围。'),
+        ('task29', '我要提交实测结果', '对齐构建、环境和证据，标注失败和未验证项。'),
+    ]
+    for key, title, summary in routes:
+        p = para(doc, 23)
+        p.paragraph_format.tab_stops.add_tab_stop(Pt(144))
+        link(p, key, title, 11.5, BLUE, True)
+        write(p, '\t'+summary, 10.8)
+    write(para(doc, 20, before=12), '阅读提示', 11, TEAL, True)
+    write(para(doc, 17), '截图来自本版平台的隔离演练。编号与数据仅作示例。手册中的“已通过”要结合页面理解，设计复核、规则评测和业务执行各有自己的结果。', 10.8)
+    p = para(doc, 23, before=10)
+    link(p, 'contents', '浏览全部任务  →', 11.3, BLUE, True)
+    write(p, '        ')
+    link(p, 'practice', '复制九段练习原文  →', 11.3, BLUE, True)
+
+
+def contents(doc, tasks):
+    title = para(doc, 34, new=True, style='Heading 1')
+    bookmark(title, 'contents', 0)
+    write(title, '按任务查找', 21, DARK, True)
+    write(para(doc, 17, after=3), '点击任务名跳转。每页底部都能返回目录或打开练习原文。', 10.5, GRAY)
+
+    def entry(key, label, page):
+        p = para(doc, 15.9)
+        p.paragraph_format.tab_stops.add_tab_stop(
+            Pt(WIDTH-3), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        link(p, key, label, 10.8, BLUE)
+        write(p, '\t')
+        link(p, key, str(page), 10, GRAY)
+
+    for group, members in groupby(tasks, lambda item: item.group):
+        write(para(doc, 20.5, before=4), group, 11.4, TEAL, True)
+        for t in members:
+            entry(t.key, f'{t.no:02}    {t.name}', t.no + 2)
+    write(para(doc, 20, before=5), '跟做材料', 11.4, TEAL, True)
+    entry('practice', '九段练习原文与结果核对', len(tasks)+3)
+
+
+def practice(doc):
+    p = para(doc, 20, new=True)
+    bookmark(p, 'practice', 1000)
+    write(p, '附录     /     跟做材料', 10, TEAL, True)
+    write(para(doc, 36, after=9, style='Heading 1'), '九段练习原文与结果核对', 21, DARK, True)
+    write(para(doc, 18, after=10), '新建一个演练项目。复制下方九行文字，保持原有换行，粘贴到「新增需求」。确认未勾选模型补充，等本机预览完成。', 11.5)
+    for line in ORIGINAL.splitlines():
+        p = para(doc, 22.5)
+        write(p, line, 11.5)
+    write(para(doc, 24, before=14, after=4), '按顺序核对', 13, TEAL, True)
+    action_table(doc, [
+        ['位置', '这组练习应看到的结果'],
+        ['本机预览', '一份准备单、九条规则、27 项明确检查和 9 个问题'],
+        ['集中核对测试点', '9 个测试点。取消后重新打开，确认前没有新增用例'],
+        ['用例复核', '各条规则依次对应 2、3、4、4、2、5、2、3、2 条用例'],
+        ['导出确认', '全部复核通过后，原文 9/9、检查 27/27、待答 9 项'],
+        ['Excel', '一行表头和 27 行用例。步骤里有判定和追问，预期保留原句'],
+    ])
+    write(para(doc, 20, before=15), '再试一个反例', 11.5, TEAL, True)
+    write(para(doc, 16.5), '另开草稿，输入“离职交接清单每页最多展示 25 条记录。离职交接清单支持分页，单页最多 12 条。” 两句的上限不同，应先核对冲突。练习后取消即可。', 10.7)
+    p = para(doc, 21, before=12)
+    link(p, 'task05', '回到九条规则的判定说明  →', 11, BLUE, True)
+
+
+def action_table(doc, rows):
+    widths = (147, 357) if len(rows[0]) == 2 else (138, 152, 214)
+    if len(rows[0]) == 3 and rows[0][1] == '项数':
+        widths = (154, 67, 283)
+    tbl = doc.add_table(rows=0, cols=len(widths))
+    tbl.autofit = False
+    for col, width in zip(tbl.columns, widths):
+        col.width = Pt(width)
+    props = tbl._tbl.tblPr
+    borders = elem('tblBorders')
+    for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        borders.append(elem(side, val='single', sz=4, color='D9D9D9'))
+    props.append(borders)
+    margins = elem('tblCellMar')
+    for side, amount in [('top', 74), ('bottom', 74), ('left', 142), ('right', 142)]:
+        margins.append(elem(side, w=amount, type='dxa'))
+    props.append(margins)
+    for i, items in enumerate(rows):
+        row = tbl.add_row()
+        pr = row._tr.get_or_add_trPr()
+        pr.append(elem('cantSplit'))
+        if i == 0:
+            pr.append(elem('tblHeader'))
+        for j, (cell, text) in enumerate(zip(row.cells, items)):
+            cell.width = Pt(widths[j])
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            fill = '204565' if not i else ('EFF5FA' if i % 2 == 0 else 'FFFFFF')
+            cell._tc.get_or_add_tcPr().append(elem('shd', fill=fill))
+            p = cell.paragraphs[0]
+            fmt = p.paragraph_format
+            fmt.line_spacing, fmt.space_before, fmt.space_after = Pt(15.55), Pt(0), Pt(0)
+            write(p, text, 10.45, 'FFFFFF' if not i else DARK, i == 0)
+
+
+def task_page(doc, t):
+    p = para(doc, 18, new=True, after=3)
+    bookmark(p, t.key, t.no)
+    write(p, f'{t.no:02}    /    {t.group}', 10, TEAL, True)
+    write(p, '     ·     '+t.path, 9.6, GRAY)
+    write(para(doc, 33, after=5, style='Heading 1'), t.name, 20, DARK, True)
+    write(para(doc, 17.8, after=9), t.intro, 11.3)
+    _, w, h = screen(t.figure)
+    side = h/w >= .97
+    if side:
+        block = doc.add_table(rows=1, cols=2)
+        block.autofit = False
+        props = block._tbl.tblPr
+        margins = elem('tblCellMar')
+        for name in ['top', 'bottom', 'left', 'right']:
+            margins.append(elem(name, w=0, type='dxa'))
+        props.append(margins)
+        steps, fig = block.rows[0].cells
+        for i, width in enumerate((235, 269)):
+            block.columns[i].width = block.cell(0,i).width = Pt(width)
+            block.cell(0,i).vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+        picture(fig, t.figure, t.caption, 267, 312, first=True)
+    else:
+        picture(doc, t.figure, t.caption, WIDTH, 270 if h/w > .63 else 233)
+        steps = doc
+    for n, (name, body) in enumerate(t.steps, 1):
+        if side:
+            p = steps.paragraphs[0] if n==1 else para(steps, 18, before=8)
+            fmt = p.paragraph_format
+            fmt.space_before, fmt.space_after = Pt(0 if n==1 else 8), Pt(1.5)
+            fmt.line_spacing = Pt(18)
+            write(p, f'{n}   {name}', 11.7, TEAL, True)
+            p = para(steps, 15.5)
+            p.paragraph_format.right_indent = Pt(13)
+            write(p, body, 10.85)
+        else:
+            p = para(doc, 16.9, before=5)
+            write(p, f'{n}    {name}　', 11.2, TEAL, True)
+            write(p, body, 11)
+    para(doc, 11)
+    action_table(doc, t.rows)
+    p = para(doc, 16.5, before=10)
+    write(p, t.note[0]+'　', 10.7, TEAL, True)
+    write(p, t.note[1], 10.5)
+    if t.figure == 'nine':
+        link(para(doc, 17, before=5), 'practice', '前往附录，复制九段练习原文  →', 10.6, BLUE, True)
+
+
+def inline_figure(key, caption):
+    path, w, h = screen(key)
+    image = b64encode(path.read_bytes()).decode("ascii")
+    return (f'<figure><button class="zoom" type="button" aria-label="放大截图 · {escape(caption)}">'
+            f'<img src="data:image/png;base64,{image}" alt="{escape(caption)}" width="{w}" height="{h}">'
+            f'</button><figcaption>{escape(caption)} <span>点图放大</span></figcaption></figure>')
+
+
+def offline(tasks, dest):
+    """用本地锚点和原生搜索，断网时也能查到按钮和状态。"""
+    toc = ['<a href="#quick"><small>↗</small>用一条规则上手</a>',
+           '<a href="#practice"><small>↗</small>复制九段练习原文</a>']
+    body = [f"""
+<article id="quick">
+  <div class="path">快速上手　/　在本机试一次</div>
+  <h2>先试一条报销规则</h2>
+  <p>点工作台「粘贴需求」，把下方原文粘贴到「新增需求」。停下输入，等本机预览。</p>
+  <div class="source"><p>报销金额超过500元时需经理审批，否则无需经理审批。</p>
+    <button class="copy" type="button">复制示例</button><span role="status"></span></div>
+  {inline_figure('first','相邻两档金额只差一分钱。500 元等于门槛，500.01 元才超过门槛。')}
+  <p>截图来自本版平台的隔离演练，编号和内容仅作示例。设计复核、规则评测和实际执行分别记录。</p>
+  <div class="links"><a href="#task04">粘贴自己的需求 →</a>
+    <a href="#task06">从文档开始 →</a><a href="#practice">练习九段原文 →</a></div>
+</article>"""]
+    for group, items in groupby(tasks, lambda item: item.group):
+        toc.append(f'<h2>{escape(group)}</h2>')
+        for t in items:
+            name = escape(t.name)
+            toc.append(f'<a href="#{t.key}"><small>{t.no:02}</small>{name}</a>')
+            steps = ''.join(f'<li><h3>{escape(key)}</h3>{escape(val)}</li>' for key, val in t.steps)
+            head = ''.join(f'<th scope="col">{escape(c)}</th>' for c in t.rows[0])
+            rows = ''.join('<tr>'+''.join(f'<td>{escape(c)}</td>' for c in r)+'</tr>' for r in t.rows[1:])
+            body.append(f"""
+<article id="{t.key}">
+  <div class="path">{t.no:02}　{escape(group)}　/　{escape(t.path)}</div>
+  <h2>{name}</h2><p class="intro">{escape(t.intro)}</p>
+  {inline_figure(t.figure, t.caption)}
+  <ol>{steps}</ol>
+  <table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>
+  <aside><h3>{escape(t.note[0])}</h3>{escape(t.note[1])}</aside>
+  <div class="links"><a href="#top">回到目录 ↑</a>
+    {'<a href="#practice">复制九段练习原文</a>' if t.figure == 'nine' else ''}
+    <a href="#{tasks[t.no].key if t.no<len(tasks) else 'practice'}">{escape(tasks[t.no].name) if t.no<len(tasks) else '九段练习原文'} →</a></div>
+</article>""")
+    body.append(f"""
+<article id="practice">
+  <div class="path">附录　/　跟做材料</div>
+  <h2>九段练习原文与结果核对</h2>
+  <p>在演练项目中打开「粘贴需求」。选择「新增需求」，粘贴下方九行并保留原有换行。保持模型补充关闭，等本机预览。</p>
+  <div class="source"><p>{escape(ORIGINAL)}</p>
+    <button class="copy" type="button">复制九段原文</button><span role="status"></span></div>
+  <h3>复验这组材料</h3>
+  <ol>
+    <li>确认预览中有 27 项明确检查和 9 个问题。</li>
+    <li>逐条核对 9 个测试点。预演取消后，再次打开不应多出用例。</li>
+    <li>原文各行依次对应 2、3、4、4、2、5、2、3、2 条用例。</li>
+    <li>全部复核后，导出确认框应显示明确规则 9/9、检查 27/27、待答 9 项。文件内有一行表头和 27 行用例，步骤保留判定和追问。</li>
+  </ol>
+  <aside><h3>再试一个反例</h3>在新草稿里输入“离职交接清单每页最多展示 25 条记录。离职交接清单支持分页，单页最多 12 条。” 两句的上限不同，应先核对冲突。练习后取消即可。</aside>
+  <div class="links"><a href="#top">回到目录 ↑</a><a href="#task05">核对九类业务规则 →</a></div>
+</article>""")
+    html = f"""<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{TITLE} v{VERSION}</title>
+<style>
+*{{box-sizing:border-box}}
+body{{margin:auto;max-width:1190px;padding:0 28px 50px;background:#f5f7fa;color:#172e45;font:16px/1.8 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
+header{{padding:34px 0 26px}}
+header p,h1,h2,h3{{margin:0}}
+h1{{font-size:clamp(1.55rem,3vw,2.15rem)}}
+h2{{line-height:1.4;font-size:1.68rem;margin:.38em 0}}
+small,.path,header p{{color:#466276}}
+main{{display:grid;grid-template-columns:294px minmax(0,1fr);gap:24px}}
+nav{{overscroll-behavior:contain;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;padding:0 15px 26px 0}}
+label{{font-weight:bold}}
+input{{font:inherit;width:100%;padding:5px 10px;border:1px solid #91a8b9;border-radius:6px}}
+output,.path{{font-size:.9rem}}
+.path{{color:#12655e;font-weight:620}}
+output{{display:block;color:#475f71;margin:.35rem 0 .9rem}}
+figure{{margin:18px 0 24px}}
+button{{cursor:pointer;color:inherit;font:inherit}}
+.zoom{{width:100%;border:1px solid #d8e4ed;border-radius:7px;background:#f8fafc;padding:0;overflow:hidden;display:block;cursor:zoom-in}}
+.zoom:hover{{border-color:#108277}}
+.zoom img{{display:block;object-fit:contain;width:100%;height:auto;max-height:540px}}
+figcaption{{margin-top:7px;line-height:1.6;color:#475f71;font-size:14px}}
+figcaption span{{color:#076258;font-weight:600;display:inline-block}}
+.links{{display:flex;flex-wrap:wrap;gap:10px 21px;justify-content:space-between;border-top:1px solid #e1e8ec;margin-top:14px;padding-top:16px;font-size:15px}}
+.source{{padding:15px 18px;border-radius:7px;background:#eef5fa}}
+.source p{{white-space:pre-wrap;margin:0 0 12px}}
+.copy,#close{{background:#075e59;border:0;border-radius:6px;padding:5px 14px;color:white;font-weight:600;font-size:15px}}
+.source span{{padding-left:10px;color:#26555b;font-size:14px}}
+dialog{{padding:0;width:95vw;max-width:1800px;height:94vh;height:94dvh;border:none;border-radius:10px;color:#203549}}
+dialog::backdrop{{background:#0b2138bf}}
+dialog[open]{{display:grid;grid-template-rows:auto minmax(0,1fr)}}
+dialog form{{padding:10px 14px;display:flex;gap:14px;align-items:center;background:#eff5fa}}
+dialog form span{{flex:1;font-size:14px;line-height:1.5}}
+dialog form button{{flex:none}}
+dialog .stage{{overflow:auto;display:flex;background:#f8fafc}}
+#large{{cursor:zoom-in;max-width:100%;max-height:100%;object-fit:contain;margin:auto;flex:none}}
+#large.original{{max-width:none;max-height:none;cursor:zoom-out}}
+:focus-visible{{outline:3px solid #187aab;outline-offset:3px}}
+#zoomMode{{border:1px solid #afc9d6;background:white;font-size:14px;border-radius:5px;padding:4px 12px}}
+nav h2{{font-size:1rem;margin:1.18em 0 .45em}}
+nav a{{display:flex;gap:10px;align-items:baseline;line-height:1.5;padding:5px 6px;font-size:15px;border-radius:5px}}
+a{{color:#135581;text-decoration:none}}
+a:hover,a:focus-visible,nav a[aria-current]{{background:#e1ecf6;text-decoration:underline}}
+article{{padding:32px 38px;margin-bottom:24px;border-radius:12px;border:1px solid #dce5eb;scroll-margin-top:16px;background:white;overflow-wrap:anywhere}}
+ol{{padding-left:1.55em;margin:1.4em 0}}
+li{{margin:1em 0}}
+li::marker,h3{{font-weight:650;font-size:1.06rem}}
+table{{width:100%;border-spacing:0;border-collapse:collapse;font-size:15px;line-height:1.6}}
+th,td{{padding:.65em .9em;text-align:left;border:1px solid #d8e1e6}}
+th{{color:white;background:#234865}}
+td:first-child{{width:29%}}
+tr:nth-child(even) td{{background:#f1f6fa}}
+aside{{margin:1.6em 0 1em;padding:4px 16px;border-left:3px solid #108277}}
+.intro{{color:#314c63}}
+[hidden]{{display:none!important}}
+@media(max-width:820px){{body{{padding:0 12px}}header{{padding:18px 4px}}main{{display:block}}nav{{position:static;max-height:40vh;max-height:40dvh;padding:0 4px 8px;overscroll-behavior:auto;border-bottom:1px solid #bacbd9;margin-bottom:14px}}
+article{{padding:20px 16px}}.links{{font-size:14px}}dialog form{{gap:7px;flex-wrap:wrap}}dialog form span{{flex-basis:100%}}
+.zoom img{{max-height:68vh}} td,th{{word-break:normal;overflow-wrap:anywhere}} h2{{font-size:1.44rem}}td,th{{padding:.45em}}table{{font-size:14px}}}}
+@media print{{main{{display:block}}nav,.links,.copy,figcaption span,dialog{{display:none!important}}article{{break-before:page;border:0;padding:0}}.zoom img{{max-height:250px}}}}
+</style>
+<header id="top"><small>使用手册　/　{VERSION}　·　{DATE}</small><h1>{TITLE}</h1><p>{INTRO}</p></header>
+<main><nav aria-label="任务目录"><label for="search">查按钮或状态</label>
+<input id="search" type="search" placeholder="例如　失效、导出、待核对" autocomplete="off">
+<output aria-live="polite"></output>
+{''.join(toc)}</nav><section aria-label="操作说明">{''.join(body)}</section></main>
+<dialog id="zoom" aria-label="截图查看器">
+<form method="dialog"><span id="description"></span><button id="zoomMode" type="button">查看原图</button><button id="close">关闭</button></form>
+<div class="stage"><img id="large" alt=""></div></dialog>
+<script>
+const search=document.querySelector('#search'), links=[...document.querySelectorAll('nav a')];
+const chapters=[...document.querySelectorAll('nav h2')];
+function filter(){{
+  const words=search.value.trim().toLowerCase().split(/\\s+/);
+  let count=0;
+  for(const a of links){{
+    const task=document.querySelector(a.hash);
+    const content=[...task.children].filter(el=>!el.classList.contains("links")).map(el=>el.textContent).join(" ").toLowerCase();
+    const show=words.every(w=>content.includes(w));
+    a.hidden=task.hidden=!show;
+    if(show) count++;
+  }}
+  for(const h of chapters){{
+    h.hidden=true;
+    for(let el=h.nextElementSibling;el?.matches('a');el=el.nextElementSibling) if(!el.hidden) h.hidden=false;
+  }}
+  document.querySelector('output').textContent=count?'共 '+count+' 节':'没有匹配的章节，请换一个词或清空搜索。';
+}}
+function select(){{
+  const current=links.find(a=>a.hash===location.hash);
+  if(current?.hidden){{ search.value='';filter();document.querySelector(current.hash).scrollIntoView() }}
+  links.forEach(a=>a===current ? a.setAttribute('aria-current','location') : a.removeAttribute('aria-current'));
+  if(current && matchMedia('(min-width:821px)').matches){{
+    const nav=current.parentElement, pos=current.offsetTop;
+    if(pos<nav.scrollTop || pos+current.offsetHeight>nav.scrollTop+nav.clientHeight)
+      nav.scrollTop=Math.max(0,pos-nav.clientHeight/3);
+  }}
+}}
+const dialog=document.querySelector('#zoom'), large=document.querySelector('#large'), mode=document.querySelector('#zoomMode');
+function magnify(){{
+  const raw=large.classList.toggle('original');
+  mode.textContent=raw?'适应窗口':'查看原图';
+}}
+large.addEventListener('click',magnify);
+mode.addEventListener('click',magnify);
+for(const button of document.querySelectorAll('.zoom')) button.addEventListener('click',()=>{{
+  const shot=button.querySelector('img');
+  large.src=shot.src;large.alt=shot.alt;
+  document.querySelector('#description').textContent=shot.alt;
+  large.classList.remove('original');mode.textContent='查看原图';
+  dialog.showModal();
+  dialog.querySelector('.stage').scrollTo(0,0);
+}});
+dialog.addEventListener('click',event=>{{if(event.target===dialog)dialog.close()}});
+for(const b of document.querySelectorAll('button.copy')) b.addEventListener('click',async()=>{{
+  const p=b.previousElementSibling, result=b.nextElementSibling;
+  try{{await navigator.clipboard.writeText(p.textContent);result.textContent='已复制'}}
+  catch{{
+    const range=document.createRange();range.selectNodeContents(p);
+    const sel=getSelection();sel.removeAllRanges();sel.addRange(range);
+    result.textContent='已选中，请手动复制';
+  }}
+}});
+for(const link of document.querySelectorAll('a[href="#top"]')) link.addEventListener('click',()=>{{
+  search.value='';filter();document.querySelector('nav').scrollTop=0;search.focus({{preventScroll:true}});
+}});
+search.addEventListener('input',filter);
+window.addEventListener('hashchange',select);
+filter();select();
+</script></html>"""
+    dest.write_text('\n'.join(line.rstrip() for line in html.splitlines()) + '\n', encoding='utf-8')
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--html', type=Path, help='另存可离线搜索的网页版')
+    parser.add_argument('--docx', type=Path, default=OUT)
+    args = parser.parse_args()
+    tasks = load()
+    doc = Document()
+    shell(doc)
+    cover(doc)
+    contents(doc, tasks)
+    for task in tasks:
+        task_page(doc, task)
+    practice(doc)
+    doc.save(args.docx)
+    if args.html:
+        offline(tasks, args.html)
+    print(f'{len(tasks)} 项任务，已生成 {args.docx}')
+
+
+if __name__ == '__main__':
+    main()

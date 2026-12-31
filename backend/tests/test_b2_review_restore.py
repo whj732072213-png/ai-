@@ -71,6 +71,27 @@ def test_manual_review_stale_returns_409():
     _finish()
 
 
+def test_manual_review_requirement_approve_ok():
+    """DEF-1 回归（39 号自测报告）：需求单条复核的 before/after 含 datetime，
+    ReviewRecord JSON 列序列化不得 500。"""
+    client, session_factory, req_id, _, _ = _setup()
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        f"/api/requirements/{req_id}/manual-review",
+        json={"action": "approve", "reason": "ok", "reviewer": "alice"},
+    )
+    assert response.status_code == 200
+    assert response.json()["review_status"] == "approved"
+    db = session_factory()
+    rec = db.query(ReviewRecord).filter(
+        ReviewRecord.target_type == "requirement", ReviewRecord.action == "approve"
+    ).one()
+    assert rec.before["created_at"] is not None  # datetime 已安全序列化落库
+    assert rec.before["stale_at"] is None
+    db.close()
+    _finish()
+
+
 def test_manual_review_point_approve_locks():
     client, session_factory, _, point_id, _ = _setup()
     response = client.post(f"/api/testpoints/{point_id}/manual-review", json={"action": "approve", "reason": "ok", "reviewer": "alice"})

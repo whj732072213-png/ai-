@@ -168,7 +168,7 @@ def test_execution_with_approved_cases(client):
     test_client, session_factory = client
     response = test_client.post(
         "/api/environments",
-        json={"name": "e2e-mock", "base_url": "http://127.0.0.1:9010", "allow_hosts": ["127.0.0.1"]},
+        json={"name": "e2e-mock", "allow_writes": True, "base_url": "http://127.0.0.1:9010", "allow_hosts": ["127.0.0.1"]},
     )
     environment_id = response.json()["id"]
 
@@ -200,7 +200,7 @@ def test_execution_detail_returns_snapshots(client):
     test_client, session_factory = client
     response = test_client.post(
         "/api/environments",
-        json={"name": "snapshot-mock", "base_url": "http://127.0.0.1:9011", "allow_hosts": ["127.0.0.1"]},
+        json={"name": "snapshot-mock", "allow_writes": True, "base_url": "http://127.0.0.1:9011", "allow_hosts": ["127.0.0.1"]},
     )
     environment_id = response.json()["id"]
 
@@ -219,6 +219,14 @@ def test_execution_detail_returns_snapshots(client):
     assert row["response_snapshot"]["status_code"] == 200
 
 
+def _isolated_target(client):
+    response = client.post("/api/environments", json={
+        "name": "isolated-mock", "base_url": "http://127.0.0.1:9101", "allow_writes": True,
+    })
+    assert response.status_code == 200
+    return response.json()["id"]
+
+
 def test_execution_sync_subprocess_crash_marks_failed(client, monkeypatch):
     """同步路径下子进程启动异常（非超时）也必须收敛 failed，不能 500 悬挂。"""
     test_client, session_factory = client
@@ -228,7 +236,7 @@ def test_execution_sync_subprocess_crash_marks_failed(client, monkeypatch):
         raise OSError("pytest binary missing")
 
     monkeypatch.setattr(runner_service.subprocess, "Popen", crash_popen)
-    response = test_client.post("/api/executions", json={"environment_id": None, "statuses": ["approved"]})
+    response = test_client.post("/api/executions", json={"environment_id": _isolated_target(test_client), "statuses": ["approved"]})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "failed"
@@ -298,7 +306,7 @@ def test_run_execution_background_completes(client, monkeypatch):
     _insert_approved_case(session_factory, level="P2")
 
     with session_factory() as db:
-        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=_isolated_target(test_client))
         execution_id = execution.id
 
     class FakeProcess:
@@ -321,7 +329,7 @@ def test_run_execution_background_completes(client, monkeypatch):
                         )
                     )
                 db.commit()
-            self.returncode = 0
+            self.returncode = 1  # pytest reports one persisted failing assertion
             self.pid = 4242
 
         def poll(self):
@@ -350,7 +358,7 @@ def test_run_execution_background_timeout_marks_failed(client, monkeypatch):
     _insert_approved_case(session_factory)
 
     with session_factory() as db:
-        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=_isolated_target(test_client))
         execution_id = execution.id
 
     class TimeoutProcess:
@@ -405,7 +413,7 @@ def test_run_execution_background_nonzero_returncode_marks_failed(client, monkey
     _insert_approved_case(session_factory)
 
     with session_factory() as db:
-        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=None)
+        execution, _skipped, _conflict = runner_service._prepare_execution(db, environment_id=_isolated_target(test_client))
         execution_id = execution.id
 
     class NonzeroProcess:
@@ -445,3 +453,38 @@ def test_execution_timeout_scales_with_case_count(monkeypatch):
     assert runner_service._execution_timeout(50) == 50 * 35 + 120
     assert runner_service._execution_timeout(400) == 7200
 
+
+def test_legacy_ticket_ids_hidden_on_default_filtered_and_summary_reads(client):
+    http, factory = client
+    marker = "LEGACY-TICKET-X830"
+    with factory() as db:
+        now = datetime.utcnow()
+        run = Execution(name="历史票据", case_ids=[9], total=1, failed=1, passed=0, status="completed",
+                        started_at=now, finished_at=now, return_code=1)
+        db.add(run)
+        db.flush()
+        item = {"assertion":1,"kind":"jsonpath","reason":"VALUE_MISMATCH","field":"编号",
+                "path":"$.tickets[0].id","expected":{"state":"visible","value":marker},
+                "actual":{"state":"visible","value":3},"delta":99}
+        response = {"status_code":200,"body":{"tickets":[{"id":marker,"verified":False}],"copy":marker},
+                    "assertion_diagnostics_v1":{"version":1,"step":1,"failed_total":1,"items":[item]}}
+        req = {"method":"GET","url":"https://example.invalid/"+marker,"case_version":1}
+        db.add(ExecutionResult(execution_id=run.id, case_id=9, status="failed", duration_ms=10,
+                               error_message="不一致 "+marker, request_snapshot=req, response_snapshot=response))
+        db.commit()
+        eid = run.id
+    for params in ({}, {"include_diagnostics":True}, {"include_diagnostics":True,"status":"passed","size":1}):
+        reply = http.get(f"/api/executions/{eid}", params=params)
+        assert reply.status_code == 200
+        assert marker not in reply.text
+        data = reply.json()
+        if params:
+            summary = data["first_failure"]["diagnostics"]
+            assert summary["step"] == 1 and "delta" not in summary["items"][0]
+            assert summary["items"][0]["expected"]["state"] == "hidden"
+        if not params.get("status"):
+            result = data["results"][0]
+            assert result["response_snapshot"]["body"]["tickets"] == [{"id":"***","verified":False}]
+            assert result["request_snapshot"]["case_version"] == 1
+    with factory() as db:
+        assert db.query(ExecutionResult).filter_by(execution_id=eid).one().response_snapshot == response

@@ -3,18 +3,34 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": "^20.11.0 || >=22.0.0",
+    "npm": ">=10"
+  },
   "scripts": {
     "dev": "vite",
-    "build": "npm run check:handlers && vue-tsc --noEmit && vite build",
-    "build:only": "vite build",
+    "build": "npm run check:node && npm run check:handlers && npm run check:ui-terms && npm run check:template-leaks && npm run check:status-vocab && npm run check:quality-navigation && npm run check:automation && npm run check:reports && npm run check:project-contract && npm run check:execution-contract && npm run check:evaluation-contract && npm run check:e2e-contract && vue-tsc --noEmit && vite build --outDir \"${ATP_BUILD_OUT_DIR:-dist}\"",
+    "build:only": "vite build --outDir \"${ATP_BUILD_OUT_DIR:-dist}\"",
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
-    "check:handlers": "node scripts/check-event-bindings.mjs"
+    "check:node": "node ../scripts/check-node-version.mjs",
+    "check:handlers": "node scripts/check-event-bindings.mjs",
+    "check:ui-terms": "node scripts/check-ui-terms.mjs",
+    "check:template-leaks": "node scripts/check-template-leaks.mjs",
+    "check:status-vocab": "node scripts/check-status-vocab.mjs",
+    "check:reports": "node --test scripts/test-reports.mjs scripts/test-worksheet.mjs scripts/test-regression-impact.mjs",
+    "check:automation": "node --test scripts/test-api-combinations.mjs scripts/test-coverage-work.mjs scripts/test-delivery.mjs scripts/test-failure-triage.mjs scripts/test-web-composer.mjs",
+    "check:quality-navigation": "node --test scripts/test-check-paths.mjs scripts/test-quality-navigation.mjs scripts/test-design-flow.mjs scripts/test-quality-review.mjs",
+    "check:project-contract": "node scripts/check-project-contract.mjs",
+    "check:execution-contract": "node scripts/check-execution-contract.mjs",
+    "check:e2e-contract": "node scripts/check-e2e-contract.mjs",
+    "check:evaluation-contract": "node scripts/check-evaluation-contract.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
     "axios": "^1.7.9",
     "element-plus": "^2.9.1",
+    "lucide-vue-next": "^0.577.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"
   },

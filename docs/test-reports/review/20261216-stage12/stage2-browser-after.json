@@ -1,0 +1,114 @@
+{
+  "mode": "after",
+  "browser": "158.0.8127.18",
+  "checks": {
+    "unassigned": {
+      "apiNames": [
+        "audit-unassigned.txt"
+      ],
+      "url": "http://127.0.0.1:8126/documents?project_id=-1&upload=1",
+      "visible": 1,
+      "uploadDisabled": true
+    },
+    "upload": "UI upload visible in selected project",
+    "legacyScope": "0/all/projectId=0 preserve all view and upload query",
+    "executionScopeWarning": 1,
+    "trendTitle": "近 0 次通过率",
+    "realE2eRun": {
+      "id": 2,
+      "project_id": 3,
+      "suite_id": 3,
+      "environment_id": 2,
+      "status": "passed",
+      "trigger_type": "manual",
+      "execution_mode": "smoke",
+      "config_snapshot": {
+        "headless": true,
+        "continue_on_failure": true,
+        "flow_overall_timeout_ms": 1800000,
+        "reuse_session": false,
+        "timeout_ms": null,
+        "navigation_timeout_ms": null,
+        "overall_timeout_ms": null
+      },
+      "total_count": 1,
+      "passed_count": 1,
+      "failed_count": 0,
+      "error_count": 0,
+      "blocked_count": 0,
+      "skipped_count": 0,
+      "runner_pid": 45075,
+      "chromium_pid": 45079,
+      "error_summary": "",
+      "cancel_requested_at": null,
+      "started_at": "2026-12-16T06:34:41.181740",
+      "finished_at": "2026-12-16T06:34:43.113395",
+      "duration_ms": 1645,
+      "project_name": "审计沙箱 A",
+      "project_status": "active",
+      "scenario_snapshot": [
+        {
+          "scenario_id": 2,
+          "version": 1,
+          "name": "审计文档可见性",
+          "phase": "main",
+          "steps": [
+            {
+              "action": "navigate",
+              "url": "/documents?project_id=3"
+            },
+            {
+              "action": "assert_visible",
+              "target": {
+                "type": "text",
+                "name": "audit-browser-upload.txt"
+              }
+            }
+          ],
+          "cleanup_steps": [],
+          "requires_write": false,
+          "schema_version": "1.0",
+          "source": {
+            "type": "manual",
+            "requirement": null,
+            "test_point": null,
+            "test_case": null,
+            "captured_at": "2026-12-16T06:34:41+00:00"
+          },
+          "verification": {}
+        }
+      ],
+      "analysis": null,
+      "completed": 1,
+      "cancelled": 0,
+      "suite_skipped": 0,
+      "run_skipped": 0,
+      "phase_breakdown": {
+        "setup": {
+          "passed": 0,
+          "failed": 0,
+          "error": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        "main": {
+          "passed": 1,
+          "failed": 0,
+          "error": 0,
+          "cancelled": 0,
+          "skipped": 0
+        },
+        "teardown": {
+          "passed": 0,
+          "failed": 0,
+          "error": 0,
+          "cancelled": 0,
+          "skipped": 0
+        }
+      },
+      "residue": false
+    },
+    "nonzeroTrend": "近 1 次通过率\n100%\n平均耗时\n1.6s"
+  },
+  "pageErrors": []
+}

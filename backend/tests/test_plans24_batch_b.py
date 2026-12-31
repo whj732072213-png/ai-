@@ -37,7 +37,11 @@ QUOTE_2 = "主管审批通过后创建账号"
 
 
 @pytest.fixture()
-def env():
+def env(tmp_path, monkeypatch):
+    # 隔离正式存储：本文件调用 /api/testcases/export-excel 的落盘根目录改到 pytest 临时目录。
+    import app.casegen.exporter as exporter_module
+
+    monkeypatch.setattr(exporter_module, "STORAGE_ROOT", (tmp_path / "storage").resolve())
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)

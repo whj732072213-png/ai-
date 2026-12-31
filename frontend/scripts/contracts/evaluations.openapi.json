@@ -1,0 +1,4409 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AutoTest Platform · Evaluation API Contract Baseline",
+    "version": "a2-3a+3b"
+  },
+  "paths": {
+    "/api/evaluations/candidates": {
+      "get": {
+        "summary": "List Evaluation Candidates",
+        "operationId": "list_evaluation_candidates_api_evaluations_candidates_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "functional_testcase",
+                "api_testcase",
+                "requirement",
+                "testpoint"
+              ],
+              "type": "string",
+              "title": "Target Type"
+            }
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "manual_selection",
+                "generation_batch",
+                "requirement",
+                "document"
+              ],
+              "type": "string",
+              "default": "manual_selection",
+              "title": "Source Type"
+            }
+          },
+          {
+            "name": "source_ref",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Ref"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Priority"
+            }
+          },
+          {
+            "name": "approved_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Approved Only"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Size"
+            }
+          },
+          {
+            "name": "shuffle",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Shuffle"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationCandidatePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/overview": {
+      "get": {
+        "summary": "Evaluation Overview",
+        "operationId": "evaluation_overview_api_evaluations_overview_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "include_pending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Pending"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs": {
+      "get": {
+        "summary": "List Evaluation Runs",
+        "operationId": "list_evaluation_runs_api_evaluations_runs_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Size"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Source Type"
+            }
+          },
+          {
+            "name": "include_pending",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Pending"
+            }
+          },
+          {
+            "name": "pending_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Pending Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Evaluation Run",
+        "operationId": "create_evaluation_run_api_evaluations_runs_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "创建参数/项目/样本校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}": {
+      "get": {
+        "summary": "Get Evaluation Run",
+        "operationId": "get_evaluation_run_api_evaluations_runs__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunSummary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "评测任务不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/execute": {
+      "post": {
+        "summary": "Execute Evaluation Run",
+        "operationId": "execute_evaluation_run_api_evaluations_runs__run_id__execute_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Wait"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationExecuteResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "评测任务不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "任务状态不允许执行/正在执行/已完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "同步执行失败或未完成",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/report": {
+      "get": {
+        "summary": "Evaluation Run Report",
+        "operationId": "evaluation_run_report_api_evaluations_runs__run_id__report_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "评测任务不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/samples": {
+      "get": {
+        "summary": "List Evaluation Samples",
+        "operationId": "list_evaluation_samples_api_evaluations_runs__run_id__samples_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "overall_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Overall Status"
+            }
+          },
+          {
+            "name": "issue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Issue"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "basis",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "explicit",
+                    "inferred",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Basis"
+            }
+          },
+          {
+            "name": "review_filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "reviewed",
+                    "unreviewed",
+                    "needs_info"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Review Filter"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationSamplePage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "评测任务不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/samples/{result_id}": {
+      "get": {
+        "summary": "Get Evaluation Sample",
+        "operationId": "get_evaluation_sample_api_evaluations_runs__run_id__samples__result_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Result Id"
+            }
+          },
+          {
+            "name": "reveal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reveal"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationSampleDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "样本结果不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/samples/{result_id}/review": {
+      "patch": {
+        "summary": "Review Evaluation Sample",
+        "operationId": "review_evaluation_sample_api_evaluations_runs__run_id__samples__result_id__review_patch",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "result_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Result Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationSample"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "样本结果不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/runs/{run_id}/recheck": {
+      "post": {
+        "summary": "Recheck Evaluation Run",
+        "operationId": "recheck_evaluation_run_api_evaluations_runs__run_id__recheck_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EvaluationRecheckPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EvaluationRunSummary"
+                    }
+                  ],
+                  "title": "Response Recheck Evaluation Run Api Evaluations Runs  Run Id  Recheck Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "项目校验失败（归档/不存在等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "原评测任务不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "复测范围/快照/指纹不满足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/datasets": {
+      "get": {
+        "summary": "List Evaluation Datasets",
+        "operationId": "list_evaluation_datasets_api_evaluations_datasets_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "name": "availability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Availability"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationDatasetPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Evaluation Dataset",
+        "operationId": "create_evaluation_dataset_api_evaluations_datasets_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationDataset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "用例不合格/项目不存在等校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/datasets/{dataset_id}": {
+      "get": {
+        "summary": "Get Evaluation Dataset",
+        "operationId": "get_evaluation_dataset_api_evaluations_datasets__dataset_id__get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "availability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Availability"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationDatasetDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "数据集不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/batches": {
+      "get": {
+        "summary": "List Evaluation Batches",
+        "operationId": "list_evaluation_batches_api_evaluations_batches_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "functional_testcase",
+                "api_testcase",
+                "testpoint"
+              ],
+              "type": "string",
+              "default": "functional_testcase",
+              "title": "Target Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EvaluationBatch"
+                  },
+                  "title": "Response List Evaluation Batches Api Evaluations Batches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/sampling-plan": {
+      "get": {
+        "summary": "Evaluation Sampling Plan",
+        "operationId": "evaluation_sampling_plan_api_evaluations_sampling_plan_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "week",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Week"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationSamplingPlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "项目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/sampling": {
+      "post": {
+        "summary": "Create Evaluation Sampling",
+        "operationId": "create_evaluation_sampling_api_evaluations_sampling_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRunSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "本周暂无抽样产出",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "项目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/judge-calibration": {
+      "get": {
+        "summary": "Evaluation Judge Calibration",
+        "operationId": "evaluation_judge_calibration_api_evaluations_judge_calibration_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationJudgeCalibration"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/regressions": {
+      "get": {
+        "summary": "List Regressions",
+        "operationId": "list_regressions_api_evaluations_regressions_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRegressionList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Regression",
+        "operationId": "create_regression_api_evaluations_regressions_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRegressionConstraint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "回归约束/项目/文档/金标数据集校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/regressions/{constraint_id}": {
+      "patch": {
+        "summary": "Patch Regression",
+        "operationId": "patch_regression_api_evaluations_regressions__constraint_id__patch",
+        "parameters": [
+          {
+            "name": "constraint_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Constraint Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegressionPatchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRegressionConstraint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "当前金标无可对照原用例",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "回归约束不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/evaluations/regressions/check": {
+      "post": {
+        "summary": "Check Regressions",
+        "operationId": "check_regressions_api_evaluations_regressions_check_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationRegressionCheck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EvaluationBatch": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "sample_count": {
+            "type": "integer",
+            "title": "Sample Count"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "sample_count",
+          "started_at"
+        ],
+        "title": "EvaluationBatch",
+        "description": "功能用例生成批次选择器项；`GET /evaluations/batches` 为顶层数组（不包装成 items）。"
+      },
+      "EvaluationCandidate": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "priority": {
+            "type": "string",
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "priority",
+          "status"
+        ],
+        "title": "EvaluationCandidate"
+      },
+      "EvaluationCandidatePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationCandidate"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "title": "EvaluationCandidatePage"
+      },
+      "EvaluationComparison": {
+        "properties": {
+          "baseline_run_id": {
+            "type": "integer",
+            "title": "Baseline Run Id"
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationComparisonItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "improved": {
+            "type": "integer",
+            "title": "Improved"
+          },
+          "regressed": {
+            "type": "integer",
+            "title": "Regressed"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "mixed": {
+            "type": "integer",
+            "title": "Mixed"
+          },
+          "context_changed": {
+            "type": "boolean",
+            "title": "Context Changed",
+            "default": false
+          },
+          "not_comparable": {
+            "type": "integer",
+            "title": "Not Comparable",
+            "default": 0
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "baseline_run_id",
+          "comparable",
+          "note",
+          "items",
+          "improved",
+          "regressed",
+          "unchanged",
+          "mixed"
+        ],
+        "title": "EvaluationComparison"
+      },
+      "EvaluationComparisonItem": {
+        "properties": {
+          "target_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "sample_id": {
+            "type": "integer",
+            "title": "Sample Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "change": {
+            "type": "string",
+            "title": "Change"
+          },
+          "resolved_issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Resolved Issues"
+          },
+          "new_issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "New Issues"
+          },
+          "content_changed": {
+            "type": "boolean",
+            "title": "Content Changed",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "target_ref",
+          "sample_id",
+          "title",
+          "before",
+          "after",
+          "change",
+          "resolved_issues",
+          "new_issues"
+        ],
+        "title": "EvaluationComparisonItem"
+      },
+      "EvaluationDataset": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "target_type",
+          "version",
+          "status",
+          "created_at"
+        ],
+        "title": "EvaluationDataset",
+        "description": "金标数据集 brief（8 键；创建响应/列表/详情基础）。"
+      },
+      "EvaluationDatasetDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationDatasetSample"
+            },
+            "type": "array",
+            "title": "Samples"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "target_type",
+          "version",
+          "status",
+          "created_at",
+          "samples"
+        ],
+        "title": "EvaluationDatasetDetail",
+        "description": "数据集详情：brief 8 键 + samples 列表（服务端按 id 升序）。"
+      },
+      "EvaluationDatasetListItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "sample_count": {
+            "type": "integer",
+            "title": "Sample Count"
+          },
+          "matched_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Count"
+          },
+          "availability_note": {
+            "type": "string",
+            "title": "Availability Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "description",
+          "target_type",
+          "version",
+          "status",
+          "created_at",
+          "sample_count"
+        ],
+        "title": "EvaluationDatasetListItem",
+        "description": "数据集列表项：brief 8 键 + sample_count（未删除样本数，含未确认；与 service.list_datasets 口径一致）。"
+      },
+      "EvaluationDatasetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationDatasetListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "EvaluationDatasetPage"
+      },
+      "EvaluationDatasetSample": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "sample_key": {
+            "type": "string",
+            "title": "Sample Key"
+          },
+          "requirement_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Id"
+          },
+          "test_point_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Point Id"
+          },
+          "is_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Verified"
+          },
+          "comparison_note": {
+            "type": "string",
+            "title": "Comparison Note",
+            "default": ""
+          },
+          "reference_case_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Reference Case Snapshot"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "sample_key",
+          "requirement_id",
+          "test_point_id",
+          "is_verified",
+          "reference_case_snapshot"
+        ],
+        "title": "EvaluationDatasetSample",
+        "description": "数据集快照。仅在请求可用性时附 comparison_note，空串表示当前可对照。"
+      },
+      "EvaluationError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "EvaluationError",
+        "description": "400/404/409/500 业务错误（沿用现有 detail 字符串；422 沿用 FastAPI 默认）。"
+      },
+      "EvaluationEvidenceContext": {
+        "properties": {
+          "frozen": {
+            "type": "boolean",
+            "title": "Frozen"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationEvidenceDocument"
+            },
+            "type": "array",
+            "title": "Documents"
+          },
+          "requirements": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationEvidenceRequirement"
+            },
+            "type": "array",
+            "title": "Requirements"
+          },
+          "specs": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationEvidenceSpec"
+            },
+            "type": "array",
+            "title": "Specs"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationEvidenceRule"
+            },
+            "type": "array",
+            "title": "Rules"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "frozen",
+          "note",
+          "documents",
+          "requirements",
+          "specs",
+          "rules",
+          "reference"
+        ],
+        "title": "EvaluationEvidenceContext"
+      },
+      "EvaluationEvidenceDocument": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "content_hash": {
+            "type": "string",
+            "title": "Content Hash"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "excerpt_only": {
+            "type": "boolean",
+            "title": "Excerpt Only"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "content_hash",
+          "excerpt",
+          "excerpt_only"
+        ],
+        "title": "EvaluationEvidenceDocument"
+      },
+      "EvaluationEvidenceRequirement": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Version Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "document_id",
+          "document_version_id"
+        ],
+        "title": "EvaluationEvidenceRequirement"
+      },
+      "EvaluationEvidenceRule": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "requirement_id": {
+            "type": "integer",
+            "title": "Requirement Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "requirement_id",
+          "name",
+          "description"
+        ],
+        "title": "EvaluationEvidenceRule"
+      },
+      "EvaluationEvidenceSpec": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "params_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params Schema"
+          },
+          "request_body_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Body Schema"
+          },
+          "response_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Schema"
+          },
+          "responses": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responses"
+          },
+          "security": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "document_id",
+          "method",
+          "path",
+          "operation_id",
+          "params_schema",
+          "request_body_schema",
+          "response_schema",
+          "responses",
+          "security"
+        ],
+        "title": "EvaluationEvidenceSpec"
+      },
+      "EvaluationExecuteResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "running"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "run_id",
+          "status"
+        ],
+        "title": "EvaluationExecuteResponse",
+        "description": "POST /evaluations/runs/{run_id}/execute 成功响应（200；失败为 detail 错误）。"
+      },
+      "EvaluationJudgeCalibration": {
+        "properties": {
+          "reviewed": {
+            "type": "integer",
+            "title": "Reviewed"
+          },
+          "eligible": {
+            "type": "integer",
+            "title": "Eligible"
+          },
+          "comparable": {
+            "type": "integer",
+            "title": "Comparable"
+          },
+          "unavailable": {
+            "type": "integer",
+            "title": "Unavailable"
+          },
+          "excluded": {
+            "type": "integer",
+            "title": "Excluded"
+          },
+          "agree": {
+            "type": "integer",
+            "title": "Agree"
+          },
+          "disagree": {
+            "type": "integer",
+            "title": "Disagree"
+          },
+          "target": {
+            "type": "integer",
+            "title": "Target"
+          },
+          "agreement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Rate"
+          },
+          "calibrated": {
+            "type": "boolean",
+            "title": "Calibrated"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationJudgeCalibrationGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "reviewed",
+          "eligible",
+          "comparable",
+          "unavailable",
+          "excluded",
+          "agree",
+          "disagree",
+          "target",
+          "agreement_rate",
+          "calibrated",
+          "counts",
+          "groups",
+          "note"
+        ],
+        "title": "EvaluationJudgeCalibration"
+      },
+      "EvaluationJudgeCalibrationGroup": {
+        "properties": {
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "prompt_version": {
+            "type": "string",
+            "title": "Prompt Version"
+          },
+          "comparable": {
+            "type": "integer",
+            "title": "Comparable"
+          },
+          "agree": {
+            "type": "integer",
+            "title": "Agree"
+          },
+          "disagree": {
+            "type": "integer",
+            "title": "Disagree"
+          },
+          "agreement_rate": {
+            "type": "number",
+            "title": "Agreement Rate"
+          },
+          "calibrated": {
+            "type": "boolean",
+            "title": "Calibrated"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "project_id",
+          "target_type",
+          "model",
+          "prompt_version",
+          "comparable",
+          "agree",
+          "disagree",
+          "agreement_rate",
+          "calibrated"
+        ],
+        "title": "EvaluationJudgeCalibrationGroup"
+      },
+      "EvaluationOverview": {
+        "properties": {
+          "total_runs": {
+            "type": "integer",
+            "title": "Total Runs"
+          },
+          "total_samples": {
+            "type": "integer",
+            "title": "Total Samples"
+          },
+          "latest_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationRunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Runs"
+          },
+          "pending_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Samples"
+          },
+          "resume_pending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Pending"
+          },
+          "resume_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationRunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "total_runs",
+          "total_samples",
+          "latest_run"
+        ],
+        "title": "EvaluationOverview"
+      },
+      "EvaluationPriorReview": {
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "note"
+        ],
+        "title": "EvaluationPriorReview"
+      },
+      "EvaluationQualityConclusion": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "severity": {
+            "type": "string",
+            "title": "Severity"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "label",
+          "text"
+        ],
+        "title": "EvaluationQualityConclusion"
+      },
+      "EvaluationRecheckPreview": {
+        "properties": {
+          "baseline_run_id": {
+            "type": "integer",
+            "title": "Baseline Run Id"
+          },
+          "target_count": {
+            "type": "integer",
+            "title": "Target Count"
+          },
+          "changed_count": {
+            "type": "integer",
+            "title": "Changed Count"
+          },
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint"
+          },
+          "judge_enabled": {
+            "type": "boolean",
+            "title": "Judge Enabled"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "baseline_run_id",
+          "target_count",
+          "changed_count",
+          "fingerprint",
+          "judge_enabled",
+          "note"
+        ],
+        "title": "EvaluationRecheckPreview",
+        "description": "POST /evaluations/runs/{run_id}/recheck（dry_run=true）预览响应（6 键）。"
+      },
+      "EvaluationRegressionCheck": {
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "incomplete": {
+            "type": "integer",
+            "title": "Incomplete"
+          },
+          "violations": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationRegressionCheckViolation"
+            },
+            "type": "array",
+            "title": "Violations"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "checked",
+          "failed",
+          "passed",
+          "skipped",
+          "incomplete",
+          "violations"
+        ],
+        "title": "EvaluationRegressionCheck"
+      },
+      "EvaluationRegressionCheckViolation": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "chain": {
+            "type": "string",
+            "title": "Chain"
+          },
+          "case_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Type"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "evidence_quote": {
+            "type": "string",
+            "title": "Evidence Quote"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "last_check_status": {
+            "type": "string",
+            "title": "Last Check Status"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "violations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Violations"
+          },
+          "missing_golden": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationRegressionMissingGolden"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "document_id",
+          "dataset_id",
+          "chain",
+          "case_type",
+          "kind",
+          "note",
+          "evidence_quote",
+          "status",
+          "last_check_status",
+          "last_checked_at",
+          "created_at",
+          "violations"
+        ],
+        "title": "EvaluationRegressionCheckViolation",
+        "description": "命中失败/不完整的约束：brief 13 键 + violations（target_ref 列表）+ 可选 missing_golden。"
+      },
+      "EvaluationRegressionConstraint": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "chain": {
+            "type": "string",
+            "title": "Chain"
+          },
+          "case_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Type"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "evidence_quote": {
+            "type": "string",
+            "title": "Evidence Quote"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "last_check_status": {
+            "type": "string",
+            "title": "Last Check Status"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "availability_note": {
+            "type": "string",
+            "title": "Availability Note",
+            "default": ""
+          },
+          "match_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Available"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "document_id",
+          "dataset_id",
+          "chain",
+          "case_type",
+          "kind",
+          "note",
+          "evidence_quote",
+          "status",
+          "last_check_status",
+          "last_checked_at",
+          "created_at"
+        ],
+        "title": "EvaluationRegressionConstraint",
+        "description": "回归约束 brief（创建/列表/确认响应；13 键）。"
+      },
+      "EvaluationRegressionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationRegressionConstraint"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "EvaluationRegressionList"
+      },
+      "EvaluationRegressionMissingGolden": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "target_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Target Refs"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "count",
+          "target_refs"
+        ],
+        "title": "EvaluationRegressionMissingGolden"
+      },
+      "EvaluationRegressionSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "confirmed": {
+            "type": "integer",
+            "title": "Confirmed"
+          },
+          "draft": {
+            "type": "integer",
+            "title": "Draft"
+          },
+          "dismissed": {
+            "type": "integer",
+            "title": "Dismissed"
+          },
+          "last_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Last Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "total",
+          "confirmed",
+          "draft",
+          "dismissed",
+          "last_status"
+        ],
+        "title": "EvaluationRegressionSummary"
+      },
+      "EvaluationReviewSummary": {
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "reviewed": {
+            "type": "integer",
+            "title": "Reviewed"
+          },
+          "confirmed_issues": {
+            "type": "integer",
+            "title": "Confirmed Issues"
+          },
+          "confirmed_clean": {
+            "type": "integer",
+            "title": "Confirmed Clean"
+          },
+          "needs_info": {
+            "type": "integer",
+            "title": "Needs Info"
+          },
+          "ai_signals": {
+            "type": "integer",
+            "title": "Ai Signals"
+          },
+          "unreviewed_unknown": {
+            "type": "integer",
+            "title": "Unreviewed Unknown"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "pending",
+          "reviewed",
+          "confirmed_issues",
+          "confirmed_clean",
+          "needs_info",
+          "ai_signals",
+          "unreviewed_unknown"
+        ],
+        "title": "EvaluationReviewSummary"
+      },
+      "EvaluationRunPage": {
+        "properties": {
+          "pending_counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Counts"
+          },
+          "basis_review_counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Review Counts"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationRunSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "title": "EvaluationRunPage"
+      },
+      "EvaluationRunReport": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "config_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config Snapshot"
+          },
+          "context_frozen": {
+            "type": "boolean",
+            "title": "Context Frozen"
+          },
+          "total_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Samples"
+          },
+          "scope_total": {
+            "type": "integer",
+            "title": "Scope Total"
+          },
+          "scope_truncated": {
+            "type": "boolean",
+            "title": "Scope Truncated"
+          },
+          "calibration_eligible": {
+            "type": "boolean",
+            "title": "Calibration Eligible"
+          },
+          "completed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Samples"
+          },
+          "failed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Samples"
+          },
+          "skipped_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Samples"
+          },
+          "metric_summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metric Summary"
+          },
+          "error_message": {
+            "type": "string",
+            "title": "Error Message"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Progress"
+          },
+          "issue_distribution": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Issue Distribution"
+          },
+          "not_applicable_reasons": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Not Applicable Reasons"
+          },
+          "skipped_reasons": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Skipped Reasons"
+          },
+          "sample_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Sample Counts"
+          },
+          "review_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Review Counts"
+          },
+          "review_summary": {
+            "$ref": "#/components/schemas/EvaluationReviewSummary"
+          },
+          "asset_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Asset Status"
+          },
+          "top_failed_issues": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationTopFailedIssue"
+            },
+            "type": "array",
+            "title": "Top Failed Issues"
+          },
+          "quality_conclusion": {
+            "$ref": "#/components/schemas/EvaluationQualityConclusion"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/EvaluationScope"
+          },
+          "degraded": {
+            "type": "boolean",
+            "title": "Degraded"
+          },
+          "degraded_message": {
+            "type": "string",
+            "title": "Degraded Message"
+          },
+          "judge_calibration": {
+            "$ref": "#/components/schemas/EvaluationJudgeCalibration"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regression_summary": {
+            "$ref": "#/components/schemas/EvaluationRegressionSummary"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "target_type",
+          "source_type",
+          "source_ref",
+          "dataset_id",
+          "dataset_version",
+          "status",
+          "config_snapshot",
+          "context_frozen",
+          "total_samples",
+          "scope_total",
+          "scope_truncated",
+          "calibration_eligible",
+          "completed_samples",
+          "failed_samples",
+          "skipped_samples",
+          "metric_summary",
+          "error_message",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "progress",
+          "issue_distribution",
+          "not_applicable_reasons",
+          "skipped_reasons",
+          "sample_counts",
+          "review_counts",
+          "review_summary",
+          "asset_status",
+          "top_failed_issues",
+          "quality_conclusion",
+          "scope",
+          "degraded",
+          "degraded_message",
+          "judge_calibration",
+          "comparison",
+          "regression_summary"
+        ],
+        "title": "EvaluationRunReport",
+        "description": "评测报告：run brief 24 键 + 报告 15 键（字段顺序同现响应）。"
+      },
+      "EvaluationRunSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "target_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Type"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "config_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config Snapshot"
+          },
+          "context_frozen": {
+            "type": "boolean",
+            "title": "Context Frozen"
+          },
+          "total_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Samples"
+          },
+          "scope_total": {
+            "type": "integer",
+            "title": "Scope Total"
+          },
+          "scope_truncated": {
+            "type": "boolean",
+            "title": "Scope Truncated"
+          },
+          "calibration_eligible": {
+            "type": "boolean",
+            "title": "Calibration Eligible"
+          },
+          "completed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Samples"
+          },
+          "failed_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Samples"
+          },
+          "skipped_samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Samples"
+          },
+          "metric_summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metric Summary"
+          },
+          "error_message": {
+            "type": "string",
+            "title": "Error Message"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Progress"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "target_type",
+          "source_type",
+          "source_ref",
+          "dataset_id",
+          "dataset_version",
+          "status",
+          "config_snapshot",
+          "context_frozen",
+          "total_samples",
+          "scope_total",
+          "scope_truncated",
+          "calibration_eligible",
+          "completed_samples",
+          "failed_samples",
+          "skipped_samples",
+          "metric_summary",
+          "error_message",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "progress"
+        ],
+        "title": "EvaluationRunSummary",
+        "description": "评测任务 brief（24 键；列表/详情/创建/复测创建/报告基础）。"
+      },
+      "EvaluationSample": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "target_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Target Snapshot"
+          },
+          "rule_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Rule Results"
+          },
+          "reference_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Reference Results"
+          },
+          "judge_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Judge Results"
+          },
+          "overall_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Status"
+          },
+          "issue_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issue Codes"
+          },
+          "human_review_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Status"
+          },
+          "human_review_note": {
+            "type": "string",
+            "title": "Human Review Note"
+          },
+          "human_review_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Minutes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "run_id",
+          "target_ref",
+          "target_snapshot",
+          "rule_results",
+          "reference_results",
+          "judge_results",
+          "overall_status",
+          "issue_codes",
+          "human_review_status",
+          "human_review_note",
+          "human_review_minutes"
+        ],
+        "title": "EvaluationSample",
+        "description": "样本通用 brief（12 键；人工复核响应）。"
+      },
+      "EvaluationSampleDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "target_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Target Snapshot"
+          },
+          "rule_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Rule Results"
+          },
+          "reference_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Reference Results"
+          },
+          "judge_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Judge Results"
+          },
+          "overall_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Status"
+          },
+          "issue_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issue Codes"
+          },
+          "human_review_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Status"
+          },
+          "human_review_note": {
+            "type": "string",
+            "title": "Human Review Note"
+          },
+          "human_review_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Minutes"
+          },
+          "prior_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationPriorReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prior_review_compatible": {
+            "type": "boolean",
+            "title": "Prior Review Compatible",
+            "default": false
+          },
+          "evidence_context": {
+            "$ref": "#/components/schemas/EvaluationEvidenceContext"
+          },
+          "previous_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Fields"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "run_id",
+          "target_ref",
+          "target_snapshot",
+          "rule_results",
+          "reference_results",
+          "judge_results",
+          "overall_status",
+          "issue_codes",
+          "human_review_status",
+          "human_review_note",
+          "human_review_minutes",
+          "evidence_context"
+        ],
+        "title": "EvaluationSampleDetail"
+      },
+      "EvaluationSampleListItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "target_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Ref"
+          },
+          "target_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Target Snapshot"
+          },
+          "rule_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Rule Results"
+          },
+          "reference_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Reference Results"
+          },
+          "judge_results": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Judge Results"
+          },
+          "overall_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overall Status"
+          },
+          "issue_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issue Codes"
+          },
+          "human_review_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Status"
+          },
+          "human_review_note": {
+            "type": "string",
+            "title": "Human Review Note"
+          },
+          "human_review_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Review Minutes"
+          },
+          "prior_review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationPriorReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prior_review_compatible": {
+            "type": "boolean",
+            "title": "Prior Review Compatible",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "run_id",
+          "target_ref",
+          "target_snapshot",
+          "rule_results",
+          "reference_results",
+          "judge_results",
+          "overall_status",
+          "issue_codes",
+          "human_review_status",
+          "human_review_note",
+          "human_review_minutes"
+        ],
+        "title": "EvaluationSampleListItem",
+        "description": "样本列表/详情基础：12 键 + prior 两键；历史空 target_ref 页可能缺省（exclude_unset）。"
+      },
+      "EvaluationSamplePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationSampleListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "title": "EvaluationSamplePage"
+      },
+      "EvaluationSamplingPlan": {
+        "properties": {
+          "week": {
+            "type": "string",
+            "title": "Week"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/EvaluationSamplingPlanCounts"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "week",
+          "items",
+          "counts",
+          "note"
+        ],
+        "title": "EvaluationSamplingPlan",
+        "description": "抽样计划：items 为需求/测试点动态快照（保留 chain/sample_kind/blind 等扩展键）。"
+      },
+      "EvaluationSamplingPlanCounts": {
+        "properties": {
+          "random": {
+            "type": "integer",
+            "title": "Random"
+          },
+          "risk": {
+            "type": "integer",
+            "title": "Risk"
+          },
+          "blind": {
+            "type": "integer",
+            "title": "Blind"
+          },
+          "testcase": {
+            "type": "integer",
+            "title": "Testcase"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "random",
+          "risk",
+          "blind",
+          "testcase"
+        ],
+        "title": "EvaluationSamplingPlanCounts"
+      },
+      "EvaluationScope": {
+        "properties": {
+          "matched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched"
+          },
+          "evaluated": {
+            "type": "integer",
+            "title": "Evaluated"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "matched",
+          "evaluated",
+          "truncated",
+          "limit"
+        ],
+        "title": "EvaluationScope"
+      },
+      "EvaluationTopFailedIssue": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "code",
+          "count"
+        ],
+        "title": "EvaluationTopFailedIssue"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

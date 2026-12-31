@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>状态切换页</title>
+  <style>
+    @keyframes jiggle {
+      0% { transform: translateX(0); }
+      50% { transform: translateX(40px); }
+      100% { transform: translateX(0); }
+    }
+    .unstable { animation: jiggle 0.05s linear infinite; }
+  </style>
+  <h1>员工状态</h1>
+  <p>状态：<span id="state">启用</span></p>
+  <button id="disable">禁用</button>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const button = document.querySelector("#disable");
+    if (params.get("fault") === "disabled") {
+      button.disabled = true; // 注入：按钮不可点击
+    } else if (params.get("fault") === "hidden") {
+      button.style.display = "none"; // 注入：元素不可见
+    } else if (params.get("fault") === "unstable") {
+      // 注入：元素永不稳定（动作等到超时 E2E_005）。
+      // rAF 逐帧交替位置：连续两帧必然不同 → Playwright 稳定性判定永远不通过，确定性超时。
+      // 注意：不能加 .unstable 类——CSS 动画优先级高于内联 style.transform，会覆盖 rAF 赋值
+      // （且 CSS 关键帧对称点存在相邻帧同位置的偶发碰撞，正是本测试曾 flake 的根源）。
+      let flip = false;
+      const tick = () => {
+        flip = !flip;
+        button.style.transform = flip ? "translateX(40px)" : "translateX(0px)";
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }
+    button.addEventListener("click", () => {
+      if (params.get("fault") !== "click-noop") {
+        document.querySelector("#state").textContent = "禁用";
+      }
+    });
+  </script>
+</html>

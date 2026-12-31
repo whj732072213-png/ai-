@@ -29,6 +29,13 @@ engine = _make_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True, expire_on_commit=False)
 
 
+def reserve_write(db) -> None:
+    """Serialize a short read/check/write sequence, including after a progress commit."""
+    conn = db.connection()
+    if conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def configure_sqlite_engine(target_engine) -> None:
     """给 SQLite 连接设置 WAL 与 busy_timeout。
 
@@ -113,3 +120,31 @@ def init_db():
     if tables and "alembic_version" not in tables:
         command.stamp(config, BASELINE_REVISION)
     command.upgrade(config, "head")
+
+
+def commit_with_retry(db, attempts: int = 6, delay: float = 0.5, reapply=None):
+    """database is locked 重试提交（取消/僵尸恢复等短写操作用）。
+
+    docs/plans/56 P0：SQLite 写锁竞争时先回滚本事务，等待后重试——但 **rollback 会撤销
+    本次待提交的修改**，裸重试 commit 会提交空事务并“成功返回”。因此调用方必须提供
+    `reapply(db)` 回调：每次回滚后重新查询对象并重新应用状态变更，再重试提交；
+    reapply 抛异常直接向上传播（不得静默提交空事务）。超过次数仍失败则抛出。
+    """
+    import time
+
+    from sqlalchemy.exc import OperationalError
+
+    for attempt in range(attempts):
+        try:
+            db.commit()
+            return
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt >= attempts - 1:
+                raise
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            if reapply is not None:
+                reapply(db)
+            time.sleep(delay)

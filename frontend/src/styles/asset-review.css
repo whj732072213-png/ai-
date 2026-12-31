@@ -1,0 +1,154 @@
+/* Shared by the requirement, test point and test case views, including teleported drawers. */
+.asset-review-page .asset-filters,
+.asset-review-page .asset-batch,
+.review-drawer .toolbar { gap: 8px; }
+.asset-review-page .asset-filters > .el-button,
+.asset-review-page .asset-batch > .el-button,
+.review-drawer .toolbar > .el-button,
+.asset-review-page .asset-meta .el-button { margin-inline-start: 0; }
+.asset-review-page .asset-batch { flex-wrap:wrap; margin-bottom:10px; background:#eef5ff; padding:9px 12px; border-radius:8px; }
+.asset-review-page .asset-actions, .review-drawer .api-point-next {
+  display:flex; gap:4px 12px; align-items:center; flex-wrap:wrap;
+}
+.asset-review-page .asset-actions .el-button, .review-drawer .api-point-next .el-button { margin:0; }
+.asset-review-page .asset-actions .el-button { font-size:13px; }
+.review-drawer .api-point-next { padding:12px; margin-bottom:12px; background:#f5f9ff; border-radius:8px; }
+.asset-review-page .el-pagination { flex-wrap: wrap; gap: 8px; }
+.asset-review-page .asset-meta, .review-drawer .asset-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  font-size: 13px;
+  color: var(--app-text-secondary);
+  margin-top: 6px;
+}
+.review-drawer .record-header { margin-bottom: 16px; }
+.review-drawer .review-conflict, .asset-review-page > .review-conflict { margin-bottom: 12px; }
+.review-drawer .record-header h3 { font-size: 18px; margin: 4px 0 8px; line-height: 1.45; }
+.review-drawer .record-label { font-size: 13px; color: var(--app-text-secondary); }
+.review-drawer .el-drawer__header { margin: 0; padding: 16px 22px; border-bottom: 1px solid var(--app-border); }
+.review-drawer .el-drawer__body { padding: 20px 22px; overflow-wrap: anywhere; line-height: 1.6; font-size: 14px; color: var(--app-text-primary); }
+.review-drawer .el-drawer__body h4 { font-size: 15px; margin-block: 22px 10px; }
+.review-drawer .el-drawer__body .semantic-panel h4 { margin-top: 0; }
+.review-drawer .el-drawer__footer:has(.case-actions) { padding:10px 16px; border-top:1px solid var(--app-border); }
+.review-drawer .case-actions { margin:0; align-items:center; flex-wrap:wrap; text-align:left; font-size:13px; }
+.review-drawer .case-actions .muted { font-size:12px; line-height:1.4; }
+.review-drawer .el-descriptions__label { word-break: normal; }
+.review-drawer .el-descriptions__content { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .asset-review-page .asset-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    background: var(--app-card-bg);
+    border: 1px solid var(--app-border);
+    border-radius: var(--radius-lg);
+  }
+  .asset-review-page .asset-filters .el-select { min-width: 0; width: 100% !important; }
+  .asset-review-page .asset-filters > .el-button { padding-inline: 8px; }
+  .asset-review-page .asset-filters > .scope-select,
+  .asset-review-page .asset-filters > .el-tag,
+  .asset-review-page .asset-filters > .muted { grid-column: 1 / -1; }
+  .asset-review-page .asset-filters .el-tag__content { overflow: hidden; text-overflow: ellipsis; }
+  .asset-review-page .asset-filters .el-checkbox { margin-inline: 0; }
+  .asset-review-page .asset-filters .el-checkbox__label { white-space: normal; }
+  .asset-review-page .asset-batch { padding-block: 6px; }
+  .asset-review-page .asset-batch .el-button { min-height: 32px; }
+  .asset-review-page .toolbar > .muted { line-height: 1.55; }
+  .asset-review-page .el-radio-group { max-width: 100%; }
+  .asset-review-page .el-radio-button__inner { padding-inline: 8px; }
+  .asset-review-page .asset-table { margin-top: 14px; border-radius: var(--radius-lg); border: 1px solid var(--app-border); }
+  .asset-review-page .asset-table th .cell { font-size: 12px; font-weight: 500; }
+  .asset-review-page .asset-table td.el-table__cell { padding-block: 12px; vertical-align: top; }
+  .asset-review-page .asset-table .el-table-column--selection .cell { display: flex; padding: 0; justify-content: center; }
+  .asset-review-page .asset-table .el-checkbox { width: 100%; justify-content: center; }
+  .asset-review-page .asset-table .el-checkbox__inner { width: 15px; height: 15px; }
+  .asset-review-page .asset-title { display: flex; gap: 8px; font-size: 15px; line-height: 22px; color: var(--app-text-primary); }
+  .asset-review-page .asset-title span { font-size: 13px; color: var(--app-text-secondary); }
+  .asset-review-page .asset-title strong { min-width: 0; word-break: normal; overflow-wrap: anywhere; }
+  .asset-review-page .asset-summary { margin-bottom: 6px; }
+  .asset-review-page .asset-meta { font-size: 12px; }
+  .asset-review-page .asset-actions { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
+  .asset-review-page .asset-actions .el-button { padding-inline: 0; margin: 0; font-size: 13px; min-height: 32px; }
+  .asset-review-page .asset-actions .el-button--danger { margin-inline-start: auto; }
+  .review-drawer .el-drawer__header { padding: 14px 16px; }
+  .review-drawer .el-drawer__body { padding: 16px; }
+  .review-drawer .el-button--small { min-height: 32px; }
+  .review-drawer .toolbar { row-gap: 8px; }
+  .review-drawer .el-alert { padding-inline: 12px; }
+  .review-drawer .el-form-item__content { min-width: 0; }
+  .review-drawer .el-form-item__label { margin-bottom: 6px; }
+}
+
+/* Keep the stable number readable beside the title, without relying on a narrow ID column. */
+.asset-review-page .asset-name {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  font-weight: 550;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--app-text-primary);
+  background: transparent;
+  border: none;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.asset-review-page .asset-name:hover, .asset-review-page .asset-name:focus-visible {
+  color: var(--el-color-primary);
+  text-decoration: underline;
+}
+.asset-review-page .asset-identity {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
+  color: var(--app-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums;
+  line-height: 1.5; margin-block: 4px 0; overflow-wrap: anywhere;
+}
+.review-drawer .story-intent {
+  background: var(--el-color-primary-light-9); border-radius: 8px;
+  font-size: 14px; line-height: 1.65; padding: 12px 14px; margin-block: 12px;
+  overflow-wrap: anywhere; color: var(--app-text-primary);
+}
+.review-drawer .story-intent strong {
+  display: block; margin-bottom: 3px; font-size: 12px; color: var(--el-color-primary-dark-2);
+}
+
+/* Always show active filters and the way back to the full toolset. */
+.asset-review-page .asset-table .el-table__empty-text { width:min(94%,620px); line-height:1.6; }
+.asset-review-page .asset-table .el-empty { padding:22px 0; }
+.asset-review-page .asset-table .el-empty__bottom {
+  display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:12px;
+}
+.asset-review-page .asset-filters.short-filters > :not(.primary-filter,.scope-toggle,.el-tag) { display:none; }
+.asset-review-page .asset-filters .scope-toggle { margin-left:0; }
+.asset-review-page .asset-blocked { color:#955016; font-size:12px; line-height:1.6; margin-top:4px; }
+.asset-review-page .asset-source { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; margin:0 0 10px; }
+.asset-review-page .asset-source .el-tag { max-width:100%; }
+.asset-review-page .asset-source .el-tag__content { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.asset-review-page .asset-filters > .asset-source {
+  min-width:0; flex-basis:100%; margin-bottom:0; gap:6px;
+}
+/* Keep the exact source chips and a single toggle. The selectors are still
+   mounted so that folding cannot clear the underlying scope. */
+.asset-review-page .asset-filters.scoped-filters:is(.quick-scope,.short-filters) > .el-select { display:none; }
+@media (min-width:761px) {
+  .asset-review-page .asset-filters.scoped-filters:is(.quick-scope,.short-filters) > .asset-source {
+    flex:1 1 auto; max-width:100%;
+  }
+  .asset-review-page .asset-filters.scoped-filters.quick-scope > .more-scope { margin-left:auto; }
+}
+@media (max-width:900px) {
+  .asset-review-page .asset-filters .scope-toggle { font-size:13px; min-height:32px; }
+}
+
+@media (max-width:760px) {
+  .asset-review-page .asset-filters > .asset-source { grid-column:1 / -1; }
+  .asset-review-page .asset-filters.scoped-filters:is(.quick-scope,.short-filters) {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+    border:0; background:transparent; margin:0 0 8px; padding:0; gap:4px 8px;
+  }
+  .asset-review-page .asset-filters.scoped-filters:is(.quick-scope,.short-filters) > .el-button { font-size:13px; padding-inline:8px; }
+}

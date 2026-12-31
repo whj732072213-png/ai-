@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>弹窗拦截页</title>
+  <h1>弹窗拦截</h1>
+  <button id="open">打开弹窗</button>
+  <p id="marker">页面已加载</p>
+  <script>
+    document.querySelector("#open").addEventListener("click", () => {
+      window.open("http://example.com/evil");
+    });
+  </script>
+</html>

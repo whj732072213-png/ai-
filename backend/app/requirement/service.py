@@ -19,6 +19,9 @@ from app.core.cache import sha256
 from app.core.config import settings
 from app.core.eta import estimate_eta as _estimate_eta
 from app.core.prompt import get_prompt_version
+from app.core.review import status_filter
+from app.requirement.extraction_review import document_guard, review_question
+from app.e2e import source_links
 from app.models import (
     AiJob,
     AnalysisChunkCheckpoint,
@@ -33,6 +36,7 @@ from app.models import (
     TestPoint,
 )
 from app.requirement import ambiguity as ambiguity_detector
+from app.requirement.impact import changed_evidence, flag_conflict, mark_rule_impact
 from app.requirement.chunker import (
     build_document_outline,
     chunk_document,
@@ -41,6 +45,9 @@ from app.requirement.chunker import (
 )
 from app.core.conflict import add_conflict
 from app.core.protection import is_protected_obj
+from app.core.db import reserve_write
+from app.core.review import check_deletion, check_preview, check_revision, ensure_not_stale
+from app.testpoint.design_scope import GenerationSource, ReviewSources, SourceChanged, guard_generation
 from app.core.stale import MANUAL_STALE_REASONS, STALE_REASON_ABSENT, STALE_REASON_MERGED, STALE_REASON_RULE_ABSENT, STALE_REASON_SPLIT, STALE_REASON_UPSTREAM
 from app.requirement.extractor import RequirementExtractionResult, extract_from_chunk
 from app.requirement.trace_refs import build_trace_meta
@@ -265,6 +272,7 @@ def analyze_document(
     job_id: int | None = None,
     progress_cb: Callable[[str, int, int, dict], None] | None = None,
     retry_chunk_indexes: list[int] | None = None,
+    use_cache: bool = True,
 ) -> dict:
     stats = {
         "chunks": 0,
@@ -316,6 +324,7 @@ def analyze_document(
                 db.commit()
         return stats
 
+    source_doc = GenerationSource.capture(document)
     total = len(chunks)
     prior_elapsed_ms = 0
     job = None
@@ -337,7 +346,12 @@ def analyze_document(
     # 仅在大纲非空时传递 outline 参数，避免对既有调用方（含测试 fake）签名破坏；
     # （原「拆得太粗」文档级强制细抽已移除：改为单条需求按需细拆 POST /requirements/{id}/resplit，
     # 粒度自动纠偏由下方 _is_too_coarse 质量门 + 同轮细粒度重抽承担。）
-    extract_kwargs = {"title": document.name, "spec_hash": document.content_hash, "doc_type": document.doc_type or ""}
+    extract_kwargs = {
+        "title": document.name,
+        "spec_hash": document.content_hash,
+        "doc_type": document.doc_type or "",
+        "use_cache": use_cache,
+    }
     if outline:
         extract_kwargs["outline"] = outline
     if not dry_run:
@@ -629,21 +643,55 @@ def analyze_document(
                 ]
             emit("extracting", total, total)
 
+    def check_document():
+        if dry_run:
+            return
+        reserve_write(db)
+        if not source_doc.current(db):
+            reason = "文档版本或所属项目已变化，已停止保存分析结果，请核对最新原文。"
+            stats["errors"].append(reason)
+            job.status = "failed"
+            job.error = reason
+            job.finished_at = datetime.utcnow()
+            job.result = _final_result(stats, total)
+            db.commit()
+            raise SourceChanged(reason)
+
     persist_total = len(extracted)
+    blocked = document_guard(document.doc_type, version.raw) if extracted else None
     for index, (chunk, requirement) in enumerate(extracted, start=1):
-        _persist_requirement(db, document, version, chunk, requirement, stats)
+        # emit() commits each saved requirement. A document can change between two saves.
+        check_document()
+        _persist_requirement(db, document, version, chunk, requirement, stats, blocked=blocked)
         emit("persisting", index, persist_total)
 
     touched_ids = set(stats.pop("_touched_requirement_ids", None) or [])
-    for requirement_id in touched_ids:
-        _expire_stale_rules(db, requirement_id, version.version)
+    # “出现过”包含被保护或证据降级的需求，只有成功刷新规则的需求才可参与规则收尾。
+    seen_ids = touched_ids | set(stats.pop("_preserved_requirement_ids", []))
+    complete = retry_chunk_indexes is None and stats["chunks_failed"] == 0 and stats["chunks_succeeded"] > 0
     if not dry_run:
+        check_document()
         # P1-1：完整且成功的文档重分析做差异收尾——本轮未出现的旧需求置 stale 并失效下游资产，
         # 消除「幽灵需求」；部分失败/取消/只分析部分块（retry 子集）时不误伤。
-        if retry_chunk_indexes is None and stats["chunks_failed"] == 0 and stats["chunks_succeeded"] > 0:
-            closed = _close_absent_requirements(db, document, touched_ids)
-            stats["absent_staled"] = closed["absent_staled"]
-            stats["absent_protected_skipped"] = closed["absent_protected_skipped"]
+        # P0-02：零产出保护——若本轮成功块没有产出任何需求（模型空响应/全部受保护跳过），
+        # 缺席收尾会把整篇旧需求误判为「消失」。此时跳过自动失效并留下可观测告警。
+        if complete:
+            for requirement_id in touched_ids:
+                _expire_stale_rules(db, requirement_id, version.version)
+            produced = int(stats.get("requirements_inserted") or 0) + int(stats.get("requirements_updated") or 0)
+            if produced == 0:
+                stats["absent_staled"] = 0
+                stats["absent_protected_skipped"] = 0
+                stats.setdefault("quality_warnings", []).append(
+                    {
+                        "kind": "absent_close_skipped",
+                        "message": "本轮分析零需求产出，已跳过「缺席收尾」以避免误失效存量需求，请人工确认后重跑",
+                    }
+                )
+            else:
+                closed = _close_absent_requirements(db, document, seen_ids)
+                stats["absent_staled"] = closed["absent_staled"]
+                stats["absent_protected_skipped"] = closed["absent_protected_skipped"]
         _detect_duplicates(db, touched_ids)
         # DEF-004：文档级确定性歧义/冲突检测（无 LLM，安全幂等），产出 kind 化 Clarification
         doc_requirements = (
@@ -687,7 +735,12 @@ def analyze_document(
     return stats
 
 
-def run_analysis_job(job_id: int, document_id: int, retry_chunk_indexes: list[int] | None = None) -> None:
+def run_analysis_job(
+    job_id: int,
+    document_id: int,
+    retry_chunk_indexes: list[int] | None = None,
+    use_cache: bool = True,
+) -> None:
     from app.core.db import SessionLocal
 
     db = SessionLocal()
@@ -701,7 +754,12 @@ def run_analysis_job(job_id: int, document_id: int, retry_chunk_indexes: list[in
                 job.finished_at = datetime.utcnow()
                 db.commit()
             return
-        analyze_document(db, document, job_id=job_id, retry_chunk_indexes=retry_chunk_indexes)
+        job = db.get(AiJob, job_id)
+        if job is not None:
+            guard_generation(db, document_id, job.params or {})
+        analyze_document(
+            db, document, job_id=job_id, retry_chunk_indexes=retry_chunk_indexes, use_cache=use_cache
+        )
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         job = db.get(AiJob, job_id)
@@ -1396,8 +1454,9 @@ def resplit_requirement(db: Session, requirement_id: int, *, dry_run: bool = Tru
         "rule_evidence": 0,
         "clarifications": 0,
     }
+    blocked = document_guard(document.doc_type, version.raw)
     for item in candidates:
-        _persist_requirement(db, document, version, chunk, item, stats)
+        _persist_requirement(db, document, version, chunk, item, stats, blocked=blocked)
     child_ids = stats.get("_touched_requirement_ids") or []
     for child_id in child_ids:
         child = db.get(Requirement, child_id)
@@ -1495,91 +1554,12 @@ def _expire_stale_rules(db: Session, requirement_id: int, revision: int) -> None
         )
         .all()
     )
-    rule_ids = [rule.id for rule in stale_rules]
     for rule in stale_rules:
         rule.stale = True
         rule.stale_reason = STALE_REASON_RULE_ABSENT
         rule.stale_at = _now
-    if not rule_ids:
-        return
-    points = (
-        db.query(TestPoint)
-        .filter(TestPoint.requirement_id == requirement_id, TestPoint.deleted_at.is_(None))
-        .all()
-    )
-    stale_point_ids: list[int] = []
-    conflict_point_ids: list[int] = []
-    for point in points:
-        if any((ref.get("rule_id") in rule_ids) for ref in (point.rule_refs or [])):
-            if is_protected_obj(point):
-                _extra = dict(point.extra or {})
-                point.extra = {
-                    **_extra,
-                    "conflicts": add_conflict(
-                        _extra.get("conflicts"),
-                        asset_type="test_point", asset_id=point.id,
-                        source_type="rule_absent_on_reanalysis", source_id=point.id,
-                        reason="关联规则版本收尾失效",
-                    ),
-                }
-                conflict_point_ids.append(point.id)
-            else:
-                point.stale = True
-                point.stale_reason = STALE_REASON_RULE_ABSENT
-                point.stale_at = _now
-                stale_point_ids.append(point.id)
-    stale_case_ids: list[int] = []
-    conflict_case_ids: list[int] = []
-    if stale_point_ids:
-        cases = (
-            db.query(TestCase)
-            .filter(
-                TestCase.test_point_id.in_(stale_point_ids),
-                TestCase.deleted_at.is_(None),
-            )
-            .all()
-        )
-        for case in cases:
-            if is_protected_obj(case):
-                _meta = dict(case.meta or {})
-                case.meta = {
-                    **_meta,
-                    "conflicts": add_conflict(
-                        _meta.get("conflicts"),
-                        asset_type="test_case", asset_id=case.id,
-                        source_type="rule_absent_on_reanalysis", source_id=case.test_point_id,
-                        reason="关联规则版本收尾失效",
-                    ),
-                }
-                conflict_case_ids.append(case.id)
-            elif case.stale is not True:
-                case.stale = True
-                case.stale_reason = STALE_REASON_RULE_ABSENT
-                case.stale_at = _now
-                stale_case_ids.append(case.id)
-    # D10：规则收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
-    record_review(
-        db,
-        target_type="requirement",
-        target_id=requirement_id,
-        action="stale",
-        before={},
-        after={
-            "reason": "rule_absent_on_reanalysis",
-            "stale_assets": {
-                "rules": rule_ids,
-                "points": stale_point_ids,
-                "cases": stale_case_ids,
-            },
-            "conflict_assets": {
-                "points": conflict_point_ids,
-                "cases": conflict_case_ids,
-            },
-        },
-        reviewer="system",
-        reason="rule_version_stale",
-    )
-
+    if stale_rules:
+        mark_rule_impact(db, requirement_id, stale_rules)
 
 
 def _stale_requirement_downstream(db: Session, requirement_id: int) -> dict:
@@ -1755,7 +1735,8 @@ def _close_absent_requirements(db: Session, document: Document, touched_ids: set
     }
 
 
-def _persist_requirement(db: Session, document: Document, version: DocumentVersion, chunk, data, stats: dict) -> None:
+def _persist_requirement(db: Session, document: Document, version: DocumentVersion, chunk, data, stats: dict,
+                         *, blocked=None) -> None:
     fp = _requirement_fp(document.id, data.module_name, data.title)
 
     valid_evidence = [item for item in data.evidence if _quote_ok_in_chunk(item.quote, chunk)]
@@ -1779,8 +1760,22 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
     )
     if existing is not None and is_protected_obj(existing):
         stats["skipped_protected"] += 1
+        stats.setdefault("_preserved_requirement_ids", []).append(existing.id)
+        if (not existing.stale and not needs_review and existing.document_version_id != version.id
+                and changed_evidence(db, "requirement", existing.id, valid_evidence, version)):
+            reason = f"文档第 {version.version} 版的原文依据已变化，保留已审核或锁定的需求，请比对后确认"
+            if flag_conflict(existing, "requirement", STALE_REASON_UPSTREAM, version.id, reason):
+                record_review(db, target_type="requirement", target_id=existing.id, action="conflict",
+                              before={"document_version_id": existing.document_version_id},
+                              after={"source_version_id": version.id}, reviewer="system", reason=reason)
+            stats.setdefault("quality_warnings", []).append(
+                {"kind": "protected_evidence_changed", "requirement_id": existing.id, "message": reason}
+            )
         return
 
+    # 保留 explicit 原始依据类型。命中文字仍可能只描述现状、缺少限定条件或颠倒结论。
+    question = review_question(chunk, [e.quote for e in valid_evidence], data, blocked=blocked) if reasoning == "explicit" else ""
+    needs_review = needs_review or bool(question)
     if existing is None:
         stats["requirements_inserted"] += 1
         row = Requirement(
@@ -1814,7 +1809,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                     "message": f"需求「{existing.title}」本轮未获得原文依据（降级为 {reasoning}），保留上一轮明确依据内容待人工确认",
                 }
             )
-            stats.setdefault("_touched_requirement_ids", []).append(existing.id)
+            stats.setdefault("_preserved_requirement_ids", []).append(existing.id)
             return
         # D2：人为失效（合并/拆分）禁止自动复活（v3.2 B9.2；否则重分析/resume 会复活拆分源需求）
         _meta = existing.meta or {}
@@ -1831,14 +1826,15 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                 reason="人为失效（合并/拆分）禁止自动复活",
             )
             stats["revive_blocked"] = stats.get("revive_blocked", 0) + 1
-            stats.setdefault("_touched_requirement_ids", []).append(existing.id)
+            stats.setdefault("_preserved_requirement_ids", []).append(existing.id)
             return
         stats["requirements_updated"] += 1
         if not needs_review and existing.review_status == "needs_review":
             existing.review_status = "draft"
         existing.document_version_id = version.id
         existing.module_name = data.module_name or existing.module_name
-        existing.stale = False  # P1-1：稳定指纹重新出现即复活（此前被差异收尾置 stale 的需求）
+        existing.stale = False
+        existing.stale_at = existing.stale_reason = None
         existing.description = data.description or existing.description
         existing.preconditions = list(data.preconditions or [])
         existing.postconditions = list(data.postconditions or [])
@@ -1854,6 +1850,11 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
 
     if needs_review:
         stats["needs_review"] += 1
+    if question:
+        row.clarifications = list(dict.fromkeys([question, *(row.clarifications or [])]))
+        stats.setdefault("quality_warnings", []).append(
+            {"kind": "source_intent", "requirement_id": row.id, "message": question}
+        )
 
     db.query(Evidence).filter(
         Evidence.target_type == "requirement", Evidence.target_id == row.id
@@ -1910,6 +1911,21 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             db.add(rule_row)
             db.flush()
         else:
+            if rule_row.is_explicit and not rule_row.stale and not explicit and not valid_rule_evidence:
+                # 新版仍返回了该规则，但引文不可信。保留上轮规则和证据，避免误判为缺席。
+                rule_row.analysis_revision = version.version
+                stats.setdefault("quality_warnings", []).append({
+                    "kind": "rule_evidence_degraded", "requirement_id": row.id,
+                    "message": f"规则「{rule_row.name}」缺少有效新引文，保留上次证据，请复核",
+                })
+                continue
+            if (not rule_row.stale and rule_row.analysis_revision != version.version
+                    and changed_evidence(db, "business_rule", rule_row.id, valid_rule_evidence, version)):
+                mark_rule_impact(db, row.id, [rule_row], version_id=version.id)
+                stats.setdefault("quality_warnings", []).append({
+                    "kind": "rule_evidence_changed", "requirement_id": row.id,
+                    "message": f"规则「{rule.name}」的原文依据已变化，请复核关联测试点和用例",
+                })
             rule_row.name = rule.name
             rule_row.description = rule.description or rule_row.description
             rule_row.rule_type = rule.rule_type or rule_row.rule_type
@@ -1918,6 +1934,7 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
             rule_row.reasoning_type = rule_reasoning
             rule_row.analysis_revision = version.version
             rule_row.stale = False
+            rule_row.stale_reason = rule_row.stale_at = None
         # 规则证据与需求证据同款 replace 模式：先清后写，证据随块重分析同步刷新
         db.query(Evidence).filter(
             Evidence.target_type == "business_rule", Evidence.target_id == rule_row.id
@@ -1953,10 +1970,40 @@ def _persist_requirement(db: Session, document: Document, version: DocumentVersi
                     merged_meta[key] = merged
             else:
                 merged_meta[key] = value
+    # Semantic categories are tied to the verified evidence row and its
+    # document version. A classification does not alter historical approvals.
+    from app.requirement.semantic_review import POLICY_VERSION, classify_clauses
+    db.flush()
+    evidence_rows = db.query(Evidence).filter(
+        Evidence.project_id == document.project_id, Evidence.document_id == document.id,
+        Evidence.document_version_id == version.id,
+        or_( (Evidence.target_type == "requirement") & (Evidence.target_id == row.id),
+             (Evidence.target_type == "business_rule") & Evidence.target_id.in_(
+                 db.query(BusinessRule.id).filter(BusinessRule.requirement_id==row.id))),
+    ).order_by(Evidence.id).all()
+    source_text = getattr(chunk,"text","") or ""
+    classifications = []
+    for item in evidence_rows:
+        quote = item.quote or ""
+        offset = source_text.find(quote) if quote and source_text.count(quote)==1 else -1
+        classifications.append({"evidence_id":item.id,"kind": "clarify" if not quote else None,
+            "target_type":item.target_type,"target_id":item.target_id,"section":item.section,
+            "document_version_id":version.id,"source_offset":offset if offset>=0 else None,
+            "clauses":classify_clauses(quote)})
+    previous=(merged_meta.get("semantic_review") or {})
+    # Human classifications apply only to the same evidence/version; on a
+    # replaced evidence row they remain in ReviewRecord, not silently copied.
+    merged_meta["semantic_review"]={"policy_version":POLICY_VERSION, "document_version_id":version.id,
+        "source_classifications":classifications}
+    if previous.get("document_version_id")==version.id and previous.get("manual_classifications"):
+        active_ids={item["evidence_id"] for item in classifications}
+        merged_meta["semantic_review"]["manual_classifications"]={
+            key:value for key,value in previous["manual_classifications"].items()
+            if str(key).split(":",1)[0].isdigit() and int(str(key).split(":",1)[0]) in active_ids}
     row.meta = merged_meta
 
     if needs_review:
-        questions = list(data.clarifications or [])
+        questions = list(row.clarifications or [])
         if not questions:
             questions = [f"需求信息不足，请确认：{data.title}"]
         existing_questions = {
@@ -1983,10 +2030,13 @@ def list_requirements(
     document_id: int | None = None,
     review_status: str | None = None,
     reasoning_type: str | None = None,
+    clarification_kind: str | None = None,
+    clarification_status: str | None = None,
     page: int = 1,
     size: int = 20,
     stale: bool | None = None,
     ids: list[int] | None = None,
+    sort: str = "review",
 ) -> tuple[list[Requirement], int]:
     query = db.query(Requirement).filter(Requirement.deleted_at.is_(None))
     if project_id:
@@ -1994,17 +2044,39 @@ def list_requirements(
     if document_id:
         query = query.filter(Requirement.document_id == document_id)
     if review_status:
-        query = query.filter(Requirement.review_status == review_status)
+        query = query.filter(status_filter(Requirement.review_status, review_status))
     if reasoning_type:
         # 分层复核队列：inferred/unknown/explicit 子队列筛选（复核报告 R2 拍板）
         query = query.filter(Requirement.reasoning_type == reasoning_type)
+    if clarification_kind is not None or clarification_status is not None:
+        # 方案 60 §5.3：筛选「存在该 kind/status 质疑点」的需求（与 project_id/review_status/stale 正交）。
+        # clarification_status 缺省按 open 口径：status 为空或非 resolved/closed；all 不限制状态。
+        status = clarification_status or "open"
+        exists_query = db.query(Clarification.id).filter(Clarification.requirement_id == Requirement.id)
+        if clarification_kind is not None:
+            if clarification_kind == "general":
+                # 历史行 kind 为空时对外按 general 展示（见 routes._clarification_brief），筛选口径保持一致
+                exists_query = exists_query.filter(or_(Clarification.kind == "general", Clarification.kind.is_(None)))
+            else:
+                exists_query = exists_query.filter(Clarification.kind == clarification_kind)
+        if status == "open":
+            exists_query = exists_query.filter(
+                or_(Clarification.status.is_(None), ~Clarification.status.in_(["resolved", "closed"]))
+            )
+        elif status in ("resolved", "closed"):
+            exists_query = exists_query.filter(Clarification.status == status)
+        query = query.filter(exists_query.exists())
     if stale is not None:
         query = query.filter(Requirement.stale == stale)
     if ids:
         # 深链兜底：按 ID 批量取需求（项目需求超过 500 条时，下拉选项未必包含目标需求）
         query = query.filter(Requirement.id.in_(ids))
     total = query.count()
-    # 未通过（待复核/草稿）优先，其次已通过、已驳回；同档按优先级 P0→P3、再按最新
+    # 先筛选再排序和分页。最近录入按创建时间，不因重审、改名而置顶。同刻按主键消歧。
+    if sort == "recent":
+        query = query.order_by(Requirement.created_at.desc(), Requirement.id.desc())
+        return query.offset((page - 1) * size).limit(size).all(), total
+    # 原有复核顺序按状态、依据、优先级、编号。
     status_rank = case(
         (Requirement.review_status == "needs_review", 0),
         (Requirement.review_status == "draft", 1),
@@ -2056,9 +2128,17 @@ def get_requirement(db: Session, requirement_id: int) -> dict | None:
 
 
 def update_requirement(db: Session, requirement_id: int, payload: dict, reviewer: str = "system") -> Requirement | None:
+    reserve_write(db)
     requirement = db.get(Requirement, requirement_id)
+    if payload.get("expected_revision") is not None:
+        sources = ReviewSources(db, [requirement] if requirement else [])
+        check_revision(requirement, payload["expected_revision"], revision_for=sources.revision)
     if requirement is None or requirement.deleted_at is not None:
         return None
+    # 方案 60 F0：stale 需求禁止通过 PATCH 改复核状态（与 manual-review 一致，路由层转 409）；
+    # 只改标题/描述/优先级等非复核字段时仍允许。
+    if payload.get("review_status") is not None:
+        ensure_not_stale(requirement, asset_type="需求")
     before = {
         "title": requirement.title,
         "module_name": requirement.module_name,
@@ -2097,12 +2177,26 @@ def update_requirement(db: Session, requirement_id: int, payload: dict, reviewer
     return requirement
 
 
-def bulk_review(db: Session, ids: list[int], action: str, reason: str = "", reviewer: str = "system", dry_run: bool = False) -> dict:
+def bulk_review(db: Session, ids: list[int], action: str, reason: str = "", reviewer: str = "system",
+                dry_run: bool = False, *, expected_revisions: dict[int, str] | None = None,
+                preview_token: str | None = None) -> dict:
     if action not in ("approve", "reject"):
         raise ValueError("invalid action")
+    if not dry_run:
+        reserve_write(db)
     requirements = db.query(Requirement).filter(Requirement.id.in_(ids), Requirement.deleted_at.is_(None)).all()
+    # 方案 60 F0：批量复核跳过 stale（与测试点 bulk 口径一致）；
+    # affected/ids 只含实际处理项，新增 skipped=失效跳过数；needs_review/stale 保持全选口径。
+    active_items = [item for item in requirements if not item.stale]
+    preview = check_preview("requirement", action, ids, requirements, active_items, dry_run=dry_run,
+                            expected_revisions=expected_revisions, preview_token=preview_token,
+                            revision_for=ReviewSources(db, requirements).revision)
+    skipped = len(requirements) - len(active_items)
+    # needs_review/stale 为变更前全选口径快照（与测试点 bulk 一致：预演与真实执行同口径）
+    pending_before = sum(1 for item in requirements if item.review_status == "needs_review")
+    stale_before = sum(1 for item in requirements if item.stale)
     touched = []
-    for requirement in requirements:
+    for requirement in active_items:
         touched.append(requirement.id)
         if dry_run:
             continue
@@ -2123,23 +2217,33 @@ def bulk_review(db: Session, ids: list[int], action: str, reason: str = "", revi
     if not dry_run:
         db.commit()
     return {
+        **preview,
         "affected": len(touched),
+        "skipped": skipped,
         "ids": touched,
         "dry_run": dry_run,
-        "needs_review": sum(1 for item in requirements if item.review_status == "needs_review"),
-        "stale": sum(1 for item in requirements if item.stale),
+        "needs_review": pending_before,
+        "stale": stale_before,
     }
 
 
 def _soft_delete_requirement_chain(db: Session, requirement: Requirement, points: list, cases: list, now: datetime) -> None:
+    preflight = source_links.preflight_case_delete(db, cases)
+    if preflight["blockers"]:
+        raise ValueError(
+            "来源用例生成的 E2E 场景被套件引用，不能整链删除；请先从套件移除（blockers="
+            + ",".join(str(item.get("suite_id")) for item in preflight["blockers"][:5])
+            + "）"
+        )
     requirement.deleted_at = now
     for point in points:
         point.deleted_at = now
-    for case in cases:
-        case.deleted_at = now
+    source_links.soft_delete_case_chain(db, cases, now)
 
 
-def delete_requirement(db: Session, requirement_id: int, *, confirm: bool = False) -> dict:
+def delete_requirement(db: Session, requirement_id: int, *, confirm: bool = False, preview_token=None) -> dict:
+    if confirm:
+        reserve_write(db)
     requirement = db.get(Requirement, requirement_id)
     if requirement is None or requirement.deleted_at is not None:
         return {"deleted": False, "error": "requirement not found"}
@@ -2153,9 +2257,16 @@ def delete_requirement(db: Session, requirement_id: int, *, confirm: bool = Fals
         if point_ids
         else []
     )
+    preflight = source_links.preflight_case_delete(db, cases)
     affected = {"testpoints": len(points), "cases": len(cases)}
+    if preflight["scenarios"]:
+        affected["scenarios"] = len(preflight["scenarios"])
+    if preflight["blockers"]:
+        return {"deleted": False, "blocked": True, "blockers": preflight["blockers"], "affected": affected}
+    proof = check_deletion("requirement", [requirement], points, cases, preflight["scenarios"],
+                           confirm=confirm, expected=preview_token)
     if not confirm:
-        return {"deleted": False, "requires_confirm": True, "affected": affected}
+        return {"deleted": False, "requires_confirm": True, "affected": affected, **proof}
 
     now = datetime.utcnow()
     _soft_delete_requirement_chain(db, requirement, points, cases, now)
@@ -2170,7 +2281,9 @@ def delete_requirement(db: Session, requirement_id: int, *, confirm: bool = Fals
     }
 
 
-def bulk_delete(db: Session, ids: list[int], *, confirm: bool = False) -> dict:
+def bulk_delete(db: Session, ids: list[int], *, confirm: bool = False, preview_token=None) -> dict:
+    if confirm:
+        reserve_write(db)
     requirements = (
         db.query(Requirement).filter(Requirement.id.in_(ids), Requirement.deleted_at.is_(None)).all()
         if ids
@@ -2195,12 +2308,21 @@ def bulk_delete(db: Session, ids: list[int], *, confirm: bool = False) -> dict:
         affected["requirements_removed"] += 1
         affected["testpoints_removed"] += len(points)
         affected["cases_removed"] += len(cases)
+    all_cases = [case for _, _, cases in chains for case in cases]
+    preflight = source_links.preflight_case_delete(db, all_cases)
+    if preflight["scenarios"]:
+        affected["scenarios_removed"] = len(preflight["scenarios"])
+    if preflight["blockers"]:
+        return {"deleted": False, "blocked": True, "blockers": preflight["blockers"], "affected": affected}
+    all_points = [point for _, points, _ in chains for point in points]
+    proof = check_deletion("requirements", requirements, all_points, all_cases, preflight["scenarios"],
+                           confirm=confirm, expected=preview_token)
     if confirm:
         for requirement, points, cases in chains:
             _soft_delete_requirement_chain(db, requirement, points, cases, now)
         db.commit()
         return {"deleted": True, "affected": affected}
-    return {"requires_confirm": True, "affected": affected}
+    return {"requires_confirm": True, "affected": affected, **proof}
 
 
 def list_evidence(db: Session, requirement_id: int) -> list[Evidence]:

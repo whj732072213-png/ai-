@@ -31,6 +31,8 @@ def normalize_request(request: dict) -> dict:
         "path": request.get("path") or "",
         "query": request.get("query") or {},
         "body": request.get("body"),
+        # 只将显式的 JSON 字符串与原始文本区分，已有请求的指纹保持不变。
+        **({"body_format": "json"} if isinstance(request.get("body"), str) and request.get("body_format") == "json" else {}),
         "path_params": normalized_params,
         "assertions": [a.get("type") for a in (request.get("assertions") or [])] if isinstance(request, dict) else [],
     }

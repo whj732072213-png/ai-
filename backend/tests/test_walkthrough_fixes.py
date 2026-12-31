@@ -196,6 +196,37 @@ def _ingest(db):
     return ingest_document(db, "prd.md", PRD)[0]
 
 
+def test_stale_interface_point_cascades_to_its_cases(monkeypatch):
+    """P0-03：测试点因契约变化失效时，未保护用例同步失效；受保护用例只写冲突。"""
+    from app.testpoint import service as testpoint_service
+
+    monkeypatch.setattr(testpoint_service.schemathesis_gen, "generate_points", _fake_schemathesis)
+    db = _session()
+    document, _ = parse_document(db, "sample", RAW)
+    testpoint_service.generate_and_store(db, document, use_schemathesis=True, use_llm=False)
+    points = db.query(TestPoint).filter(TestPoint.source == "schemathesis").order_by(TestPoint.id).all()
+    assert len(points) >= 2
+    draft_point, protected_case_point = points[0], points[1]
+    draft_case = TestCase(test_point_id=draft_point.id, name="旧草稿用例", status="draft")
+    approved_case = TestCase(test_point_id=protected_case_point.id, name="旧已审核用例", status="approved")
+    db.add_all([draft_case, approved_case])
+    db.commit()
+
+    document.raw = RAW.replace("version: 1.0.0", "version: 1.0.1")
+    db.commit()
+    stats = testpoint_service.generate_and_store(db, document, use_schemathesis=True, use_llm=False)
+
+    db.expire_all()
+    stale_case = db.get(TestCase, draft_case.id)
+    assert stale_case.stale is True, "测试点失效后未保护用例必须同步失效"
+    assert stale_case.stale_reason == "not_regenerated"
+    protected = db.get(TestCase, approved_case.id)
+    assert protected.stale is not True, "受保护用例不得被自动失效"
+    conflicts = (protected.meta or {}).get("conflicts") or []
+    assert any(c.get("source_type") == "not_regenerated" and not c.get("acked") for c in conflicts)
+    assert stats["stale_cases"] >= 1 and stats["conflict_cases"] >= 1
+
+
 def test_absent_requirements_staled_after_full_reanalysis(monkeypatch):
     db = _session()
     document = _ingest(db)
@@ -229,6 +260,31 @@ def test_absent_requirements_staled_after_full_reanalysis(monkeypatch):
     assert kept.stale is False
     assert db.get(TestPoint, first_point.id).stale is True, "下游测试点按规则失效"
     assert db.query(TestCase).filter(TestCase.test_point_id == first_point.id).first().stale is True
+
+
+def test_zero_output_does_not_stale_existing_requirements(monkeypatch):
+    """P0-02：成功块零产出（模型空响应）时必须跳过缺席收尾，不能整批失效旧需求。"""
+    from app.requirement.extractor import RequirementExtractionResult
+
+    db = _session()
+    document = _ingest(db)
+    _analyze(
+        db, monkeypatch,
+        {"员工入职需要提交申请": _req("旧需求一"), "支持新增部门": _req("旧需求二", module="部门管理", quote="支持新增部门与调整部门负责人")},
+        document,
+    )
+    before = db.query(Requirement).order_by(Requirement.id).all()
+    assert len(before) == 2
+
+    empty = RequirementExtractionResult(requirements=[])
+    stats = _analyze(db, monkeypatch, {"员工入职需要提交申请": empty, "支持新增部门": empty}, document)
+
+    assert stats["chunks_failed"] == 0
+    assert stats["absent_staled"] == 0, "零产出时不得触发缺席收尾"
+    assert any(item.get("kind") == "absent_close_skipped" for item in stats.get("quality_warnings", []))
+    db.expire_all()
+    for requirement in before:
+        assert db.get(Requirement, requirement.id).stale is not True, "空响应不得让存量需求失效"
 
 
 def test_absent_requirement_protected_skipped(monkeypatch):
@@ -483,8 +539,13 @@ def test_casegen_dry_run_dedupes_same_fingerprint_batch(monkeypatch):
 # ================================================================ P1-2 / P1-3 / P2-4（HTTP 层）
 
 @pytest.fixture()
-def client(monkeypatch):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def client(monkeypatch, tmp_path):
+    # Background execution and polling must use independent connections.
+    # StaticPool shares a single DBAPI transaction, so a poller's close can
+    # roll back the worker's flushed result before the worker commits it.
+    from app.core.db import configure_sqlite_engine
+    engine = create_engine(f"sqlite:///{tmp_path / 'walkthrough.db'}", connect_args={"check_same_thread": False})
+    configure_sqlite_engine(engine)
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
 
@@ -534,10 +595,20 @@ def client(monkeypatch):
     monkeypatch.setattr(runner_service.subprocess, "Popen", fake_popen)
     # 后台线程内部默认用 SessionLocal；测试内改指到本 fixture 的测试库，避免触碰真实存储库
     monkeypatch.setattr("app.core.db.SessionLocal", session_factory)
+    with runner_service._EXECUTION_LOCK:
+        existing_workers = set(runner_service._EXECUTION_THREADS.values())
     try:
         yield TestClient(app), session_factory
     finally:
+        # The final action in some tests starts another asynchronous run.
+        # Finish it before monkeypatch restores SessionLocal/Popen for others.
+        with runner_service._EXECUTION_LOCK:
+            workers = [worker for worker in runner_service._EXECUTION_THREADS.values() if worker not in existing_workers]
+        for worker in workers:
+            if worker is not threading.current_thread() and worker.is_alive():
+                worker.join(timeout=5)
         app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
 
 
 def _insert_approved_case(session_factory, level="P1", stale=False, point_kwargs=None):
@@ -567,7 +638,7 @@ def test_execution_returns_server_timeout_and_skipped_stale(client):
     _insert_approved_case(session_factory, stale=True)
     env = test_client.post(
         "/api/environments",
-        json={"name": "慢环境", "base_url": "http://127.0.0.1:9009", "allow_hosts": ["127.0.0.1"], "timeout": 60},
+        json={"name": "慢环境", "allow_writes": True, "base_url": "http://127.0.0.1:9009", "allow_hosts": ["127.0.0.1"], "timeout": 60},
     ).json()
 
     response = test_client.post("/api/executions", json={"environment_id": env["id"], "statuses": ["approved"], "wait": False})
@@ -589,6 +660,9 @@ def test_execution_skips_conflicted_cases(client):
     """D3 §4.2.4：存在未解决冲突的用例不参与执行，披露 skipped_conflict。"""
     test_client, session_factory = client
     _insert_approved_case(session_factory)
+    env = test_client.post("/api/environments", json={
+        "name": "isolated", "base_url": "http://127.0.0.1:9009", "allow_writes": True,
+    }).json()
     with session_factory() as db:
         point = TestPoint(title="冲突点", source="rule", review_status="approved", locked=True)
         db.add(point)
@@ -607,7 +681,7 @@ def test_execution_skips_conflicted_cases(client):
         db.add(case)
         db.commit()
 
-    response = test_client.post("/api/executions", json={"statuses": ["approved"], "wait": False})
+    response = test_client.post("/api/executions", json={"environment_id": env["id"], "statuses": ["approved"], "wait": False})
     assert response.status_code == 200
     body = response.json()
     assert body["skipped_conflict"] == 1, "启动响应必须披露冲突跳过数"
@@ -645,7 +719,10 @@ def test_execution_concurrency_gate_returns_429(client):
 def test_execution_gate_releases_after_completion(client):
     test_client, session_factory = client
     _insert_approved_case(session_factory)
-    first = test_client.post("/api/executions", json={"environment_id": None, "statuses": ["approved"], "wait": False}).json()
+    env = test_client.post("/api/environments", json={
+        "name": "isolated", "base_url": "http://127.0.0.1:9009", "allow_writes": True,
+    }).json()
+    first = test_client.post("/api/executions", json={"environment_id": env["id"], "statuses": ["approved"], "wait": False}).json()
     detail = {}
     for _ in range(100):
         detail = test_client.get(f"/api/executions/{first['execution_id']}").json()["execution"]
@@ -653,7 +730,7 @@ def test_execution_gate_releases_after_completion(client):
             break
         time.sleep(0.05)
     assert detail["status"] == "completed"
-    second = test_client.post("/api/executions", json={"environment_id": None, "statuses": ["approved"], "wait": False})
+    second = test_client.post("/api/executions", json={"environment_id": env["id"], "statuses": ["approved"], "wait": False})
     assert second.status_code == 200, "前序执行完成后并发额度必须释放"
 
 

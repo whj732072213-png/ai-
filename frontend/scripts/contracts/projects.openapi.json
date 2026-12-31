@@ -1,0 +1,500 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AutoTest Platform · Project API Contract Baseline",
+    "version": "a2-group1"
+  },
+  "paths": {
+    "/api/projects": {
+      "get": {
+        "summary": "List Projects",
+        "operationId": "list_projects_api_projects_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}": {
+      "get": {
+        "summary": "Get Project",
+        "operationId": "get_project_api_projects__project_id__get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectBrief"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "项目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Project",
+        "operationId": "delete_project_api_projects__project_id__delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Confirm"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectArchivePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProjectArchiveConfirmed"
+                    }
+                  ],
+                  "title": "Response Delete Project Api Projects  Project Id  Delete"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "内置项目不可归档",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "项目不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ProjectArchiveAffected": {
+        "properties": {
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          },
+          "requirements": {
+            "type": "integer",
+            "title": "Requirements"
+          },
+          "testpoints": {
+            "type": "integer",
+            "title": "Testpoints"
+          },
+          "testcases": {
+            "type": "integer",
+            "title": "Testcases"
+          },
+          "environments": {
+            "type": "integer",
+            "title": "Environments"
+          },
+          "e2e_environments": {
+            "type": "integer",
+            "title": "E2E Environments"
+          },
+          "e2e_scenarios": {
+            "type": "integer",
+            "title": "E2E Scenarios"
+          },
+          "e2e_suites": {
+            "type": "integer",
+            "title": "E2E Suites"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "documents",
+          "requirements",
+          "testpoints",
+          "testcases",
+          "environments",
+          "e2e_environments",
+          "e2e_scenarios",
+          "e2e_suites"
+        ],
+        "title": "ProjectArchiveAffected",
+        "description": "归档影响面计数：基线归档钩子键必填；未来注册钩子的新键经 extra 保留。"
+      },
+      "ProjectArchiveConfirmed": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "const": true,
+            "title": "Deleted"
+          },
+          "affected": {
+            "$ref": "#/components/schemas/ProjectArchiveAffected"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "deleted",
+          "affected"
+        ],
+        "title": "ProjectArchiveConfirmed"
+      },
+      "ProjectArchivePreview": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "const": false,
+            "title": "Deleted"
+          },
+          "requires_confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Requires Confirm"
+          },
+          "affected": {
+            "$ref": "#/components/schemas/ProjectArchiveAffected"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "deleted",
+          "requires_confirm",
+          "affected"
+        ],
+        "title": "ProjectArchivePreview"
+      },
+      "ProjectBrief": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "system_url": {
+            "type": "string",
+            "title": "System Url"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "is_builtin": {
+            "type": "boolean",
+            "title": "Is Builtin"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "documents": {
+            "type": "integer",
+            "title": "Documents"
+          },
+          "requirements": {
+            "type": "integer",
+            "title": "Requirements"
+          },
+          "testpoints": {
+            "type": "integer",
+            "title": "Testpoints"
+          },
+          "testcases": {
+            "type": "integer",
+            "title": "Testcases"
+          },
+          "environments": {
+            "type": "integer",
+            "title": "Environments"
+          },
+          "executions": {
+            "type": "integer",
+            "title": "Executions"
+          },
+          "e2e_environments": {
+            "type": "integer",
+            "title": "E2E Environments"
+          },
+          "e2e_scenarios": {
+            "type": "integer",
+            "title": "E2E Scenarios"
+          },
+          "e2e_suites": {
+            "type": "integer",
+            "title": "E2E Suites"
+          },
+          "e2e_runs": {
+            "type": "integer",
+            "title": "E2E Runs"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "system_url",
+          "status",
+          "is_builtin",
+          "created_at",
+          "updated_at",
+          "documents",
+          "requirements",
+          "testpoints",
+          "testcases",
+          "environments",
+          "executions",
+          "e2e_environments",
+          "e2e_scenarios",
+          "e2e_suites",
+          "e2e_runs"
+        ],
+        "title": "ProjectBrief",
+        "description": "项目列表/详情响应契约（字段与 `_project_brief` 对应）。"
+      },
+      "ProjectError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "错误说明（既有文案不变）"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ProjectError",
+        "description": "项目端点 400/404 业务错误的 OpenAPI 响应结构。"
+      },
+      "ProjectPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectBrief"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "title": "ProjectPage"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

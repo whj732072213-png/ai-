@@ -3,7 +3,8 @@
 分两路（与既有 review_requirement 的 D3 单条评审互补）：
 1. **确定性冲突规则**（无需 LLM，可稳定复现、可单测）：
    - 数值阈值冲突：同一文档同一单位/口径出现多个不同数值阈值；
-   - 舍入口径冲突：文档内出现多种舍入/取整方式；
+   - 同一模块、条件和动作出现相反的权限描述；
+   - 舍入口径冲突：同一计算对象出现多种方式，未标明对象时仍按文档核对。
    - 未明确/待确认表述：需求文本含待定/未说明语义。
 2. **文档级 LLM 评审**（跨块/跨表冲突与语义歧义，显式触发，LLM 不可用时优雅降级）。
 
@@ -12,6 +13,8 @@
 """
 from __future__ import annotations
 
+from decimal import Decimal
+from unicodedata import normalize
 import logging
 import re
 import time
@@ -29,6 +32,9 @@ from app.core.config import settings
 from app.core.eta import estimate_eta
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import document_ambiguity_review_prompt
+from app.requirement.permissions import permission_conflicts
+from app.requirement.calculation_rules import amount_ratio, formula, formula_parts, share_formula
+from app.requirement.source_scope import compact, mask_status
 from app.models import AiJob, BusinessRule, Clarification, Document, Requirement
 
 logger = logging.getLogger(__name__)
@@ -62,7 +68,7 @@ _NUM_RE = re.compile(
 
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 
-# 舍入/取整方式（同一文档出现多种 → 冲突）
+# 舍入/取整方式
 ROUND_MODES = ("四舍五入", "向上取整", "进一法", "向下取整", "去尾", "截断", "舍入")
 
 
@@ -111,68 +117,208 @@ def _cn_to_float(token: str) -> float | None:
     return float(total + section + number)
 
 
-def _threshold_mentions(req_id: int, text: str) -> list[tuple[float, str, str]]:
-    mentions: list[tuple[float, str, str]] = []
-    for match in _NUM_RE.finditer(text or ""):
+# Only compare direct declarations, never e.g. “金额超过100元时提示…”.
+_LIMIT_OPERATORS = {
+    "<=": ("最多", "至多", "小于等于", "低于等于", "小于或等于", "低于或等于", "等于或低于", "等于或小于", "≤", "<="),
+    "<": ("小于", "低于", "少于", "<"),
+    ">=": ("最少", "至少", "大于等于", "高于等于", "大于或等于", "高于或等于", "等于或高于", "等于或大于",
+           "等于或超过", "≥", ">="),
+    ">": ("大于", "高于", "多于", "超过", ">"),
+}
+_OPERATOR_NAMES = {alias: op for op, aliases in _LIMIT_OPERATORS.items() for alias in aliases}
+# 取反包含等号。与演练取值、冲突检测共用同一套比较方向。
+_OPERATOR_NAMES.update({
+    prefix + alias: result
+    for prefix in ("不", "不得", "不能", "不可", "不应")
+    for op, result in (("<", ">="), (">", "<="))
+    for alias in _LIMIT_OPERATORS[op] if alias not in ("<", ">")
+})
+# Anchor the whole alternation, including single-character symbols.
+_OPERATOR_PATTERN = re.compile("(?:" + "|".join(map(re.escape, sorted(_OPERATOR_NAMES, key=len, reverse=True))) + ")$")
+
+
+def _direct_limits(text):
+    for part in re.split(r"[。；;\n]", normalize("NFKC", text or "")):
+        clause = re.sub(r"\s+", "", part)
+        if not clause or re.search(r"是否|可能|待定|待确认|例如|原来|旧版|历史|除外|或者|[?]", clause):
+            continue
+        matches = list(_NUM_RE.finditer(clause))
+        if len(matches) != 1 or matches[0].end() != len(clause):
+            continue
+        match = matches[0]
+        prefix = clause[:match.start()]
+        operator = _OPERATOR_PATTERN.search(prefix)
+        if not operator or not operator.start() or not match[1].isascii():
+            continue
+        field = prefix[:operator.start()]
+        if field.endswith(("不", "并非", "并不", "不能", "不得")):
+            continue
+        yield field, _OPERATOR_NAMES[operator[0]], Decimal(match[1]), match[2]
+
+
+def changed_limit(expected: str, source: str) -> bool:
+    """Flag only a changed bound on the same scoped field. Leave other clauses to review."""
+    reference = defaultdict(set)
+    for field, op, value, unit in _direct_limits(source):
+        reference[field].add((op, value, unit))
+    return any(field in reference and (op, value, unit) not in reference[field]
+               for field, op, value, unit in _direct_limits(expected))
+
+
+def _boundary_conflicts(requirements):
+    by_field = defaultdict(lambda: defaultdict(set))
+    for req in requirements:
+        context = (getattr(req, "module_name", ""), tuple(map(str, getattr(req, "preconditions", None) or [])))
+        for field, op, amount, unit in _direct_limits(req.description or req.title):
+            by_field[context, field, amount, unit, op[0]][op].add(req.id)
+    for (_, field, amount, unit, _), variants in by_field.items():
+        if len(variants) > 1:
+            yield {
+                "kind": "inconsistency",
+                "requirement_ids": sorted(set().union(*variants.values())),
+                "question": f"「{field}」在恰好 {amount}{unit} 时是否满足条件？",
+                "reason": "同一数值的边界不一致，分别使用了 " + " 与 ".join(sorted(variants)),
+                "severity": "high",
+            }
+
+
+
+def _threshold_mentions(clause: str):
+    from app.requirement.decision_terms import holding_limit
+    from app.requirement.temporal_claims import timed_limit
+
+    if cap := holding_limit(clause):
+        yield cap.count, cap.unit, cap.subject
+        return
+    # 超时记录及未完成动作在数字之后。先按完整条件区分对象，再换算固定时长。
+    if limit := timed_limit(clause):
+        label, value, unit = limit
+        yield value, unit, label
+        return
+    for match in _NUM_RE.finditer(clause):
         value = _cn_to_float(match.group(1))
         if value is None:
             continue
-        unit = match.group(2)
-        start = max(0, match.start() - 6)
-        ctx = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", text[start : match.start()])[-4:]
-        mentions.append((value, unit, ctx))
-    return mentions
+        # 只看数值前四字会把不同角色的「退款时限为」混在一起。
+        ctx = re.sub(r"\s+", "", clause[:match.start()])
+        yield value, match.group(2), ctx
 
 
 def detect_numeric_conflicts(requirements: list[Requirement]) -> list[dict]:
     """同一单位 + 相近口径出现多个不同数值阈值 → inconsistency。"""
-    by_unit: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
-    ids_by_group: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    from app.requirement.staffing import policy_conflicts, submission_policy
+
+    by_unit: dict[str, dict[tuple, set]] = defaultdict(lambda: defaultdict(set))
+    ids_by_group: dict[str, dict[tuple, set]] = defaultdict(lambda: defaultdict(set))
+    policies = defaultdict(list)
     for req in requirements:
         text = f"{req.title}\n{req.description or ''}"
-        for value, unit, ctx in _threshold_mentions(req.id, text):
-            key = ctx or "*"
-            by_unit[unit][key].add(value)
-            ids_by_group[unit][key].add(req.id)
+        conditions = tuple(str(c) for c in getattr(req, "preconditions", None) or [])
+        scope = (getattr(req, "module_name", ""), conditions)
+        for clause in re.split(r"[。；;\n]", text):
+            # 数量之后才给出流程名称。只用前缀会误合并招聘、入职和互斥的区间。
+            if policy := submission_policy(clause):
+                policies[scope].append((req.id, policy))
+                continue
+            for value, unit, ctx in _threshold_mentions(clause):
+                key = (*scope, ctx or "*")
+                by_unit[unit][key].add(value)
+                ids_by_group[unit][key].add(req.id)
     findings: list[dict] = []
+    for entries in policies.values():
+        for process, ids in policy_conflicts(entries):
+            findings.append({
+                "kind": "inconsistency", "requirement_ids": ids, "severity": "high",
+                "question": f"{process}流程的可用编制条件重叠，请核对能否提交及特批要求。",
+                "reason": "同一流程在相交人数区间的提交权限、特批条件或审批人约定不一致",
+            })
     for unit, ctx_map in by_unit.items():
         for ctx, values in ctx_map.items():
             if len(values) >= 2:
+                label = "、".join(v for v in (ctx[0], *ctx[1], ctx[2]) if v)
                 findings.append(
                     {
                         "kind": "inconsistency",
                         "requirement_ids": sorted(ids_by_group[unit][ctx]),
-                        "question": f"同一字段/口径出现多个不同的「{unit}」阈值，请确认以哪个为准",
+                        "threshold_unit": unit,
+                        "question": f"「{label}」出现多个不同的「{unit}」阈值，请确认以哪个为准",
                         "reason": f"检测到 {len(values)} 个不同数值阈值（{sorted(values)}）共用单位「{unit}」",
                         "severity": "high",
                     }
                 )
+    findings.extend(_boundary_conflicts(requirements))
     return findings
 
 
+_MONEY = re.compile(r"金额|工资|薪资|单价|总价|价格|费用|手续费|成本|税额|奖金|退款|优惠分摊|商品优惠初分摊")
+_DAYS = re.compile(r"天数|日数|整天")
+
+
+def _rounding_modes(text: str) -> set[str]:
+    # 允许的差额不指定舍入方向。同句另有四舍五入、向下取整等明确指令时仍要比较。
+    text = re.sub(r"舍入(?=误差|偏差|差额|容差|尾差)", "", text)
+    modes = {mode for mode in ROUND_MODES if mode in text}
+    if ("截断" in modes and re.search(r"字符串|字符|文字|文本|昵称|标题|文案", text)
+            and not _MONEY.search(text) and not re.search(r"数值|小数|精度", text)):
+        modes.remove("截断")
+    return modes
+
+
+def _rounding_key(part: str, text: str) -> tuple[str, str]:
+    if "分摊" in part:
+        from app.requirement.allocation import allocation
+        if share_formula(part) or ((rule := allocation(part)) and rule.kind == "excess"):
+            return "金额", "商品优惠初分摊"
+    if ratio := amount_ratio(part):
+        return "金额", f"商品{ratio.category}初分摊"
+    spec = formula(part)
+    name = spec.result if spec and spec.rounding else ""
+    # 有些取整方式不能演算。只在前面的等式可完整核实时识别结果名，不能据此授予起草资格。
+    if not name and "=" in text and (tail := re.search(
+            r"[,;](?:计算)?(?:结果)?(?:向[上下]取整|进一法|四舍五入|去尾|截断|舍入)(?:到分|到整天)?$", text)):
+        if base := formula(text[:tail.start()]):
+            name = base.result
+    # 有明确等式时只看结果，日工资的分母可以是计薪天数。对象不明时保留跨口径核对。
+    money, days = _MONEY.search(name or text), _DAYS.search(name or text)
+    unit = "金额" if money and not days else "天数" if days and not money else ""
+    return unit, name
+
+
 def detect_rounding_conflicts(requirements: list[Requirement]) -> list[dict]:
-    """同一文档出现多种舍入/取整方式 → ambiguity。"""
-    modes: dict[str, set] = defaultdict(set)
-    reqs_with_rounding: set = set()
+    """先区分天数和金额，再按计算对象比对。缺少单位或对象时仍与所有相容的声明核对。"""
+    scoped = defaultdict(list)
     for req in requirements:
-        text = f"{req.title}\n{req.description or ''}"
-        if not any(keyword in text for keyword in ("舍入", "取整", "小数", "四舍五入")):
-            continue
-        reqs_with_rounding.add(req.id)
-        for mode in ROUND_MODES:
-            if mode in text:
-                modes[mode].add(req.id)
-    if len(modes) >= 2:
-        return [
-            {
+        for line in (req.title or "", req.description or ""):
+            if not any(mode in line for mode in ROUND_MODES):
+                continue
+            for part in formula_parts(line):
+                text = compact(part)
+                if modes := _rounding_modes(text):
+                    scoped[_rounding_key(part, text)].append((req.id, modes))
+    findings = []
+    seen = set()
+    for unit in sorted({unit for unit, _ in scoped if unit}) or [""]:
+        groups = {name: items for (measure, name), items in scoped.items() if name and measure in ("", unit)}
+        unknown = scoped.get(("", ""), []) + (scoped.get((unit, ""), []) if unit else [])
+        for name, group in (groups or {"": []}).items():
+            declarations = group + unknown
+            modes = {mode for _, values in declarations for mode in values}
+            if len(modes) < 2:
+                continue
+            subject = f"「{name}」" if name else unit or "金额/数值"
+            ids = tuple(sorted({i for i, _ in declarations}))
+            key = subject, ids, frozenset(modes)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append({
                 "kind": "ambiguity",
-                "requirement_ids": sorted(reqs_with_rounding),
-                "question": "金额/数值舍入或取整口径不一致，请统一舍入规则",
-                "reason": f"检测到多种舍入/取整方式：{'、'.join(sorted(modes))}",
+                "requirement_ids": list(ids),
+                "question": f"{subject}舍入或取整口径不一致，请统一舍入规则",
+                "reason": f"检测到多种舍入或取整方式（{'、'.join(sorted(modes))}）",
                 "severity": "high",
-            }
-        ]
-    return []
+            })
+    return findings
 
 
 def detect_unresolved_markers(requirements: list[Requirement]) -> list[dict]:
@@ -180,6 +326,7 @@ def detect_unresolved_markers(requirements: list[Requirement]) -> list[dict]:
     findings: list[dict] = []
     for req in requirements:
         text = f"{req.title}\n{req.description or ''}"
+        text = mask_status(text)
         hits = [marker for marker in UNRESOLVED_MARKERS if marker in text]
         if hits:
             findings.append(
@@ -195,20 +342,30 @@ def detect_unresolved_markers(requirements: list[Requirement]) -> list[dict]:
 
 
 def detect_deterministic_conflicts(requirements: list[Requirement], rules_by_requirement: dict) -> list[dict]:
+    requirements = [
+        r for r in requirements if not getattr(r, "stale", False) and not getattr(r, "deleted_at", None)
+        and getattr(r, "review_status", None) != "rejected"
+    ]
     findings: list[dict] = []
     findings.extend(detect_numeric_conflicts(requirements))
     findings.extend(detect_rounding_conflicts(requirements))
     findings.extend(detect_unresolved_markers(requirements))
-    # 去重：同 kind + 同 question 只保留一条
-    deduped: list[dict] = []
-    seen: set = set()
+    findings.extend(permission_conflicts(requirements, rules_by_requirement))
+    # 展示去重不能吞掉其他需求的待办。
+    unique = {}
     for finding in findings:
         key = (finding["kind"], finding["question"])
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(finding)
-    return deduped
+        first = unique.setdefault(key, finding)
+        if first is not finding:
+            first["requirement_ids"] = sorted(set(first["requirement_ids"]) | set(finding["requirement_ids"]))
+    return list(unique.values())
+
+
+def _active_requirements(requirements, document):
+    return [
+        req for req in requirements
+        if req.document_id == document.id and not req.deleted_at and not req.stale and req.review_status != "rejected"
+    ]
 
 
 def _load_rules(db: Session, requirements: list[Requirement]) -> dict[int, list[BusinessRule]]:
@@ -218,11 +375,12 @@ def _load_rules(db: Session, requirements: list[Requirement]) -> dict[int, list[
         return rules_by_requirement
     rows = (
         db.query(BusinessRule)
-        .filter(BusinessRule.requirement_id.in_(req_ids), BusinessRule.stale.is_(False))
+        .filter(BusinessRule.requirement_id.in_(req_ids))
         .all()
     )
     for rule in rows:
-        rules_by_requirement[rule.requirement_id].append(rule)
+        if not rule.stale and rule.review_status != "rejected":
+            rules_by_requirement[rule.requirement_id].append(rule)
     return rules_by_requirement
 
 
@@ -245,6 +403,7 @@ def _persist_findings(
     valid_ids = {req.id for req in requirements}
     title_by_id = {req.id: req.title for req in requirements}
     inserted = 0
+    pending = set()
     for finding in findings:
         kind = finding.get("kind") if finding.get("kind") in FINDING_KINDS else "incomplete"
         question = (finding.get("question") or "").strip()
@@ -257,6 +416,10 @@ def _persist_findings(
         if not target_ids:
             continue
         for rid in target_ids:
+            key = (rid, kind, question)
+            if key in pending:
+                continue
+            pending.add(key)
             exists = (
                 db.query(Clarification)
                 .filter(
@@ -275,6 +438,7 @@ def _persist_findings(
 
 def detect_document_ambiguities(db: Session, document: Document, requirements: list[Requirement]) -> dict:
     """确定性冲突检测（不依赖 LLM），在需求分析结束时自动执行。不 commit，由调用方统一提交。"""
+    requirements = _active_requirements(requirements, document)
     rules_by_requirement = _load_rules(db, requirements)
     det = detect_deterministic_conflicts(requirements, rules_by_requirement)
     inserted = _persist_findings(db, requirements, det)
@@ -386,6 +550,7 @@ def review_document_ambiguities(db: Session, document: Document, *, progress_cb=
         .filter(Requirement.document_id == document.id, Requirement.deleted_at.is_(None))
         .all()
     )
+    requirements = _active_requirements(requirements, document)
     rules_by_requirement = _load_rules(db, requirements)
     det = detect_deterministic_conflicts(requirements, rules_by_requirement)
     llm_findings, llm_status = _llm_review(

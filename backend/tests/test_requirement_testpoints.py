@@ -220,11 +220,11 @@ def test_llm_unknown_point_marked_needs_review(monkeypatch):
     assert points[0]["review_status"] == "needs_review"
 
 
-def test_llm_inferred_point_links_rules_and_needs_review(monkeypatch):
+def test_title_only_inferred_point_is_unbound_and_needs_review(monkeypatch):
     db = _session()
     requirement = _seed(db)
     rules = db.query(BusinessRule).filter(BusinessRule.requirement_id == requirement.id).all()
-    # 标题精确命中规则名 → 关联该规则（docs/plans/17 阶段一后仅精确命中才关联，不再兜底全关联）
+    # 方案102：标题命中只用于候选展示，不再形成可核验规则关联。
     content = (
         '{"points": [{"title": "审批通过后才能创建账号", "priority": "P1", "category": "state", '
         '"expected_behavior": "账号创建成功", "reasoning_type": "inferred"}]}'
@@ -233,8 +233,7 @@ def test_llm_inferred_point_links_rules_and_needs_review(monkeypatch):
     points, status = _llm_points(requirement, rules)
     assert status["status"] == "ok"
     assert points[0]["review_status"] == "needs_review"
-    assert points[0]["rule_refs"]
-    assert points[0]["rule_refs"][0]["name"] == "审批通过后才能创建账号"
+    assert points[0]["rule_refs"] == []
 
 
 def test_inferred_template_positive_point_needs_review():
@@ -382,3 +381,60 @@ def test_b2_coverage_hint_injected_into_prompt(monkeypatch):
     assert "覆盖规划缺口" in captured["user"], "缺口清单应注入生成提示"
     assert "审批通过后才能创建账号" in captured["user"]
     assert stats["coverage_plan"]["gap_count"] == 1
+
+
+def test_negative_expectations_are_not_positive_substring_hits():
+    for text in ("不允许修改组织编码", "校验未通过", "修改不成功"):
+        row = {"title": "修改组织编码", "expected_behavior": text, "review_status": "draft"}
+        requirement_rules._apply_conflict_boundary([row], [])
+        assert row["review_status"] == "needs_review", text
+
+
+def test_same_title_opposite_result_is_not_silently_merged(monkeypatch):
+    db = _session()
+    requirement = _seed(db)
+    title = "重复提交申请的审核结果"
+    def fake(*args, **kwargs):
+        return SimpleNamespace(points=[
+            SimpleNamespace(title=title, priority="P1", category="state", reasoning_type="explicit",
+                            description="相同条件", expected_behavior=text)
+            for text in ("允许提交第二次申请", "禁止提交第二次申请")
+        ]), False
+
+    monkeypatch.setattr(requirement_rules, "call_structured", fake)
+    regenerate_for_requirement(db, requirement.id)
+    point = db.query(TestPoint).filter_by(title=title).one()
+    assert point.review_status == "needs_review"
+    assert "禁止提交第二次申请" in point.review_reason
+
+
+def test_model_claims_require_a_unique_consistent_rule(monkeypatch):
+    import json
+    db = _session()
+    requirement = _seed(db)
+    rules = [SimpleNamespace(id=1, name="退款额度上限", description="退款金额不超过100元",
+        is_explicit=True, needs_confirmation=False, project_id=requirement.project_id,
+        requirement_id=requirement.id, analysis_revision=1)]
+    samples = [
+        ("未知额度校验","退款金额不超过100元","R99"),
+        ("退款额度上限正例","退款金额不超过100元","R01"),
+        ("退款额度上限错值","退款金额不超过1000元","R01"),
+        ("退款额度上限错边界","退款金额小于100元","R01"),
+        ("退款额度上限空话","操作符合预期","R01"),
+    ]
+    _mock_llm(monkeypatch,json.dumps({"points":[{"title":title,"expected_behavior":expected,
+         "reasoning_type":"explicit","category":"boundary","priority":"P0",
+         "rule_keys":[alias],"rule_quotes":{alias:"退款金额不超过100元"}} for title,expected,alias in samples]},ensure_ascii=False))
+    rows, status=_llm_points(requirement,rules,verified_evidence={1:[{
+        "evidence_id": 1,"quote":"退款金额不超过100元","section":"目标"}]})
+    assert status["status"] == "ok"
+    assert [r["review_status"] for r in rows] == ["needs_review","draft","needs_review","needs_review","needs_review"]
+    assert [r["reasoning_type"]=="explicit" for r in rows] == [False,True,False,False,False]
+
+
+def test_pending_or_invalid_links_never_resolve_rule_gap():
+    from app.testpoint.coverage_plan import covered_dimensions_of_rule
+    row = {"category":"boundary", "rule_refs":[{"rule_id":1}], "review_status":"needs_review"}
+    assert covered_dimensions_of_rule([row],1) == set()
+    assert covered_dimensions_of_rule([{**row,"review_status":"approved"}],1) == {"boundary"}
+    assert covered_dimensions_of_rule([{**row,"review_status":"draft","rule_refs":[{"rule_id":True}]}],1) == set()

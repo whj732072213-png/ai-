@@ -6,12 +6,17 @@ from sqlalchemy.pool import StaticPool
 import app.models  # noqa: F401
 from app.core.db import Base, get_db
 from app.main import app
+from app.models import Project
 
 
 def _client():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+    # 上传用例显式传 project_id=1；给该前置条件真实实体，保留全部响应断言。
+    with session_factory() as session:
+        session.add(Project(id=1, name="上传测试项目"))
+        session.commit()
 
     def override():
         session = session_factory()

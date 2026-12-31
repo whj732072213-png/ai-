@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>引擎兜底基准页</title>
+<style>
+  body { font-family: sans-serif; padding: 24px; }
+  #cover { position: fixed; top: 0; left: 0; width: 320px; height: 90px; z-index: 10; background: transparent; }
+  #list { border: 1px solid #ccc; width: 220px; }
+  .v-list-item { padding: 6px 10px; cursor: pointer; }
+  .v-list-item:hover { background: #eef; }
+</style>
+<h1>引擎兜底基准页</h1>
+
+<p>自定义下拉（非原生 select：readonly 输入 + 点击展开的 .v-list-item）</p>
+<input id="custom" readonly value="" placeholder="Select..." onclick="toggleList()" style="width: 220px; padding: 6px">
+<div id="list" style="display: none">
+  <div class="v-list-item" onclick="pick('Alpha')">Alpha</div>
+  <div class="v-list-item" onclick="pick('Beta')">Beta</div>
+  <div class="v-list-item" onclick="pick('Gamma')">Gamma</div>
+</div>
+
+<p style="margin-top: 24px">被透明遮罩覆盖的按钮（点击事件被拦截 → 键盘兜底）</p>
+<div style="margin-top: 60px">
+  <button id="covered-btn" onclick="log('covered clicked')">保存</button>
+</div>
+<div id="cover"></div>
+<p style="margin-top: 24px">只读输入框（flatpickr 风格：键盘输入 + 回车提交）</p>
+<input id="ro-date" readonly value="" onkeydown="roType(event)" style="width: 220px; padding: 6px">
+<div id="log" aria-label="操作日志"></div>
+
+<script>
+  let roBuf = "";
+  function roType(event) {
+    if (event.key === "Enter") {
+      event.target.value = roBuf;
+      log("date set " + roBuf);
+      roBuf = "";
+    } else if (event.key.length === 1) {
+      roBuf += event.key;
+    }
+  }
+  function log(text) {
+    document.querySelector("#log").textContent += text + "\n";
+  }
+  function toggleList() {
+    const list = document.querySelector("#list");
+    list.style.display = list.style.display === "none" ? "block" : "none";
+  }
+  function pick(value) {
+    document.querySelector("#custom").value = value;
+    toggleList();
+    log("picked " + value);
+  }
+</script>
+</html>

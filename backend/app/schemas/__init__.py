@@ -54,6 +54,10 @@ class RequirementPoint(BaseModel):
     expected_behavior: str = ""
     reasoning_type: Literal["explicit", "inferred", "unknown"] = "inferred"
 
+    # Request-local aliases, never database ids. Verify exact quotes server-side.
+    rule_keys: list[str] = Field(default_factory=list)
+    rule_quotes: dict[str, str] = Field(default_factory=dict)
+
 
 class RequirementPointList(BaseModel):
     points: list[RequirementPoint] = Field(default_factory=list)

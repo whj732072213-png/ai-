@@ -12,6 +12,9 @@ MAX_BUSINESS_CODE_POINTS = 10
 
 def _sample(schema: dict):
     schema = schema or {}
+    for key in ("example", "default"):
+        if key in schema:
+            return deepcopy(schema[key])
     enum = schema.get("enum")
     if enum:
         return enum[0]
@@ -32,7 +35,8 @@ def _sample(schema: dict):
     if schema_type == "array":
         return [_sample(schema.get("items") or {})]
     if schema_type == "object":
-        return {name: _sample(prop) for name, prop in (schema.get("properties") or {}).items()}
+        return {name: _sample(prop) for name, prop in (schema.get("properties") or {}).items()
+                if name in (schema.get("required") or []) and not prop.get("readOnly")}
     length = schema.get("minLength") or 3
     return "a" * max(int(length), 3)
 
@@ -174,6 +178,8 @@ def _collect_body_fields(schema: dict, prefix: str = "", depth: int = 0) -> list
     required = set(schema.get("required") or [])
     for name, prop in (schema.get("properties") or {}).items():
         prop = prop or {}
+        if prop.get("readOnly"):
+            continue
         full = f"{prefix}.{name}" if prefix else name
         fields.append({"loc": "body", "name": full, "schema": prop, "required": name in required})
         if prop.get("properties"):
@@ -216,9 +222,11 @@ def build_base_request(api: ApiSpec) -> dict:
                 "schema": meta.get("schema") or {},
                 "style": (styles.get(key) or {}).get("style"),
             }
-        elif location == "query":
+        elif location == "query" and (meta.get("required") or any(
+            key in (meta.get("schema") or {}) for key in ("example", "default", "enum", "format")
+        )):
             query[name] = value
-        elif location == "header":
+        elif location == "header" and meta.get("required"):
             headers[name] = str(value)
 
     body_schema = (api.request_body_schema or {}).get("schema") or {}
@@ -226,7 +234,7 @@ def build_base_request(api: ApiSpec) -> dict:
     if body_schema:
         required = set(body_schema.get("required") or [])
         properties = body_schema.get("properties") or {}
-        body = {name: _sample(prop) for name, prop in properties.items() if name in required}
+        body = {name: _sample(prop) for name, prop in properties.items() if name in required and not prop.get("readOnly")}
         content_type = (api.request_body_schema or {}).get("content_type") or "application/json"
         headers.setdefault("Content-Type", content_type)
 

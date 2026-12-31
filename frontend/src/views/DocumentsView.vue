@@ -1,133 +1,133 @@
 <template>
-  <div class="page">
-    <div class="toolbar">
-      <el-select v-model="projectId" placeholder="选择项目" style="width: 240px">
+  <div v-if="invalidSource" class="page">
+    <el-alert title="项目或来源编号不完整或超出范围，已暂停加载文档。" type="warning" show-icon :closable="false">
+      <a :href="router.resolve({path:route.path, query:{project_id:'0'}}).href">清除无效来源，查看全部项目</a>
+    </el-alert>
+  </div>
+  <div v-else class="page asset-review-page documents-page">
+    <DesignFlow stage="documents" :scope="designScope" :advice="documentAdvice" :disabled="uploading || !!matchedHistory || !listReady || !scopedIds(route.query.design_points) || (!!focusId && !sourceDocument)"
+      :context="sourceDocument?.name || projects.find(item => item.id===projectId)?.name">
+      <template v-if="matchedHistory" #note>
+        <div class="asset-blocked" role="status">
+          {{ matchedHistory.message }}
+          <el-button type="primary" link @click="viewMatch">查看第 {{ matchedHistory.version }} 版原文</el-button>
+        </div>
+      </template>
+      <el-button v-if="sourceDocument?.project_id && !sourceDocument.api_design" type="primary"
+        @click="goRequirements(sourceDocument)">{{ matchedHistory ? '核对当前第 '+sourceDocument.version+' 版' : sourceDocument.requirement_count ? '继续核对需求' : '去需求分析' }}</el-button>
+      <el-button v-else-if="sourceDocument?.api_design?.points" type="primary"
+        @click="apiList(sourceDocument,'points')">查看接口测试点</el-button>
+    </DesignFlow>
+    <div class="toolbar asset-filters document-filters">
+      <!-- 方案 60 §10：全部项目视图（显式 ?project_id=0/all）；无 query 仍默认第一个项目 -->
+      <el-select class="scope-select" v-model="projectId" :disabled="uploading || addingProject" aria-label="文档所属项目" placeholder="选择项目" style="width: 240px">
+        <el-option label="全部项目" :value="0" />
+        <el-option label="未归属" :value="PROJECT_UNASSIGNED" />
         <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
+      <el-button v-if="!addingProject && listReady && !focusId" link type="primary"
+        :disabled="uploading" @click="offerProject">新建项目</el-button>
+      <div v-if="addingProject" class="add-owner" role="group" aria-label="新建文档所属项目">
+        <el-input ref="nameBox" :disabled="creating" v-model="newName" maxlength="120"
+          placeholder="新项目名称" aria-label="新项目名称" @keydown.enter.prevent="createOwner" @keydown.esc.stop="closeProject" />
+        <el-button :disabled="!newName.trim()" type="primary" :loading="creating" @click="createOwner()">创建并选用</el-button>
+        <el-button :disabled="creating" @click="closeProject">取消新建</el-button>
+        <span v-if="createIssue" role="alert" class="asset-blocked">{{createIssue}}</span>
+      </div>
       <el-select v-model="docTypeHint" style="width: 200px">
         <el-option label="自动识别" value="auto" />
         <el-option label="接口文档(Markdown/Word)" value="api" />
       </el-select>
-      <el-upload
-        :show-file-list="false"
-        :http-request="handleUpload"
-        accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql,.html,.htm,.zip"
+      <!-- ?upload=1：聚焦/高亮上传入口（浏览器限制下不保证自动弹原生文件框）；全部项目视图上传禁用 -->
+      <span
+        ref="uploadAnchor"
+        class="upload-anchor"
+        :class="{ 'upload-highlight': uploadFocus }"
       >
-        <el-button type="primary" :loading="uploading" :disabled="!projectId" :title="projectId ? '上传文档' : '请先在「项目管理」创建/选择项目'">上传文档</el-button>
-      </el-upload>
+        <el-upload
+          :show-file-list="false"
+          :http-request="handleUpload"
+          accept=".md,.markdown,.txt,.pdf,.docx,.doc,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.yaml,.yml,.json,.sql,.html,.htm,.zip"
+        >
+          <el-button :type="sourceDocument ? 'default':'primary'" :loading="uploading" :disabled="!canUpload || addingProject" :title="uploadTitle">上传文档</el-button>
+        </el-upload>
+      </span>
+      <span v-if="isAllProjects" class="muted" style="font-size: 12px">当前为「全部项目」视图：上传文档前请先选择具体项目</span>
+      <span v-else-if="projectId === PROJECT_UNASSIGNED" class="muted" style="font-size: 12px">当前为「未归属」视图：上传文档前请先选择具体项目</span>
+      <span v-else-if="uploadFocus && canUpload" class="muted" style="font-size: 12px">文档将保存到「{{projectNameOf(projectId,projects)}}」，上传前可切换或新建项目。</span>
+      <span v-else-if="uploadFocus && projectId === null" class="muted" style="font-size: 12px">
+        可在这里新建项目，再上传文档。
+      </span>
       <el-button @click="loadDocuments">刷新</el-button>
-      <span class="muted">支持 Markdown/TXT/PDF/DOCX/DOC/图片(PNG/JPG)/XLSX/OpenAPI/SQL/HTML/ZIP 原型包；（图片需视觉模型）</span>
+      <details class="formats"><summary>支持的格式</summary>
+        Markdown、TXT、PDF、Word、Excel、图片（需视觉模型）、OpenAPI、SQL、HTML 和 ZIP 原型包。
+        接口说明写在 Markdown 或 Word 中时，可选择「接口文档」。
+      </details>
     </div>
 
-    <el-table :data="documents" v-loading="loading" size="small">
-      <el-table-column prop="id" label="ID" width="60" />
-      <el-table-column prop="name" label="文档名称" min-width="180" show-overflow-tooltip />
-      <el-table-column label="类型" width="160" show-overflow-tooltip>
-        <template #default="{ row }">{{ docTypeLabel(row.doc_type) }}</template>
+    <div v-if="!loadError && !loading && documents.length" class="document-caption">
+      <span>{{ documents.length }} 份文档 · 点文件名查看版本</span>
+      <span>普通文档先分析需求，接口文档先生成测试点。</span>
+    </div>
+    <el-alert v-if="loadError" :title="loadError" :closable="false" type="warning" show-icon>
+      <el-button plain @click="retryLoad">重试</el-button>
+    </el-alert>
+    <el-table v-else class="asset-table" :data="documents" row-key="id" v-loading="loading" size="small">
+      <el-table-column v-if="!narrow" label="文档名称" min-width="214">
+        <template #default="{row}">
+          <button type="button" class="asset-name" :data-doc="row.id" @click="openVersions(row)">{{row.name}}</button>
+          <div class="asset-identity">编号 {{row.id}} · v{{row.version}} · {{formatSize(row.size_bytes)}}
+            <span v-if="isAllProjects">{{row.project_name || projectNameOf(row.project_id,projects)}}</span>
+          </div>
+        </template>
       </el-table-column>
-      <el-table-column prop="version" label="版本" width="70" />
-      <el-table-column label="大小" width="90">
-        <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
+      <el-table-column v-if="!narrow" label="类型" width="130">
+        <template #default="{row}">{{docTypeLabel(row.doc_type)}}</template>
       </el-table-column>
-      <el-table-column label="上传时间" width="170">
-          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-        </el-table-column>
-      <el-table-column label="操作" width="330" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openVersions(row)">版本</el-button>
-          <el-popover
-            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
-            :ref="setPointPopover"
-            placement="left"
-            width="280"
-            trigger="click"
-            @show="resetPointParams"
-          >
-            <template #reference>
-              <!-- A2：同文档另一类生成任务运行时禁用并提示互斥 -->
-              <el-button
-                link
-                type="primary"
-                :loading="genJobsByDoc.get(row.id)?.kind === 'points'"
-                :disabled="genJobBlockedFor(row.id, 'points')"
-                :title="genJobBlockedFor(row.id, 'points') ? '已有生成任务进行中' : '生成测试点'"
-              >
-                生成测试点
-              </el-button>
-            </template>
-            <div class="gen-params">
-              <div class="gen-params-title">接口测试点生成参数</div>
-              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
-              <div class="gen-params-label">接口前缀</div>
-              <el-input v-model="genPointPrefix" placeholder="如 /sys；留空 = 不限制" clearable size="small" />
-              <div class="gen-params-label">HTTP 方法</div>
-              <el-select v-model="genPointMethod" placeholder="全部方法" clearable size="small" style="width: 100%">
-                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
-              </el-select>
-              <div class="gen-params-label">生成条数上限</div>
-              <el-input-number v-model="genPointLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
-              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
-              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generatePoints(row)">开始生成</el-button>
+      <el-table-column v-if="!compact" label="上传时间" width="165">
+        <template #default="{row}">{{formatDateTime(row.created_at)}}</template>
+      </el-table-column>
+      <el-table-column :key="narrow?'mobile':'actions'" :label="narrow?'文档与下一步':'测试设计'" :width="narrow?undefined:compact?336:402">
+        <template #default="{row}">
+          <div v-if="narrow" class="asset-summary">
+            <button type="button" class="asset-name" :data-doc="row.id" @click="openVersions(row)">{{row.name}}</button>
+            <div class="asset-identity">编号 {{row.id}} · v{{row.version}} · {{docTypeLabel(row.doc_type)}} · {{formatSize(row.size_bytes)}}</div>
+            <span v-if="isAllProjects" class="muted">{{row.project_name || projectNameOf(row.project_id,projects)}}</span>
+          </div>
+          <div class="document-design" :class="{featured:focusId===String(row.id)}">
+            <div v-if="row.api_design" class="doc-progress">
+              <span>{{row.api_design.specs}} 个接口</span>
+              <el-button v-if="row.api_design.points" type="primary" link @click="apiList(row,'points')">测试点 {{row.api_design.points}}</el-button>
+              <span v-else>还没有测试点</span>
+              <el-button v-if="row.api_design.cases" type="primary" link @click="apiList(row,'cases')">用例 {{row.api_design.cases}}</el-button>
+              <span v-else-if="row.api_design.available">待生成用例</span>
+              <span v-else-if="row.api_design.points">先核对测试点状态</span>
             </div>
-          </el-popover>
-          <el-popover
-            v-if="['openapi', 'api_markdown'].includes(row.doc_type)"
-            :ref="setCasePopover"
-            placement="left"
-            width="280"
-            trigger="click"
-            @show="resetCaseParams"
-          >
-            <template #reference>
-              <!-- A2：同文档另一类生成任务运行时禁用并提示互斥 -->
-              <el-button
-                link
-                type="primary"
-                :loading="genJobsByDoc.get(row.id)?.kind === 'cases'"
-                :disabled="genJobBlockedFor(row.id, 'cases')"
-                :title="genJobBlockedFor(row.id, 'cases') ? '已有生成任务进行中' : '生成用例'"
-              >
-                生成用例
+            <span v-else class="doc-progress">{{row.requirement_count ? row.requirement_count+' 条需求' : '还没有需求'}}</span>
+            <div class="asset-actions">
+              <template v-if="row.api_design">
+                <el-button v-if="row.api_design.specs && !row.api_design.available" type="primary" link
+                  :loading="genJobsByDoc.has(row.id)" @click="planGeneration(row,'points')">生成测试点</el-button>
+                <el-button v-else-if="row.api_design.available && !row.api_design.cases" type="primary" link
+                  :loading="genJobsByDoc.has(row.id)" @click="planGeneration(row,'cases')">生成用例</el-button>
+                <el-button v-else-if="!row.api_design.specs" type="primary" link @click="openVersions(row)">检查解析</el-button>
+              </template>
+              <el-button v-else-if="row.project_id" type="primary" link @click="goRequirements(row)">
+                {{row.requirement_count?'查看需求':'去分析'}}
               </el-button>
-            </template>
-            <div class="gen-params">
-              <div class="gen-params-title">接口用例生成参数</div>
-              <div class="muted">默认：不限制前缀、全部方法、上限 50</div>
-              <div class="gen-params-label">接口前缀</div>
-              <el-input v-model="genCasePrefix" placeholder="如 /sys；留空 = 不限制" clearable size="small" />
-              <div class="gen-params-label">HTTP 方法</div>
-              <el-select v-model="genCaseMethod" placeholder="全部方法" clearable size="small" style="width: 100%">
-                <el-option v-for="m in ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']" :key="m" :label="m" :value="m" />
-              </el-select>
-              <div class="gen-params-label">生成条数上限</div>
-              <el-input-number v-model="genCaseLimit" :min="0" :max="5000" controls-position="right" size="small" style="width: 100%" />
-              <div class="muted" style="margin-top: 6px">上限 0 表示不限制</div>
-              <el-button type="primary" size="small" style="width: 100%; margin-top: 8px" @click="generateCases(row)">开始生成</el-button>
+              <el-button v-else type="primary" link @click="openVersions(row)">查看版本</el-button>
+              <DesignActions :label="row.name" allow-delete @remove="remove(row)">
+                <el-dropdown-item @click="openVersions(row)">版本历史</el-dropdown-item>
+                <el-dropdown-item v-if="row.api_design?.available" :disabled="genJobsByDoc.has(row.id)"
+                  @click="planGeneration(row,'points')">重新生成测试点</el-dropdown-item>
+                <el-dropdown-item v-if="row.api_design?.available && row.api_design.cases" :disabled="genJobsByDoc.has(row.id)"
+                  @click="planGeneration(row,'cases')">生成接口用例</el-dropdown-item>
+                <el-dropdown-item v-if="row.api_design && row.requirement_count && row.project_id" @click="goRequirements(row)">查看需求</el-dropdown-item>
+                <el-dropdown-item v-if="row.requirement_count" :disabled="!!ambJob" @click="ambiguityReview(row)">一致性分析</el-dropdown-item>
+                <el-dropdown-item v-if="reparsable(row)" :disabled="reparseDocId!==null" @click="reparse(row)">重新解析</el-dropdown-item>
+              </DesignActions>
             </div>
-          </el-popover>
-          <!-- A1：按钮文案统一「一致性分析」；A3：requirement_count=0 置灰并提示先做需求分析 -->
-          <el-button
-            link
-            type="warning"
-            :loading="ambJob?.docId === row.id"
-            :disabled="(!!ambJob && ambJob.docId !== row.id) || row.requirement_count === 0"
-            :title="row.requirement_count === 0 ? '请先进行需求分析' : ''"
-            @click="ambiguityReview(row)"
-          >
-            一致性分析
-          </el-button>
-          <el-button
-            v-if="reparsable(row)"
-            link
-            type="primary"
-            :loading="reparseDocId === row.id"
-            :disabled="reparseDocId !== null && reparseDocId !== row.id"
-            title="重新解析会生成一个新版本（旧版本保留）"
-            @click="reparse(row)"
-          >
-            重新解析
-          </el-button>
-          <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </div>
           <div v-if="ambJob && ambJob.docId === row.id" style="margin-top: 4px">
             <el-progress :percentage="ambJob.progress" :stroke-width="6" />
             <div class="muted">
@@ -136,6 +136,10 @@
               已用时 {{ formatMs(ambJob.elapsedMs) }} · 预计剩余 {{ formatMs(ambJob.etaMs) }}
               <el-button link type="warning" size="small" @click="cancelAmbJob">取消</el-button>
             </div>
+          </div>
+          <div v-if="lastDraft?.id===row.id" class="draft-result" role="status">
+            {{ lastDraft?.text }}
+            <div v-if="lastDraft?.warning" class="asset-blocked">{{ lastDraft?.warning }}</div>
           </div>
           <!-- A2：按文档展示其生成任务进度（同文档测试点/用例互斥，最多一个任务） -->
           <div v-if="genJobsByDoc.get(row.id)" style="margin-top: 4px">
@@ -149,7 +153,7 @@
                 {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }}
               </template>
               <template v-else>
-                {{ genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成" }}：{{
+                {{ genJobsByDoc.get(row.id)?.stageLabel || (genJobsByDoc.get(row.id)?.kind === "points" ? "测试点生成" : "用例生成") }}：{{
                   genJobsByDoc.get(row.id)?.done ?? 0
                 }}/{{ genJobsByDoc.get(row.id)?.total ?? 0 }} · 已用时
                 {{ formatMs(genJobsByDoc.get(row.id)?.elapsedMs ?? null) }} · 预计剩余
@@ -161,16 +165,43 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty
-          :description="projectId ? '暂无文档，先上传 PRD 或接口文档' : '还没有项目：请先到「项目管理」创建项目'"
-          :image-size="70"
-        >
-          <el-button v-if="!projectId" size="small" type="primary" @click="router.push('/projects')">去创建项目</el-button>
+        <span v-if="loading">正在加载文档…</span>
+        <el-empty v-else :description="emptyDescription" :image-size="70">
+          <el-button v-if="projects.length === 0" size="small" type="primary" @click="router.push('/projects')">去创建项目</el-button>
         </el-empty>
       </template>
     </el-table>
 
-    <el-drawer v-model="drawerVisible" :title="`版本历史 · ${currentDoc?.name || ''}`" size="50%">
+    <el-dialog v-model="generateVisible" :title="generationKind==='points'?'生成接口测试点':'生成接口用例'"
+      width="min(92vw,500px)" class="document-generate" :close-on-click-modal="false" :show-close="!submitting"
+      :close-on-press-escape="!submitting">
+      <div v-if="generationDoc" class="gen-params">
+        <strong>{{generationDoc.name}} · v{{generationDoc.version}}</strong>
+        <span>仅处理这份文档。保留已审核、已锁定和手工修改的内容。生成后可以逐条检查，不会发起接口请求。</span>
+        <label>接口前缀<el-input v-model="prefix" placeholder="例如 /orders，留空包含全部路径" clearable /></label>
+        <label>请求方法<el-select v-model="method" placeholder="全部方法" clearable>
+          <el-option v-for="m in ['GET','POST','PUT','DELETE','PATCH','HEAD','OPTIONS']" :key="m" :label="m" :value="m" />
+        </el-select></label>
+        <label>本次处理上限<el-input-number v-model="limit" :min="0" :max="5000" :precision="0" controls-position="right" /></label>
+        <span class="muted">先按接口数量限制{{generationKind==='cases'?'，再按可用测试点数量限制':''}}。填 0 表示不限制。</span>
+        <el-checkbox v-if="canCombine" v-model="includeCases">同时起草本次新增测试点的接口用例</el-checkbox>
+        <span class="muted" v-if="canCombine && includeCases">只起草，不会自动通过或执行。要先核对测试点，可取消勾选。</span>
+        <el-checkbox v-if="generationKind==='points'" v-model="fuzz">增加接口边界样本（草稿会更多）</el-checkbox>
+        <span class="muted" v-if="generationKind==='points' && !canCombine">
+          不勾选时保留同版已有的边界样本和模型补充点。契约变更后，旧点及用例可能失效或需要核对冲突。
+        </span>
+        <el-checkbox v-model="useModel">使用已配置的模型补充设计</el-checkbox>
+        <span class="muted">{{ useModel?'将发送接口说明给已配置的模型。不可用时会保留规则结果。':'仅使用本机规则，不发送接口资料给模型。' }}</span>
+      </div>
+      <template #footer>
+        <el-button :disabled="submitting" @click="generateVisible=false">取消</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="limit==null" @click="startGeneration">开始生成</el-button>
+      </template>
+    </el-dialog>
+    <el-drawer v-model="drawerVisible" :title="`版本历史 · ${currentDoc?.name || ''}`" size="min(100vw, max(720px, 55vw))" class="review-drawer doc-versions">
+      <el-alert v-if="versionError" :title="versionError" :closable="false" type="warning">
+        <el-button @click="retryVersion" link type="primary">重试读取</el-button>
+      </el-alert>
       <el-table :data="versions" size="small" v-loading="versionsLoading">
         <el-table-column label="版本" width="110">
           <template #default="{ row }">
@@ -178,17 +209,19 @@
             <el-tag v-if="currentDoc && Number(row.version) === currentDoc.version" size="small" type="success" style="margin-left: 4px">当前</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="content_hash" label="内容指纹" min-width="220" show-overflow-tooltip />
-        <el-table-column label="时间" width="180">
+        <el-table-column v-if="!narrow" prop="content_hash" label="内容指纹" min-width="220" show-overflow-tooltip />
+        <el-table-column label="时间" min-width="100">
           <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="70">
           <template #default="{ row }">
             <el-button link type="primary" @click="selectVersion(row)">查看</el-button>
           </template>
         </el-table-column>
       </el-table>
+      <el-skeleton v-if="versionReading" :rows="3" animated aria-label="正在读取版本" />
       <div v-if="selected" style="margin-top: 16px">
+        <h3>正在查看第 {{ selectedVersion }} 版</h3>
         <h4>诊断报告</h4>
         <pre class="json">{{ JSON.stringify(selected.diagnosis || {}, null, 2) }}</pre>
         <h4>解析结果</h4>
@@ -201,8 +234,16 @@
 </template>
 
 <script setup lang="ts">
+import { confirmDesignDeletion } from "@/utils/reviewBatch";
+import "@/styles/asset-review.css";
+import { useNarrowLayout } from "@/composables/useNarrowLayout";
+import DesignActions from "@/components/DesignActions.vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import DesignFlow from "@/components/DesignFlow.vue";
+import { designPath, invalidDesignQuery, retainedCaseType, scopedIds } from "@/utils/designFlow";
+import { analysisConfigured, localDocument } from "@/utils/documentDraft";
+import { openConfirmedUpload } from "@/utils/uploadAnalysis";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -210,7 +251,9 @@ import {
   documentStats,
   generateApiCases,
   generateApiPoints,
+  getDocument,
   getDocumentVersion,
+  listAllDocuments,
   listDocumentVersions,
   listProjectDocuments,
   reparseDocument,
@@ -218,10 +261,11 @@ import {
   uploadDocument,
   type DocumentItem,
 } from "@/api/documents";
-import { listProjects, type Project } from "@/api/projects";
+import { createProject, listProjects, type Project } from "@/api/projects";
 import { cancelJob, getJob, listJobs, retryJob, type Job } from "@/api/jobs";
 import { formatDateTime } from "@/utils/datetime";
 import { docTypeLabel } from "@/utils/labels";
+import { patchQuery, projectNameOf, queryEquals, PROJECT_UNASSIGNED } from "@/utils/projectScope";
 
 const route = useRoute();
 const router = useRouter();
@@ -229,23 +273,115 @@ const projects = ref<Project[]>([]);
 const projectId = ref<number | null>(null);
 const docTypeHint = ref("auto");
 const DEFAULT_GEN_LIMIT = 50;
-const genPointPrefix = ref("");
-const genPointMethod = ref("");
-const genPointLimit = ref<number>(DEFAULT_GEN_LIMIT);
-const genCasePrefix = ref("");
-const genCaseMethod = ref("");
-const genCaseLimit = ref<number>(DEFAULT_GEN_LIMIT);
-
-function resetPointParams() {
-  genPointPrefix.value = "";
-  genPointMethod.value = "";
-  genPointLimit.value = DEFAULT_GEN_LIMIT;
+const narrow = useNarrowLayout(980);
+const compact = useNarrowLayout(1220);
+const focusId = computed(()=>{
+  const raw=route.query.design_doc ?? route.query.design_api;
+  return typeof raw==="string" ? raw : "";
+});
+const sourceDocument = computed(()=>documents.value.find(d=>String(d.id)===focusId.value));
+function matchMessage(version:number, current:number) {
+  return "本次上传匹配第 "+version+" 版，当前生效的是第 "+current+" 版。未回滚，也未开始分析。";
 }
+const matchedHistory = computed(()=>{
+  const row = sourceDocument.value;
+  const raw = route.query.matched_version;
+  const version = typeof raw==="string" ? Number(raw) : 0;
+  if (row && Number.isSafeInteger(version) && version>0 && version<row.version) {
+    return { row, version, message:matchMessage(version, row.version) };
+  }
+});
+async function viewMatch() {
+  const match = matchedHistory.value;
+  if (!match) return;
+  await openVersions(match.row);
+  if (drawerVisible.value && match === matchedHistory.value && currentDoc.value?.id===match.row.id && !versionError.value) {
+    await selectVersion({version:match.version});
+  }
+}
+const designScope = computed(()=>{
+  const row=sourceDocument.value;
+  return {
+    project:row?.project_id ?? projectId.value,
+    document:row?.api_design ? undefined : row?.id,
+    apiDocument:row?.api_design ? row.id : undefined,
+    requirements:!row?.api_design ? scopedIds(route.query.design_req) || [] : [],
+    points:scopedIds(route.query.design_points) || [],
+    caseType:retainedCaseType(route.query.design_type),
+  };
+});
+const documentAdvice = computed(()=>{
+  if (uploading.value) return "正在上传和解析，请保留当前项目";
+  if (matchedHistory.value) return "这份文件是历史版本，请先核对原文";
+  if (loadError.value) return "读取失败，刷新后再继续";
+  if (!listReady.value) return "正在读取项目";
+  if (!canUpload.value) return "选择一个具体项目后上传，或从已有文档继续";
+  if (focusId.value && !sourceDocument.value && !loading.value) return "当前项目未找到来源文档，请重新选择";
+  if (sourceDocument.value?.api_design) return "从文档行选择接口范围，起草或复核测试点";
+  if (sourceDocument.value) return "已定位到来源文档，可继续处理这份文档";
+  return documents.value.length ? "上传新文档，或在下方选择一份已有文档继续" : "上传一份需求文档，确认后开始分析";
+});
+const loadError=ref("");
+const listReady=ref(false);
+const invalidSource = computed(()=> {
+  const parsed = parseProjectQuery(route.query);
+  return invalidDesignQuery(route.query) || parsed.invalid || (listReady.value && !!parsed.value &&
+    parsed.value>0 && !projects.value.some(row=>row.id===parsed.value));
+});
+const generateVisible=ref(false);
+const generationKind=ref<"points"|"cases">("points");
+const generationDoc=ref<DocumentItem>();
+const submitting=ref(false);
+const prefix=ref("");
+const method=ref("");
+const limit=ref(DEFAULT_GEN_LIMIT);
+const useModel=ref(false);
+const canCombine=computed(()=>generationKind.value==="points" && !!generationDoc.value?.project_id
+  && generationDoc.value?.api_design?.points===0 && !!generationDoc.value?.api_design?.specs);
+const includeCases=ref(false);
+const lastDraft=ref<{id:number; text:string; warning?:string}>();
+const fuzz=ref(false);
 
-function resetCaseParams() {
-  genCasePrefix.value = "";
-  genCaseMethod.value = "";
-  genCaseLimit.value = DEFAULT_GEN_LIMIT;
+async function goRequirements(row:DocumentItem) {
+  if (!row.project_id) return;
+  const match = matchedHistory.value;
+  if (match?.row.id === row.id) {
+    const origin = route.fullPath;
+    try {
+      await ElMessageBox.confirm(match.message+" 继续后将查看当前第 "+row.version+" 版的需求。",
+        "确认使用当前版本", {type:"warning",confirmButtonText:"继续使用第 "+row.version+" 版",cancelButtonText:"取消"});
+      const live = await getDocument(row.id);
+      if (!active || origin !== route.fullPath || projectId.value!==row.project_id) return;
+      if (live.document_id!==row.id || live.project_id!==row.project_id || live.version!==row.version) {
+        ElMessage.warning("生效版本或项目已变化，请再次核对原文。");
+        await loadDocuments();
+        return;
+      }
+    } catch { return; }
+  }
+  if (sourceDocument.value?.id===row.id && (designScope.value.points.length || designScope.value.caseType)) {
+    void router.push(designPath("requirements",designScope.value)!);
+    return;
+  }
+  const retained=sourceDocument.value?.id===row.id && designScope.value.requirements.length;
+  router.push({path:"/requirements",query:{project_id:String(row.project_id),document_id:String(row.id),review_status:"all",
+    ...(retained ? {design_req:designScope.value.requirements.join(",")} : {})}});
+}
+function apiList(row:DocumentItem, kind:"points"|"cases") {
+  if (sourceDocument.value?.id===row.id && designScope.value.points.length) {
+    void router.push(designPath(kind==="points" ? "testpoints" : "testcases",designScope.value)!);
+    return;
+  }
+  const query={project_id:String(row.project_id ?? 0),api_document_id:String(row.id)};
+  router.push(kind==="points" ? {path:"/testpoints",query:{...query,review_status:"all"}}
+    : {path:"/testcases",query:{...query,case_type:"api",status:"all"}});
+}
+async function focusSource() {
+  if (!focusId.value || !documents.value.some(d=>String(d.id)===focusId.value)) return;
+  await nextTick();
+  const name=document.querySelector<HTMLElement>('[data-doc="'+focusId.value+'"]');
+  name?.focus({preventScroll:true});
+  name?.scrollIntoView({block:"nearest"});
 }
 const documents = ref<DocumentItem[]>([]);
 const loading = ref(false);
@@ -257,31 +393,177 @@ const reparseDocId = ref<number | null>(null);
 const selected = ref<Record<string, unknown> | null>(null);
 const currentDoc = ref<DocumentItem | null>(null);
 
+// 方案 60 §10：全部项目视图（projectId=0）与上传入口状态
+const isAllProjects = computed(() => projectId.value === 0);
+const canUpload = computed(() => projectId.value !== null && projectId.value > 0);
+const uploadTitle = computed(() => {
+  if (projectId.value === 0) return "「全部项目」视图不支持上传：请先选择具体项目";
+  if (projectId.value === PROJECT_UNASSIGNED) return "「未归属」视图不支持上传：请先选择具体项目";
+  if (projectId.value === null) return "请先新建或选择项目";
+  return "上传文档";
+});
+const emptyDescription = computed(() => {
+  if (projectId.value === PROJECT_UNASSIGNED) return "暂无未归属文档";
+  if (projects.value.length === 0) return "还没有项目：请先到「项目管理」创建项目";
+  if (isAllProjects.value) return "全部项目下暂无文档：请先选择具体项目后上传 PRD 或接口文档";
+  return "暂无文档，先上传 PRD 或接口文档";
+});
+
+const hydrated = ref(false);
+const uploadFocus = ref(false);
+const uploadAnchor = ref<HTMLElement | null>(null);
+
+/** 只 patch 本页管理的 query 参数，保留 URL 上其他参数（?upload=1 等深链不丢参）。 */
+function applyQueryPatch(patch: Record<string, string | null>) {
+  const next = patchQuery(route.query as Record<string, unknown>, patch);
+  if (queryEquals(route.query, next)) return;
+  router.replace({ query: next });
+}
+
+interface ParsedProjectQuery {
+  explicit: boolean;
+  value: number | null;
+  invalid: boolean;
+  rawAll: boolean;
+  legacy: boolean;
+}
+
+/** 解析项目 query：显式 project_id=0（或 all）→ 全部项目；旧键 projectId 兼容；无 query → 默认第一项目。 */
+function parseProjectQuery(query: Record<string, unknown>): ParsedProjectQuery {
+  const hasProjectId = query.project_id !== undefined;
+  const raw = hasProjectId ? query.project_id : query.projectId;
+  const legacy = !hasProjectId && query.projectId !== undefined;
+  if (raw === undefined || raw === null || raw === "") {
+    return { explicit: false, value: null, invalid: false, rawAll: false, legacy: false };
+  }
+  const text = Array.isArray(raw) ? String(raw[0] ?? "") : String(raw);
+  if (text === "all") return { explicit: true, value: 0, invalid: false, rawAll: true, legacy };
+  const num = Number(text);
+  if (Number.isInteger(num) && num === 0) return { explicit: true, value: 0, invalid: false, rawAll: false, legacy };
+  if (num === PROJECT_UNASSIGNED) return { explicit: true, value: num, invalid: false, rawAll: false, legacy };
+  if (Number.isInteger(num) && num > 0) return { explicit: true, value: num, invalid: false, rawAll: false, legacy };
+  return { explicit: true, value: null, invalid: true, rawAll: false, legacy };
+}
+
+/** 解析结果 + 项目列表 → 生效的 projectId：0=全部、正整数=具体项目、null=无项目；无效/已删除回退第一个项目。 */
+function resolveProjectId(parsed: ParsedProjectQuery, list: Project[]): number | null {
+  if (parsed.explicit) {
+    if (parsed.value === 0) return 0;
+    if (parsed.value === PROJECT_UNASSIGNED) return PROJECT_UNASSIGNED;
+    if (parsed.value !== null && list.some((item) => item.id === parsed.value)) return parsed.value;
+  }
+  return list[0]?.id ?? null;
+}
+
+/** projectId 变化 → URL project_id（保留其他 query；清理旧别名 projectId）。 */
+function syncProjectQuery(value: number | null) {
+  if (!hydrated.value) return;
+  applyQueryPatch({
+    project_id: value === null ? null : String(value),
+    projectId: null,
+    ...(parseProjectQuery(route.query).value!==value ? {design_doc:null,design_req:null,design_api:null,design_points:null,design_type:null,matched_version:null} : {}),
+  });
+}
+
+/** ?upload=1：聚焦/高亮上传入口（浏览器限制下不保证自动弹原生文件框，需先有具体项目）。 */
+async function focusUploadEntry() {
+  await nextTick();
+  const host = uploadAnchor.value;
+  if (!host) return;
+  host.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  const button = host.querySelector("button") as HTMLButtonElement | null;
+  if (button && !button.disabled) {
+    button.focus({ preventScroll: true });
+  }
+}
+
 async function loadProjects() {
   const page = await listProjects({ page: 1, size: 500 });
   projects.value = page.items;
-  // 跳转统一用 project_id，保留旧键 projectId 兼容
-  const fromQuery = Number(route.query.project_id || route.query.projectId || 0);
-  projectId.value = fromQuery || page.items[0]?.id || null;
+  // 只有未给项目时默认第一个项目。无效链接由 invalidSource 阻止读取。
+  projectId.value = resolveProjectId(
+    parseProjectQuery(route.query as Record<string, unknown>),
+    projects.value,
+  );
 }
 
+const addingProject=ref(false),creating=ref(false),newName=ref(""),createIssue=ref("");
+const nameBox=ref<{focus:()=>void}>();
+async function offerProject(){
+  if(uploading.value || focusId.value || creating.value || !listReady.value)return;
+  addingProject.value=true;
+  await nextTick();
+  nameBox.value?.focus();
+}
+function closeProject(){
+  if(creating.value)return;
+  addingProject.value=false;
+  newName.value=createIssue.value="";
+}
+watch(()=>route.fullPath,()=>{
+  if(creating.value)addingProject.value=false;
+  else closeProject();
+});
+async function createOwner(event?:KeyboardEvent){
+  const name=newName.value.trim(),origin=route.fullPath;
+  if(!name || event?.isComposing || uploading.value || !addingProject.value || creating.value || !listReady.value)return;
+  creating.value=true;
+  createIssue.value="";
+  try {
+    const owner=await createProject({name});
+    if(!Number.isSafeInteger(owner.id) || owner.id<=0 || owner.name!==name || owner.status!=="active")throw Error();
+    if(!active)return;
+    if(!projects.value.some(row=>row.id===owner.id))projects.value=[owner,...projects.value];
+    if(origin!==route.fullPath || !addingProject.value)return;
+    addingProject.value=false;
+    newName.value="";
+    projectId.value=owner.id;
+  } catch {
+    if(active && origin===route.fullPath)createIssue.value="未确认创建结果。名称已保留，请先核对项目列表。";
+  } finally {
+    creating.value=false;
+    if(!addingProject.value)closeProject();
+  }
+}
+let loadRequest=0;
 async function loadDocuments() {
-  if (!projectId.value) {
-    documents.value = [];
+  const ticket=++loadRequest;
+  const project=projectId.value;
+  loadError.value="";
+  if (project===null || invalidSource.value) {
+    documents.value=[];
+    loading.value=false;
     return;
   }
-  loading.value = true;
+  loading.value=true;
   try {
-    documents.value = await listProjectDocuments(projectId.value);
+    const rows=project===0 || project===PROJECT_UNASSIGNED
+      ? await listAllDocuments(project===PROJECT_UNASSIGNED ? PROJECT_UNASSIGNED : undefined)
+      : await listProjectDocuments(project);
+    if (ticket!==loadRequest || project!==projectId.value) return;
+    documents.value=rows;
+    await focusSource();
+  } catch {
+    if (ticket!==loadRequest) return;
+    loadError.value="文档列表加载失败，请重试。";
+    documents.value=[];
   } finally {
-    loading.value = false;
+    if (ticket===loadRequest) loading.value=false;
   }
+}
+
+async function retryLoad() {
+  if (!listReady.value) await initialize();
+  else await loadDocuments();
 }
 
 async function handleUpload(options: any) {
-  if (!projectId.value) {
-    ElMessage.warning("请先选择项目");
-    options.onError?.(new Error("请先选择项目"));
+  const owner=projectId.value;
+  const original=route.fullPath;
+  if (!canUpload.value || uploading.value || addingProject.value) {
+    // 全部项目视图不能上传：必须先在项目下拉选择具体项目
+    ElMessage.warning("请先选择具体项目再上传文档");
+    options.onError?.(new Error("请先选择具体项目"));
     return;
   }
   const form = new FormData();
@@ -299,11 +581,23 @@ async function handleUpload(options: any) {
     options.onError?.(error as Error);
     return;
   }
-  uploading.value = false;
+  if (!active || owner!==projectId.value || route.fullPath!==original) {
+    options.onSuccess?.(result);
+    if (active) ElMessage.info("上传已完成，文件保存在原项目。");
+    uploading.value=false;
+    return;
+  }
   await loadDocuments();
+  uploading.value = false;
+  if (!active || projectId.value!==owner) { options.onSuccess?.(result); return; }
+  // 上传完成：清除 ?upload=1 高亮，避免残留
+  if (uploadFocus.value || route.query.upload !== undefined) {
+    uploadFocus.value = false;
+    applyQueryPatch({ upload: null });
+  }
   options.onSuccess?.(result);
   try {
-    await guideAfterUpload(result);
+    if (owner===projectId.value && !loadError.value) await guideAfterUpload(result);
   } catch {
     /* 引导失败不影响已完成的上传 */
   }
@@ -311,30 +605,26 @@ async function handleUpload(options: any) {
 
 async function guideAfterUpload(result: Record<string, any>) {
   const docType = result?.doc_type;
+  const row=documents.value.find(d=>d.id===result.document_id && d.project_id===projectId.value);
+  if (!row || !row.project_id) {
+    ElMessage.info("文档已上传，刷新原项目后继续。");
+    return;
+  }
+  const matched = result.cache_hit ? result.matched_version : result.version;
+  if (result.cache_hit || row.version!==result.version) {
+    const historical = Number.isSafeInteger(matched) && matched>0 && matched<row.version;
+    applyQueryPatch({design_doc:row.api_design ? null : String(row.id), design_req:null,
+      design_api:row.api_design ? String(row.id) : null, design_points:null, design_type:null,
+      matched_version:historical ? String(matched) : null});
+    if (historical) ElMessage.warning(matchMessage(matched,row.version));
+    else if (matched===row.version) ElMessage.info("已找到相同内容，沿用当前第 "+row.version+" 版。");
+    else ElMessage.warning("无法核实匹配版本，请打开版本历史核对原文。");
+    return;
+  }
   const specs = Number(result?.specs || 0);
   if (docType === "openapi" || docType === "api_markdown") {
     if (specs > 0) {
-      let confirmed = false;
-      try {
-        await ElMessageBox.confirm(`接口文档解析完成，识别 ${specs} 个接口。是否现在生成接口测试点？`, "上传成功", {
-          type: "success",
-          confirmButtonText: "生成测试点",
-          cancelButtonText: "稍后",
-        });
-        confirmed = true;
-      } catch {
-        /* 用户取消 */
-      }
-      if (confirmed) {
-        const row = documents.value.find((item) => item.id === result.document_id);
-        if (row) {
-          try {
-            await generatePoints(row);
-          } catch {
-            /* 失败已由全局拦截器提示 */
-          }
-        }
-      }
+      planGeneration(row,"points");
     } else {
       ElMessage.success("上传成功（未解析出接口）");
     }
@@ -344,43 +634,75 @@ async function guideAfterUpload(result: Record<string, any>) {
     ElMessage.success("上传成功");
     return;
   }
-  let confirmed = false;
-  try {
-    await ElMessageBox.confirm("上传成功。是否现在进行 AI 需求分析？", "上传成功", {
-      type: "success",
-      confirmButtonText: "去分析",
-      cancelButtonText: "稍后",
-    });
-    confirmed = true;
-  } catch {
-    /* 用户取消 */
+  const project=row.project_id;
+  const configured=await analysisConfigured();
+  if (!active || projectId.value!==project || !documents.value.some(d=>d.id===row.id && d.version===row.version))return;
+  const local=localDocument(row.doc_type) && !configured;
+  const prompt=local
+    ? "可直接用正文在本机拆分需求、起草用例。只预览，不保存需求，也不会把原文发给模型。"
+    : "分析会使用已配置的模型，生成的需求需要逐条复核。";
+  if(!local && !configured){
+    ElMessage.info("文档已保存。此格式需配置模型才能分析，也可以在需求页粘贴脱敏文字起草。");
+    return;
   }
-  if (confirmed) {
-    router.push({
-      path: "/requirements",
-      query: { project_id: String(projectId.value ?? 0), document_id: String(result.document_id) },
+  try {
+    await ElMessageBox.confirm("已保存「"+row.name+"」第 "+row.version+" 版。"+prompt, "上传成功", {
+      type:"success", confirmButtonText:local?"在本机起草":"分析这份文档", cancelButtonText:"稍后",
     });
+    if (active && projectId.value===project && documents.value.some(d=>d.id===row.id && d.version===row.version)) {
+      await openConfirmedUpload(router,{project,document:row.id,version:row.version,local});
+    }
+  } catch {
+    if (active && projectId.value===project) applyQueryPatch({design_doc:String(row.id),design_req:null,design_api:null,design_points:null,design_type:null,matched_version:null});
   }
 }
 
+const versionError = ref("");
+const selectedVersion = ref<number>();
+const versionReading = ref(false);
+let versionTicket=0;
+watch(drawerVisible,visible=>{ if (!visible) versionTicket++; });
 async function openVersions(row: DocumentItem) {
+  const ticket=++versionTicket;
   currentDoc.value = row;
   selected.value = null;
+  selectedVersion.value=undefined;
   versions.value = [];
+  versionError.value="";
   drawerVisible.value = true;
   versionsLoading.value = true;
+  versionReading.value=false;
   try {
-    versions.value = await listDocumentVersions(row.id);
+    const list=await listDocumentVersions(row.id);
+    if (ticket===versionTicket) versions.value = list;
+  } catch {
+    if (ticket===versionTicket) versionError.value="没有读到版本列表，请稍后重试。";
   } finally {
-    versionsLoading.value = false;
+    if (ticket===versionTicket) versionsLoading.value = false;
   }
 }
 
 async function selectVersion(row: Record<string, unknown>) {
-  if (!currentDoc.value) {
-    return;
+  if (!currentDoc.value) return;
+  const ticket=++versionTicket;
+  selected.value = null;
+  versionError.value="";
+  selectedVersion.value = Number(row.version);
+  versionReading.value=true;
+  try {
+    const data=await getDocumentVersion(currentDoc.value.id,selectedVersion.value);
+    if (ticket===versionTicket) selected.value = data;
+  } catch {
+    if (ticket===versionTicket) versionError.value="没有读到第 "+selectedVersion.value+" 版，请重试。";
+  } finally {
+    if (ticket===versionTicket) versionReading.value=false;
   }
-  selected.value = await getDocumentVersion(currentDoc.value.id, Number(row.version));
+}
+
+function retryVersion() {
+  if (!currentDoc.value) return;
+  if (selectedVersion.value) void selectVersion({version:selectedVersion.value});
+  else void openVersions(currentDoc.value);
 }
 
 function reparsable(row: DocumentItem): boolean {
@@ -625,16 +947,6 @@ const genJobs = ref<Map<number, GenJobState>>(new Map());
 let genPollTimer: number | null = null;
 let genPollBusy = false; // 轮询轮次互斥：避免请求/弹窗期间重叠
 const genPollFailures = new Map<number, number>(); // taskId → 连续失败次数
-// 生成参数弹层：点击「开始生成」后自动关闭，方便直接看到行内进度条
-let activePointPopover: { hide: () => void } | null = null;
-let activeCasePopover: { hide: () => void } | null = null;
-const setPointPopover = (el: unknown) => {
-  activePointPopover = (el as { hide: () => void } | null) || null;
-};
-const setCasePopover = (el: unknown) => {
-  activeCasePopover = (el as { hide: () => void } | null) || null;
-};
-
 /** A2：docId → 该文档当前唯一的生成任务（同文档互斥保证最多一个） */
 const genJobsByDoc = computed(() => {
   const byDoc = new Map<number, GenJobState>();
@@ -643,12 +955,6 @@ const genJobsByDoc = computed(() => {
   }
   return byDoc;
 });
-
-/** A2：文档已有另一类生成任务运行时，该入口禁用（提示「已有生成任务进行中」） */
-function genJobBlockedFor(docId: number, kind: "points" | "cases"): boolean {
-  const job = genJobsByDoc.value.get(docId);
-  return !!job && job.kind !== kind;
-}
 
 function formatMs(ms: number | null): string {
   if (ms === null || ms === undefined || ms <= 0) return "估算中";
@@ -805,6 +1111,12 @@ async function pollOneGenTask(taskId: number) {
     await restartGenJob(taskId, kind, docId);
     return;
   }
+  if (job.status==="cancelled") {
+    await removeGenTask(taskId);
+    ElMessage.info("生成已取消，已保存的草稿仍可查看。");
+    await loadDocuments();
+    return;
+  }
   if (["succeeded", "partial_succeeded", "failed"].includes(job.status)) {
     await removeGenTask(taskId);
     const { kind, docId } = state;
@@ -831,131 +1143,96 @@ async function pollOneGenTask(taskId: number) {
  *  P0-2：llm_status=partial 时明确展示失败接口数与路径，不再只显示普通成功；
  *  规则/fuzz 资产已保留，并给出重试入口（点击重新生成，重试不重复插入已有指纹点）。 */
 async function showGenJobSummary(kind: "points" | "cases", docId: number, partial: boolean, result: Record<string, any>) {
-  const stats: any = result;
-  if (kind === "points") {
-    const llmPartial = stats.llm_status === "partial";
-    const failedApis: string[] = Array.isArray(stats.llm_errors) ? stats.llm_errors : [];
-    if (llmPartial) {
-      ElMessage.warning(
-        `测试点生成部分完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
-          stats.to_skip_protected || 0
-        }；${failedApis.length} 个接口 LLM 生成失败：${failedApis.slice(0, 3).join("；")}${
-          failedApis.length > 3 ? " 等" : ""
-        }。规则/fuzz 测试点已保留，可点击「生成测试点」重试（不会重复插入已有测试点）`
-      );
-    } else if (partial) {
-      ElMessage.warning(
-        `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${
-          stats.to_skip_protected || 0
-        }（部分失败 ${(stats.errors || []).length} 条）`
-      );
-    } else {
-      ElMessage.success(
-        `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
-      );
-    }
+  const stats = result;
+  const combined = kind==="points" && (stats.cases || stats.cases_paused);
+  const label = kind==="points" ? "测试点" : "用例";
+  const summary = label+"生成"+(partial?"部分完成":"完成")+"，新增 "+(stats.to_insert || 0)+
+    "，更新 "+(stats.to_update || 0)+"，跳过受保护 "+(stats.to_skip_protected || 0);
+  const retained = stats.retained_optional ? "。保留原有边界或模型测试点 "+stats.retained_optional+" 个" : "";
+  const effect = (type:string, stale=0, conflict=0) => stale || conflict
+    ? type+"失效 "+stale+"，需核对冲突 "+conflict : "";
+  const warnings = [
+    effect(label, stats.to_stale, stats.to_conflict),
+    effect("关联用例", stats.stale_cases, stats.conflict_cases),
+    stats.cases_paused,
+    stats.skipped_source && "来源变化，已跳过 "+stats.skipped_source+" 个测试点，请刷新后核对",
+    !stats.cases_paused && partial && !stats.skipped_source && (stats.errors || []).length &&
+      "未完成 "+stats.errors.length+" 条，请打开任务核对",
+  ].filter(Boolean);
+  if (["partial","unavailable","error"].includes(stats.llm_status)) {
+    const failures: string[] = stats.llm_errors || [];
+    const paths = failures.slice(0,3).map(message=>message.split(": ")[0]).filter(Boolean);
+    warnings.push("模型补充未完成，规则结果已保留"+(paths.length ? "。影响 "+failures.length+
+      " 个接口，"+paths.join("、")+(failures.length>3?" 等":"") : ""));
+  }
+  const text = combined ? "本次新增 "+(stats.to_insert || 0)+" 个测试点、"+(stats.cases?.to_insert || 0)+
+    " 条接口用例。草稿未执行，需人工复核。" : summary+retained;
+  lastDraft.value = {id:docId, text, warning:warnings.join("。")};
+  if (combined) return;
+  if (warnings.length || partial) ElMessage.warning([text,...warnings].join("。"));
+  else ElMessage.success(text);
+  if (kind==="points") {
     const brief: any = await documentStats(docId);
     ElMessage.info(
-      `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${
+      `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / 边界 ${
         brief.points_by_source?.schemathesis || 0
-      } / LLM ${brief.points_by_source?.llm || 0}）`
+      } / 模型 ${brief.points_by_source?.llm || 0}）`
     );
-  } else if (partial || stats.llm_status === "partial" || stats.llm_status === "unavailable" || stats.llm_status === "error") {
-    const llmFailed = Array.isArray(stats.llm_errors) ? stats.llm_errors : [];
-    const llmText =
-      stats.llm_status === "unavailable" || stats.llm_status === "error"
-        ? "LLM 不可用/生成失败：本次无 LLM 用例产出"
-        : llmFailed.length > 0
-          ? `${llmFailed.length} 个接口 LLM 生成失败：${llmFailed.slice(0, 2).join("；")}`
-          : "";
-    ElMessage.warning(
-      `用例生成部分完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}${
-        (stats.errors || []).length > 0 ? `，失败 ${(stats.errors || []).length} 条` : ""
-      }${llmText ? `；${llmText}` : ""}。结构化/规则用例已保留，可重试（不会重复插入已有用例）`
-    );
-  } else {
-    ElMessage.success(
-      `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
-    );
-  }
-  if (stats.llm_status === "unavailable") {
-    ElMessage.warning("LLM 不可用，本次仅产出规则/fuzz 测试点（已降级）");
   }
 }
 
-async function generatePoints(row: DocumentItem) {
-  if (genJobsByDoc.value.get(row.id)) {
-    // A2：同一文档已有生成任务运行中（入口已禁用，此处兜底弹层已打开等场景）
-    ElMessage.warning("已有生成任务进行中");
-    return;
-  }
-  activePointPopover?.hide();
-  const result: any = await generateApiPoints(row.id, true, true, {
-    prefix: genPointPrefix.value || undefined,
-    method: genPointMethod.value || undefined,
-    limit: genPointLimit.value > 0 ? genPointLimit.value : undefined,
-    wait: false,
-  });
-  if (result.job_id) {
-    genJobs.value.set(result.job_id, buildGenJobState(result.job_id, row.id, "points", "running", {})); // A2
-    startGenPolling();
-    return;
-  }
-  // 同步返回兜底（wait 路径）
-  const stats = result.stats || result;
-  ElMessage.success(
-    `测试点生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
-  );
-  const brief: any = await documentStats(row.id);
-  ElMessage.info(
-    `统计：测试点 ${brief.points_total || 0}（规则 ${brief.points_by_source?.rule || 0} / fuzz ${brief.points_by_source?.schemathesis || 0} / LLM ${brief.points_by_source?.llm || 0}）`
-  );
+function planGeneration(row:DocumentItem,kind:"points"|"cases") {
+  if (genJobsByDoc.value.has(row.id) || submitting.value) return;
+  generationDoc.value=row;
+  generationKind.value=kind;
+  prefix.value=method.value="";
+  limit.value=DEFAULT_GEN_LIMIT;
+  useModel.value=false;
+  includeCases.value=canCombine.value && row.version===1;
+  fuzz.value=false;
+  generateVisible.value=true;
 }
 
-async function generateCases(row: DocumentItem) {
-  if (genJobsByDoc.value.get(row.id)) {
-    // A2：同一文档已有生成任务运行中（入口已禁用，此处兜底弹层已打开等场景）
-    ElMessage.warning("已有生成任务进行中");
+async function startGeneration() {
+  const row=generationDoc.value;
+  if (!row || submitting.value || limit.value==null || genJobsByDoc.value.has(row.id)) return;
+  const kind=generationKind.value;
+  if (!documents.value.some(d=>d.id===row.id && d.version===row.version && d.project_id===row.project_id)) {
+    ElMessage.warning("文档或项目已变化，请回到列表重新选择。");
+    generateVisible.value=false;
     return;
   }
-  activeCasePopover?.hide();
-  const result: any = await generateApiCases(row.id, true, {
-    prefix: genCasePrefix.value || undefined,
-    method: genCaseMethod.value || undefined,
-    limit: genCaseLimit.value > 0 ? genCaseLimit.value : undefined,
-    wait: false,
-  });
-  if (result.job_id) {
-    genJobs.value.set(result.job_id, buildGenJobState(result.job_id, row.id, "cases", "running", {})); // A2
-    startGenPolling();
-    return;
-  }
-  // 同步返回兜底（wait 路径）
-  const stats = result.stats || result;
-  ElMessage.success(
-    `用例生成完成：新增 ${stats.to_insert || 0}，更新 ${stats.to_update || 0}，跳过受保护 ${stats.to_skip_protected || 0}`
-  );
+  submitting.value=true;
+  const params={prefix:prefix.value.trim() || undefined,method:method.value || undefined,
+    expected_version:row.version,expected_project_id:row.project_id || undefined,
+    limit:limit.value>0 ? limit.value : undefined,wait:false};
+  try {
+    const result = kind==="points" ? await generateApiPoints(row.id,fuzz.value,useModel.value,{
+      ...params, include_cases:canCombine.value && includeCases.value,
+    })
+      : await generateApiCases(row.id,useModel.value,params);
+    generateVisible.value=false;
+    lastDraft.value=undefined;
+    if (!active) return;
+    if (result.job_id) {
+      const jobId=Number(result.job_id);
+      genJobs.value.set(jobId,buildGenJobState(jobId,row.id,kind,"running",{}));
+      startGenPolling();
+    } else {
+      await showGenJobSummary(kind,row.id,false,(result.stats || result) as Record<string,any>);
+      await loadDocuments();
+    }
+  } catch {
+    // The HTTP interceptor explains the failure. Keep the user's parameters for a retry.
+  } finally { submitting.value=false; }
 }
 
 async function remove(row: DocumentItem) {
-  let affected: Record<string, number> = {};
-  try {
-    const preview = await deleteDocument(row.id, false);
-    affected = (preview.affected as Record<string, number>) || {};
-  } catch {
-    return;
-  }
-  const detail =
-    `将删除文档「${row.name}」，同时整链软删除其需求 ${affected.requirements ?? 0} 条、` +
-    `测试点 ${affected.testpoints ?? 0} 条、用例 ${affected.testcases ?? 0} 条（含已复核资产，行数据不物理删除）。确认？`;
-  try {
-    await ElMessageBox.confirm(detail, "删除确认", { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" });
-  } catch {
-    return;
-  }
-  await deleteDocument(row.id, true);
-  ElMessage.success("已删除");
-  await loadDocuments();
+  const deleted = await confirmDesignDeletion(
+    token => deleteDocument(row.id, token),
+    impact => `将删除文档「${row.name}」，影响需求 ${impact.requirements} 条、测试点 ${impact.testpoints} 条、用例 ${impact.testcases} 条`,
+  );
+  if (deleted) await loadDocuments();
 }
 
 /** A2：页面重新进入时挂接运行中的生成任务（point_gen/case_gen 且 params.document_id 存在），恢复独立轮询 */
@@ -984,33 +1261,146 @@ async function reattachRunningGenJobs() {
   }
 }
 
-watch(projectId, loadDocuments);
-onMounted(async () => {
-  // projectId 由 loadProjects 赋值会触发 watch(projectId) → loadDocuments；
-  // 只在值未变化（无项目）时兜底显式加载，避免首屏重复请求
-  const before = projectId.value;
-  await loadProjects();
-  if (projectId.value === before) {
-    await loadDocuments();
+watch([projectId, invalidSource], ([value, invalid]) => {
+  if (invalid) {
+    ++loadRequest;
+    documents.value=[];
+    drawerVisible.value=false;
+    return;
   }
+  // 方案 60 §10：projectId 变化同步 URL project_id（保留 upload 等其他 query）
+  syncProjectQuery(value);
+  if (listReady.value) { documents.value=[]; void loadDocuments(); }
+  if (uploadFocus.value) void focusUploadEntry();
+});
+
+// URL → 状态：同路由 query 变化（工作台/项目页深链、浏览器前进后退）时同步项目视图与 ?upload=1
+watch(
+  () => route.query,
+  (q) => {
+    if (invalidSource.value) return;
+    const parsed = parseProjectQuery(q as Record<string, unknown>);
+    const nextProject = resolveProjectId(parsed, projects.value);
+    if (nextProject !== projectId.value) {
+      projectId.value = nextProject;
+    }
+    const nextUploadFocus = q.upload === "1";
+    if (nextUploadFocus !== uploadFocus.value) {
+      uploadFocus.value = nextUploadFocus;
+      if (nextUploadFocus) void focusUploadEntry();
+    }
+  },
+);
+
+onMounted(initialize);
+watch(focusId,focusSource);
+async function initialize() {
+  try { await loadProjects(); }
+  catch {
+    loadError.value="项目加载失败，尚未读取文档。";
+    return;
+  }
+  listReady.value=true;
+  if (invalidSource.value) { hydrated.value=true; return; }
+  await loadDocuments();
   // A2：重新进入页面时挂接运行中的生成任务（恢复进度轮询）
   await reattachRunningGenJobs();
-});
+  // hydration 完成后才允许 state→URL 回写，避免深链参数被默认值覆盖
+  hydrated.value = true;
+  // URL 归一仅处理旧别名和全部项目，保留无效来源以便明确清除。
+  const parsed = parseProjectQuery(route.query as Record<string, unknown>);
+  if (parsed.rawAll || parsed.legacy) {
+    applyQueryPatch({
+      project_id: projectId.value === null ? null : String(projectId.value),
+      projectId: null,
+    });
+  }
+  // 方案 60 §5.3：?upload=1 聚焦/高亮上传入口（浏览器限制下不保证自动弹原生文件框）
+  uploadFocus.value = route.query.upload === "1";
+  if (uploadFocus.value) await focusUploadEntry();
+  await openDocumentFromQuery();
+}
+
+/** 方案 71：?document_id= 对象深链（工作台最近操作/全部记录）→ 打开文档版本抽屉；不存在则提示并清理参数。 */
+async function openDocumentFromQuery() {
+  const raw = route.query.document_id;
+  if (raw === undefined) return;
+  const id = Number(Array.isArray(raw) ? raw[0] : raw);
+  if (Array.isArray(raw) || !/^\d+$/.test(String(raw)) || !Number.isSafeInteger(id) || id <= 0) {
+    applyQueryPatch({ document_id: null });
+    return;
+  }
+  if (loadError.value) return;
+  let row = documents.value.find((item) => item.id === id);
+  if (!row && isAllProjects.value) {
+    try {
+      const detail = await getDocument(id, { silent: true });
+      row = { id, name: String((detail as any)?.name || `文档 #${id}`) } as DocumentItem;
+    } catch {
+      row = undefined;
+    }
+  }
+  if (row) {
+    try {
+      await openVersions(row);
+    } catch {
+      ElMessage.warning(`文档 #${id} 版本历史加载失败，请稍后重试`);
+    }
+    return;
+  }
+  ElMessage.warning(`当前范围找不到文档编号 ${id}，请核对项目和版本。`);
+  applyQueryPatch({ document_id: null });
+}
+
+watch(
+  () => route.query.document_id,
+  (value, oldValue) => {
+    if (value === oldValue) return;
+    if (value !== undefined) void openDocumentFromQuery();
+  },
+);
+let active=true;
 onUnmounted(() => {
+  active=false;
   stopGenPolling();
   stopAmbPolling();
 });
 </script>
 
 <style scoped>
-.gen-params {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.add-owner{display:flex;align-items:center;flex-wrap:wrap;gap:8px;grid-column:1/-1;min-width:0}
+.add-owner .el-input{max-width:260px}
+.add-owner .el-button+.el-button{margin-left:0}
+.add-owner span{overflow-wrap:anywhere}
+.document-filters>.muted{overflow-wrap:anywhere;min-width:0}
+.document-caption,.doc-progress,.document-design { display:flex; gap:6px 12px; align-items:center; flex-wrap:wrap; }
+.document-caption,.doc-progress { color:var(--app-text-secondary); font-size:13px; line-height:1.6; }
+.document-caption { justify-content:space-between; margin-bottom:10px; }
+.doc-progress .el-button { margin:0; font-size:13px; }
+.document-design { justify-content:space-between; padding-block:6px; }
+.document-design.featured { background:#eef5ff; border-radius:8px; padding:6px; }
+.document-design .asset-actions { flex-shrink:0; }
+.formats { font-size:13px; color:var(--app-text-secondary); line-height:1.6; }
+.formats summary { cursor:pointer; }
+.draft-result { margin-top:6px; line-height:1.6; font-size:13px; color:#285f49; }
+.gen-params { display:grid; gap:12px; min-width:0; line-height:1.6; overflow-wrap:anywhere; }
+.gen-params > label:not(.el-checkbox) { display:grid; gap:4px; }
+.gen-params .el-checkbox { display:flex; align-items:flex-start; margin:0; height:auto; }
+.gen-params :deep(.el-checkbox__input) { margin-top:4px; }
+.gen-params :deep(.el-checkbox__label) { white-space:normal; line-height:1.55; }
+.doc-versions .json { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:900px) {
+  .document-filters .formats { grid-column:1 / -1; }
+  .document-caption { display:none; }
+  .document-design { padding:0; }
 }
-.gen-params-title {
-  font-weight: 600;
-  font-size: 13px;
-  margin-bottom: 2px;
+/* ?upload=1：上传入口高亮（不依赖自动弹文件框，聚焦 + 描边提示用户点击） */
+.upload-anchor {
+  display: inline-flex;
+  border-radius: 8px;
+  transition: box-shadow 0.2s ease;
+}
+.upload-anchor.upload-highlight {
+  box-shadow: 0 0 0 2px var(--app-brand, #2563eb), 0 0 0 5px rgba(37, 99, 235, 0.16);
 }
 </style>

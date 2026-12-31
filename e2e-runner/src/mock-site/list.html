@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>员工列表</title>
+  <h1>员工列表</h1>
+  <ul aria-label="员工列表" id="employees"></ul>
+  <script>
+    // 注入：lost-on-reload = 刷新后数据丢失（第一次加载可见，刷新后清空）
+    if (new URLSearchParams(location.search).get("fault") === "lost-on-reload") {
+      const visited = sessionStorage.getItem("e2e-visited");
+      if (visited) {
+        localStorage.removeItem("employees");
+        sessionStorage.removeItem("e2e-visited");
+      } else {
+        sessionStorage.setItem("e2e-visited", "1");
+      }
+    }
+    const employees = JSON.parse(localStorage.getItem("employees") || "[]");
+    for (const employee of employees) {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = `${employee.name} - ${employee.department}`;
+      item.appendChild(label);
+      // 行内删除按钮（49 号 1a：cleanup 同值模板闭环基准——click_table_row 清理刚创建的行）
+      const del = document.createElement("button");
+      del.textContent = "删除";
+      del.style.marginLeft = "12px";
+      del.onclick = () => {
+        const rest = JSON.parse(localStorage.getItem("employees") || "[]").filter(
+          (entry) => !(entry.name === employee.name && entry.department === employee.department),
+        );
+        localStorage.setItem("employees", JSON.stringify(rest));
+        item.remove();
+      };
+      item.appendChild(del);
+      document.querySelector("#employees").append(item);
+    }
+  </script>
+</html>

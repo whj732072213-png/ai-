@@ -5,6 +5,7 @@ from app.quality.base import (
     LEVEL_WARNING,
     compute_score,
     make_issue,
+    section_stats,
 )
 
 # 评分权重：必要字段 25 / 步骤 20 / 预期 20 / 需求关联 10 / 测试点关联 15 / 重复 10
@@ -146,12 +147,4 @@ def validate_test_cases(
         passed_dimensions.add("duplicate")
 
     score = compute_score(TEST_CASE_WEIGHTS, passed_dimensions)
-    problem_ids = {item["object_id"] for item in issues}
-    stats = {
-        "total": total,
-        "passed": max(0, total - len(problem_ids)),
-        "warning": len({item["object_id"] for item in issues if item["level"] == LEVEL_WARNING}),
-        "failed": len({item["object_id"] for item in issues if item["level"] == LEVEL_ERROR}),
-        "score": score,
-    }
-    return issues, stats
+    return issues, section_stats(total, issues, score)

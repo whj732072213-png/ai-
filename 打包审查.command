@@ -27,6 +27,8 @@ backend/.venv
 backend/.env
 backend/storage
 backend/.hypothesis
+docs/archive/*.zip
+frontend/.env*
 frontend/node_modules
 frontend/dist
 .pytest_cache

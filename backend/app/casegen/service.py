@@ -7,14 +7,18 @@ from sqlalchemy.orm import Session
 
 from app.casegen.generator import generate_for_point
 from app.core import jobs as job_governance
+from app.core.version_snapshots import api_case
 from app.core import fingerprint
 from app.core.audit import record as record_review
-from app.core.conflict import add_conflict
+from app.core.conflict import add_conflict, obj_has_unresolved
+from app.core.db import reserve_write
+from app.core.review import revision
 from app.core.fingerprint import canonical as _canonical
 from app.core.eta import estimate_eta
 from app.core.protection import is_protected_obj
 from app.core.stale import STALE_REASON_NOT_REGENERATED
-from app.models import AiJob, Clarification, Document, Requirement, TestCase, TestCaseVersion, TestPoint
+from app.testpoint import design_scope
+from app.models import AiJob, ApiSpec, Clarification, Document, Requirement, TestCase, TestCaseVersion, TestPoint
 
 
 def _is_protected(case: TestCase) -> bool:
@@ -29,24 +33,13 @@ def _candidate(row: dict) -> dict:
     return {"name": row.get("name"), "request": row.get("request"), "assertions": row.get("assertions"), "level": row.get("level")}
 
 
-def _snapshot(case: TestCase) -> dict:
-    return {
-        "name": case.name,
-        "request": case.request,
-        "assertions": case.assertions,
-        "level": case.level,
-        "status": case.status,
-        "review_reason": case.review_reason,
-        "version": case.version,
-    }
-
-
 def generate_cases_and_store(
     db: Session,
     document: Document,
     *,
     use_llm: bool = True,
     point_ids: list[int] | None = None,
+    new_points_only: bool = False,
     dry_run: bool = False,
     job_id: int | None = None,
     prefix: str | None = None,
@@ -60,6 +53,7 @@ def generate_cases_and_store(
         "needs_review": 0,
         "skipped": 0,
         "skipped_rejected": 0,
+        "skipped_source": 0,
         "errors": [],
         "total": 0,
         "to_insert": 0,
@@ -75,6 +69,9 @@ def generate_cases_and_store(
         "llm_status": "ok",
         "llm_skipped": 0,
     }
+    if point_ids == []:
+        return stats
+    doc_id, doc_version, owner = document.id, document.version, document.project_id
     apis = list(document.specs)
     if prefix:
         apis = [api for api in apis if (api.path or "").startswith(prefix)]
@@ -85,6 +82,8 @@ def generate_cases_and_store(
     spec_ids = [api.id for api in apis]
     if not spec_ids:
         return stats
+    contract_hashes = {api.id: api.spec_hash for api in apis}
+    document_hash = document.content_hash
 
     query = db.query(TestPoint).filter(
         TestPoint.api_spec_id.in_(spec_ids),
@@ -115,6 +114,10 @@ def generate_cases_and_store(
 
     # v1.2 T1-7：读事务收口——在进入 LLM 循环前结束读事务，
     # 不在任何未提交事务期间等待模型响应（WAL 下避免长事务占用连接/回滚放大）
+    # Capture before the first callback. Model calls and progress commits can
+    # interleave with edits from another page, even with expire_on_commit=False.
+    originals = {p.id: revision(p) for p in points}
+    planned_contracts = {p.id: contract_hashes[p.api_spec_id] for p in points}
     db.commit()
 
     total_points = len(points)
@@ -180,6 +183,31 @@ def generate_cases_and_store(
     stale_ids: list[int] = []
     conflict_ids: list[int] = []
     for point, rows in plans:
+        # Each progress callback can commit, so take a new short lock per point.
+        # No model call or external work runs inside this write transaction.
+        point_id = point.id
+        if not dry_run:
+            reserve_write(db)
+        current = (db.query(TestPoint)
+                   .join(ApiSpec, ApiSpec.id == TestPoint.api_spec_id)
+                   .join(Document, Document.id == ApiSpec.document_id)
+                   .filter(TestPoint.id == point_id, TestPoint.project_id == owner,
+                           TestPoint.deleted_at.is_(None), TestPoint.stale.is_(False),
+                           TestPoint.review_status != "rejected", Document.id == doc_id,
+                           Document.deleted_at.is_(None), Document.version == doc_version,
+                           Document.content_hash == document_hash,
+                           ApiSpec.spec_hash == planned_contracts[point_id],
+                           Document.project_id == owner).populate_existing().one_or_none())
+        if (current is None or revision(current) != originals[point_id] or obj_has_unresolved(current)
+                or (new_points_only and (current.locked or current.manual_edited or
+                    db.query(TestCase.id).filter_by(test_point_id=point_id).first()))):
+            stats["skipped_source"] += 1
+            stats["errors"].append({
+                "point_id": point_id, "status": "skipped", "error_code": "source_changed",
+                "message": f"测试点 {point_id} 的来源、内容或状态已变化，已跳过，请重新核对。",
+                "retryable": False,
+            })
+            rows = []
         if not rows:
             stats["skipped"] += 1
             processed += 1
@@ -221,7 +249,7 @@ def generate_cases_and_store(
                     TestCase.fingerprint == value,
                     TestCase.deleted_at.is_(None),
                 )
-                .first()
+                .populate_existing().first()
             )
             if existing is None:
                 batch_key = (point.id, value)
@@ -240,7 +268,7 @@ def generate_cases_and_store(
                         TestCaseVersion(
                             case_id=case.id,
                             version=1,
-                            snapshot=_snapshot(case),
+                            snapshot=api_case(case),
                             change_source="ai",
                             reason="generated",
                         )
@@ -276,7 +304,7 @@ def generate_cases_and_store(
                         TestCaseVersion(
                             case_id=existing.id,
                             version=existing.version,
-                            snapshot=_snapshot(existing),
+                            snapshot=api_case(existing),
                             change_source="ai",
                             reason="regenerated",
                         )
@@ -403,6 +431,7 @@ def run_generation_job(
         document = db.get(Document, document_id)
         if document is None or document.deleted_at is not None:
             raise ValueError("document not found")
+        design_scope.guard_generation(db, document_id, job.params or {})
         apis = list(document.specs)
         if prefix:
             apis = [api for api in apis if (api.path or "").startswith(prefix)]
@@ -424,6 +453,7 @@ def run_generation_job(
             # v1.2 T1-4/T1-5：协作式取消（条目边界检查）+ 独立心跳
             if job_governance.is_cancelled(db, job_id):
                 raise job_governance.JobCancelled(f"job {job_id} cancelled")
+            design_scope.guard_generation(db, document_id, job.params or {})
             elapsed_ms = int((time.monotonic() - started) * 1000)
             job.heartbeat_at = datetime.utcnow()
             job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))

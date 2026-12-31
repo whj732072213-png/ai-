@@ -1,17 +1,32 @@
+import json
+import re
 import time
 from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
+from app.core.db import reserve_write
+from app.testpoint import design_scope
 from app.core import jobs as job_governance
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
 from app.core.prompt import get_prompt_version, requirement_testpoint_prompt
-from app.models import AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
+from app.models import Document, DocumentVersion, AiJob, BusinessRule, Evidence, Requirement, RequirementTestPoint, TestPoint
 from app.core.protection import is_protected_obj
+from app.core.conflict import obj_has_unresolved
+from app.core.review import apply_restore
 from app.schemas import RequirementPointList
+from app.requirement import preparation_rules
+from app.requirement.ambiguity import changed_limit
+from app.requirement.permissions import opposite_expected
+from app.requirement.source_scope import restricted_ranges
+from app.requirement.semantic_review import (
+    POLICY_VERSION, assess_expectation, audited_clauses, classify_clauses, digest, evidence_index,
+    evidence_kind, execution_blocker, input_digest, linked_context, needs_clarification, quote_preserves_scope, semantic_rule_eligible,
+)
 from app.testpoint import coverage_plan
+from app.testpoint.refund_review import review_refund_points
 
 RULE_CATEGORY_HINTS = [
     ("permission", ("权限", "角色", "越权")),
@@ -34,23 +49,6 @@ def _link(db: Session, requirement_id: int, test_point_id: int) -> None:
     )
     if exists is None:
         db.add(RequirementTestPoint(requirement_id=requirement_id, test_point_id=test_point_id))
-
-
-def _rule_evidence(db: Session, rule: BusinessRule) -> list[dict]:
-    rows = (
-        db.query(Evidence)
-        .filter(Evidence.target_type == "business_rule", Evidence.target_id == rule.id)
-        .all()
-    )
-    return [
-        {
-            "quote": item.quote,
-            "section": item.section or "",
-            "page": item.page,
-            "paragraph": item.paragraph,
-        }
-        for item in rows
-    ]
 
 
 def _rule_matches(rule: BusinessRule, keywords: tuple[str, ...]) -> bool:
@@ -116,18 +114,22 @@ def _all_rule_refs(rules: list[BusinessRule]) -> list[dict]:
     ]
 
 
-def _template_points(db: Session, requirement: Requirement, rules: list[BusinessRule]) -> tuple[list[dict], list[str]]:
+def _template_points(db: Session, requirement: Requirement, rules: list[BusinessRule], *, fallback=False) -> tuple[list[dict], list[str]]:
     points: list[dict] = []
     clarifications: list[str] = []
 
+    scoped = _scoped_evidence(db, requirement, rules)
     has_explicit_rule = any(rule.is_explicit and not rule.needs_confirmation for rule in rules)
     requirement_evidence_rows = (
         db.query(Evidence)
-        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id)
+        .filter(Evidence.target_type == "requirement", Evidence.target_id == requirement.id,
+                Evidence.document_id == requirement.document_id, Evidence.project_id == requirement.project_id,
+                Evidence.document_version_id == requirement.document_version_id)
         .all()
     )
     has_requirement_evidence = bool(requirement_evidence_rows)
-    if requirement.description and (has_explicit_rule or has_requirement_evidence):
+    pasted = preparation_rules.is_pasted(requirement)
+    if not pasted and requirement.description and (has_explicit_rule or has_requirement_evidence):
         # docs/plans/17 阶段一：泛化主流程点只承载需求级证据，不声明覆盖任何具体规则
         # （rule_refs=[] 防止"一个主流程点让全部规则显示已覆盖"的虚假覆盖）。
         requirement_evidence = [
@@ -152,20 +154,44 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
                 evidence=requirement_evidence,
             )
         )
-    else:
+        if (needs_clarification(requirement.description)
+                or any(evidence_kind(requirement, e) != "target" and e.quote == requirement.description
+                       for e in requirement_evidence_rows if (requirement.meta or {}).get("semantic_review"))
+                or any(e["kind"] != "target" and e["quote"] == requirement.description
+                       for rows in scoped.values() for e in rows)):
+            row = points[-1]
+            row["review_status"] = "needs_review"
+            row["review_reason"] = "现状或推断不可直接作为目标预期"
+            row["reasoning_type"] = "inferred"
+            row["expected_behavior"] = "待业务确认：现状风险不代表目标要求"
+            row["extra"] = {"semantic_review":{"policy_version":POLICY_VERSION,
+                              "expected_digest":digest(row["expected_behavior"]),"checks":[]}}
+        elif (requirement.meta or {}).get("semantic_review") and rules:
+            # A high-level flow is a review aid, not a substitute for a verified rule.
+            row = points[-1]
+            row["review_status"] = "needs_review"
+            row["review_reason"] = "主流程尚未关联具体目标规则，请核对原文"
+            row["extra"] = {"semantic_review": {"policy_version": POLICY_VERSION,
+                            "expected_digest": digest(row["expected_behavior"]), "checks": []}}
+    elif not pasted:
         clarifications.append(
             f"需求「{requirement.title}」缺少明确的业务动作/可观察结果或已确认规则，暂不生成正向主流程测试点，请补充后重新生成"
         )
 
+    accepted = set(preparation_rules.saved_quotes(requirement)) if pasted else set()
     for rule in rules:
         text = f"{rule.name or ''} {rule.description or ''}"
-        evidence = _rule_evidence(db, rule)
+        evidence = scoped.get(rule.id, [])
         refs = [{"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}]
         reasoning = "explicit" if rule.is_explicit and not rule.needs_confirmation else "inferred"
         review_status = "needs_review" if rule.needs_confirmation else "draft"
         review_reason = f"规则「{rule.name}」尚未人工确认" if rule.needs_confirmation else None
 
-        if any(hint in text for hint in REQUIRED_FIELD_HINTS):
+        if pasted and (rule.description not in accepted or len(evidence) != 1 or evidence[0]["kind"] != "target"
+                       or evidence[0]["quote"] != rule.description):
+            clarifications.append("该条规则缺少一致的原文证据，请核对规则与原文后再生成。")
+            continue
+        if not pasted and any(hint in text for hint in REQUIRED_FIELD_HINTS):
             points.append(
                 _build(
                     requirement,
@@ -188,15 +214,22 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
             if _rule_matches(rule, keywords):
                 matched_category = category
                 break
+        if (matched_category is None and fallback and (requirement.meta or {}).get("semantic_review")
+                and len(evidence) == 1 and evidence[0]["kind"] == "target"):
+            matched_category = "positive"
         if matched_category is not None:
             points.append(
                 _build(
                     requirement,
-                    title=rule.name,
+                    # Keep the generic main flow and the evidence-backed fallback distinct.
+                    title=f'核对规则：{rule.name}' if matched_category == 'positive' else rule.name,
                     category=matched_category,
                     priority="P1" if matched_category in ("permission", "state") else "P2",
-                    expected=rule.description or rule.name,
-                    description=f"业务规则场景测试点，依据规则「{rule.name}」",
+                    # Prefer the actual, unique target over qualifiers added by a paraphrase.
+                    expected=(evidence[0]["quote"] if len(evidence) == 1 and evidence[0]["kind"] == "target"
+                              and (requirement.meta or {}).get("semantic_review") else rule.description or rule.name),
+                    description=("预期逐字取自下方评审原文。生成用例后，请核对操作、样本与实际结果。"
+                                 if pasted else f"业务规则场景测试点，依据规则「{rule.name}」"),
                     rule_refs=refs,
                     evidence=evidence,
                     reasoning_type=reasoning,
@@ -211,12 +244,292 @@ def _template_points(db: Session, requirement: Requirement, rules: list[Business
         ):
             clarifications.append(f"需求提及「{keywords[0]}」相关场景，但未定义具体规则，请补充后重新生成")
 
+    by_id = {rule.id: rule for rule in rules}
+    for point in points:
+        refs = point.get("rule_refs") or []
+        if len(refs) != 1:
+            continue
+        rule = by_id.get(refs[0].get("rule_id"))
+        if rule is None:
+            continue
+        rows = scoped.get(rule.id, [])
+        checks = []
+        if len(rows) == 1:
+            row = rows[0]
+            verdict = assess_expectation(rule.description, row["quote"], point["expected_behavior"],
+                                         linked_context(row))
+            verdict.update(rule_id=rule.id, analysis_revision=rule.analysis_revision,
+                           evidence_id=row["evidence_id"], source_digest=digest(rule.description),
+                           document_version_id=requirement.document_version_id)
+            checks.append(verdict)
+        # Historical documents without a semantic analysis keep their own
+        # coverage contract. Never silently downgrade a failed modern check.
+        modern = "semantic_review" in (requirement.meta or {})
+        unsafe = needs_clarification(rule.description) or any(e["kind"] != "target" for e in rows)
+        if (unsafe or modern or len(rows) > 1
+                or (checks and checks[0]["verdict"] != "uncertain")
+                or (checks and checks[0]["findings"][0]["code"] == "RULE_SOURCE_CONFLICT")):
+            if unsafe or not checks or not checks[0]["eligible"]:
+                point["review_status"], point["reasoning_type"] = "needs_review", "inferred"
+                point["review_reason"] = "请核对规则、原文与目标预期"
+                if unsafe or (checks and checks[0]["verdict"] == "conflict"):
+                    point["expected_behavior"] = "待业务确认目标要求"
+                    checks = []
+            point["extra"] = {"semantic_review": {"policy_version": POLICY_VERSION,
+                              "expected_digest": digest(point["expected_behavior"]), "checks": checks}}
     return points, clarifications
 
 
-def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hint: str = "") -> tuple[list[dict], dict]:
+def _eligible_rule(requirement, rule):
+    return (getattr(rule, "requirement_id", None) == requirement.id
+            and getattr(rule, "project_id", None) == requirement.project_id
+            and not getattr(rule, "stale", False)
+            and getattr(rule, "superseded_by", None) is None
+            and getattr(rule, "review_status", None) not in ("needs_review", "rejected")
+            and rule.is_explicit and not rule.needs_confirmation)
+
+
+def document_changed(db, requirement):
+    """An upload can advance the document before the next extraction starts."""
+    if not requirement.document_version_id:
+        return False
+    doc = db.get(Document, requirement.document_id, populate_existing=True)
+    if doc is None:
+        return True
+    version = db.get(DocumentVersion, requirement.document_version_id, populate_existing=True)
+    return (doc.deleted_at is not None or doc.project_id != requirement.project_id
+            or version is None or version.document_id != doc.id or version.version != doc.version
+            or not version.raw or version.raw != doc.raw)
+
+
+def _scoped_evidence(db, requirement, rules, *, read_quotes=None):
+    ids = {rule.id for rule in rules if _eligible_rule(requirement, rule)}
+    if not ids or document_changed(db, requirement):
+        return {}
+    if preparation_rules.is_pasted(requirement):
+        if not preparation_rules.verified_original(db, requirement):
+            return {}
+        # 历史准备单可能已保存两条互相矛盾的规则。复核时按当前原文重新排除，不改旧审批。
+        # 同一批中仅复用相同正文的纯文本分析结果。版本、审核、引文和人工分类每次重读。
+        quotes = read_quotes(requirement.description) if read_quotes else None
+        accepted = preparation_rules.saved_quotes(requirement, supported=quotes)
+        ids = [r.id for r in rules if r.id in ids and r.description in accepted]
+        if not ids:
+            return {}
+    records = db.query(Evidence).filter(
+        Evidence.target_type == "business_rule", Evidence.target_id.in_(ids),
+        Evidence.document_id == requirement.document_id,
+        Evidence.document_version_id == requirement.document_version_id,
+        Evidence.project_id == requirement.project_id,
+    ).order_by(Evidence.id).populate_existing().all()
+    version = db.get(DocumentVersion, requirement.document_version_id) if requirement.document_version_id else None
+    scope = digest(json.dumps([
+        requirement.id, requirement.document_id, requirement.document_version_id, requirement.project_id,
+        requirement.description, requirement.preconditions or [], requirement.postconditions or [],
+        digest(version.raw) if version else None,
+    ], ensure_ascii=False, sort_keys=True))
+    # The same passage may be attached to both requirement and rule. A human
+    # restriction on the original passage must reach both representations.
+    semantic = (requirement.meta or {}).get("semantic_review") or {}
+    restrictions = {}
+    if semantic.get("manual_classifications"):
+        for parent in db.query(Evidence).filter_by(
+            target_type="requirement", target_id=requirement.id, project_id=requirement.project_id,
+            document_id=requirement.document_id, document_version_id=requirement.document_version_id,
+        ).populate_existing():
+            for clause, kind in audited_clauses(requirement, parent):
+                if kind and kind != "target":
+                    restrictions[clause["quote"]] = kind
+    result = {}
+    restricted = restricted_ranges(version.raw) if version else []
+    for row in records:
+        if row.quote and row.quote.strip() and (
+            not version or quote_preserves_scope(version.raw, row.quote, restricted=restricted)
+        ):
+            result.setdefault(row.target_id, []).append({
+                "scope_digest": scope,
+                "kind": next((kind for text, kind in restrictions.items() if text in row.quote or row.quote in text),
+                             evidence_kind(requirement, row)),
+                "evidence_id": row.id, "quote": row.quote, "section": row.section or "",
+                "page": row.page, "paragraph": row.paragraph,
+            })
+    return result
+
+
+class ApprovalSources(design_scope.ReviewSources):
+    """One read/decision only. Group the proof by requirement without sharing any approval verdict."""
+
+    def __init__(self, db: Session, items):
+        super().__init__(db, items)
+        keys = {ref["rule_id"] for row in [*items, *self.points.values()]
+                if isinstance(row.rule_refs, list) for ref in row.rule_refs
+                if isinstance(ref, dict) and type(ref.get("rule_id")) is int}
+        self.rules = self.load(BusinessRule, keys)
+        self.by_requirement = {}
+        for rule in self.rules.values():
+            self.by_requirement.setdefault(rule.requirement_id, []).append(rule)
+        self.evidence = {}
+        self._reviews = {}
+
+    def review_source(self, raw):
+        # 覆盖统计和证据检查在同一次读取内共享纯文本分析，不复用版本核对和审批结论。
+        if raw not in self._reviews:
+            self._reviews[raw] = preparation_rules.review_source(raw)
+        return self._reviews[raw]
+
+    def index(self, req, rule):
+        if req.id not in self.evidence:
+            records = _scoped_evidence(self.db, req, self.by_requirement.get(req.id, []),
+                                       read_quotes=lambda text: tuple(self.review_source(text).eligible))
+            self.evidence[req.id] = {key: evidence_index(rows) for key, rows in records.items()}
+        return self.evidence[req.id].get(rule.id, {})
+
+
+def _single_rule_id(refs):
+    if isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], dict):
+        value = refs[0].get("rule_id")
+        if type(value) is int:
+            return value
+    return None
+
+
+def semantic_approval_blocked(db: Session, obj, *, sources=None) -> bool:
+    return semantic_approval_issue(db, obj, sources=sources) is not None
+
+
+def semantic_approval_issue(db: Session, obj, *, sources=None) -> dict[str, str] | None:
+    """Lineage applies even to interface and historical cases without semantic annotations."""
+    meta = getattr(obj, "extra", None) or getattr(obj, "meta", None) or {}
+
+    def issue(reason, code="SOURCE_UNVERIFIED"):
+        return {"code": code, "reason": reason}
+
+    if obj.stale or obj.deleted_at or obj_has_unresolved(obj):
+        return issue("请先核对当前条目的有效状态和未解决的冲突。")
+    sources = sources or ApprovalSources(db, [obj])
+    is_case = hasattr(obj, "test_point_id")
+    point = sources.points.get(obj.test_point_id) if is_case else obj
+    # 旧版独立录入可有一个无归属、无契约的占位点。真实生成链及有归属的来源必须严格对应。
+    standalone = not (obj.batch_id or getattr(obj, "source_ref", None) or "semantic_review" in meta
+                      or (point and (point.api_spec_id or point.batch_id or point.project_id is not None)))
+    origin = obj.requirement_id
+    if is_case:
+        if standalone and point and not origin:
+            origin = point.requirement_id  # 老接口用例仅通过测试点关联需求，仍需核对这条需求。
+        if (point is None and not standalone) or (point is not None and (
+                point.deleted_at or (not standalone and point.project_id != obj.project_id)
+                or point.requirement_id != origin)):
+            return issue("来源测试点不可用。请先核对所属项目和关联需求。")
+        if point is not None:
+            if point.stale:
+                return issue("来源测试点已失效。请先核对失效原因和适用版本。")
+            if point.review_status == "rejected":
+                return issue("来源测试点已驳回。请先核对驳回原因。")
+            if obj_has_unresolved(point):
+                return issue("来源测试点仍有冲突。请先核对当前契约和测试条件。")
+    if point is not None and point.api_spec_id and point.id not in sources.contracts:
+        return issue("来源接口文档不可用。请核对所属项目和原始资料。")
+    req = sources.requirements.get(origin)
+    if "semantic_review" not in meta and (not origin or (standalone and not req)):
+        return None
+    if not req or req.deleted_at or req.project_id != obj.project_id:
+        return issue("来源需求不可用。请核对所属项目和原始资料。")
+    if req.stale:
+        return issue("来源需求已失效。请先核对失效原因和适用版本。")
+    if req.review_status == "rejected":
+        return issue("来源需求已驳回。请先核对驳回原因和本次适用范围。")
+    if obj_has_unresolved(req):
+        return issue("来源需求仍有冲突。请先核对冲突的规则。")
+    doc = sources.documents.get(req.id)
+    if ((doc and (doc.deleted_at or doc.project_id != req.project_id)) or
+            (req.document_version_id and (not doc or doc.linked != doc.version))):
+        return issue("原文已删除、换版或所属项目已变化。请先核对需求来源。")
+    if "semantic_review" not in meta:
+        return None
+    if req.review_status == "needs_review":
+        return issue("来源需求待复核。请先核对需求原文和业务规则。", "UPSTREAM_REVIEW")
+    rule_id = _single_rule_id(obj.rule_refs)
+    if rule_id is None:
+        return issue("未关联唯一的目标规则。请在测试点详情核对原文和规则。")
+    rule = sources.rules.get(rule_id)
+    if not rule or not _eligible_rule(req, rule):
+        return issue("当前业务规则尚无法作为依据。请核对原文、规则状态和适用范围。")
+    index = sources.index(req, rule)
+    if is_case:
+        if point.review_status == "needs_review":
+            return issue("来源测试点待复核。请先核对测试点的条件和预期。", "UPSTREAM_REVIEW")
+        if (obj_has_unresolved(point) or "semantic_review" not in (point.extra or {})
+                or _single_rule_id(point.rule_refs) != rule.id
+                or not semantic_rule_eligible(point, rule.id, current_rule=rule, current_evidence=index)):
+            return issue("请先核对来源测试点的业务规则、原文和预期。")
+        if missing := execution_blocker(obj):
+            return issue(missing, "INCOMPLETE_CASE")
+    if not semantic_rule_eligible(obj, rule.id, current_rule=rule, current_evidence=index, approving=True):
+        return issue("请核对业务规则、原文和最终预期。尚未核验一致，暂不能批准。")
+    return None
+
+
+def _assess_rule_links(requirement, item, alias_map, evidence_by_rule, expected):
+    keys = getattr(item, "rule_keys", None) or []
+    quotes = getattr(item, "rule_quotes", None) or {}
+    explicit = bool(keys or quotes)
+    checks, refs, sources = [], [], []
+    def invalid(code, alias=None):
+        return {"policy_version": POLICY_VERSION, "kind": "clarify", "link": "unverified",
+                "verdict": "uncertain", "eligible": False,
+                "findings": [{"code": code, "reason": "规则或证据无法唯一核实"}],
+                "alias": alias}
+    if explicit and (not isinstance(keys, list) or not isinstance(quotes, dict)
+                     or any(type(key) is not str for key in keys)
+                     or len(set(keys)) != len(keys) or set(keys) != set(quotes)):
+        return [], [], [invalid("INVALID_RULE_REFERENCE")]
+    # Multiple rules require explicit per-rule expected clauses, not a single
+    # generic expectation. First implementation fails closed for this case.
+    if explicit and len(keys) != 1:
+        return [], [], [invalid("MULTI_RULE_NEEDS_SPLIT")]
+    candidates = keys if explicit else list(alias_map)
+    for alias in candidates:
+        rule = alias_map.get(alias)
+        if rule is None or not _eligible_rule(requirement, rule):
+            if explicit:
+                checks.append(invalid("RULE_OUT_OF_SCOPE", alias))
+            continue
+        rows = evidence_by_rule.get(rule.id, [])
+        matching = [row for row in rows
+                    if row["quote"] == quotes.get(alias)] if explicit else rows
+        if len(matching) != 1:
+            if explicit:
+                checks.append(invalid("SOURCE_UNVERIFIED", alias))
+            continue
+        row = matching[0]
+        assessment = assess_expectation(rule.description, row["quote"], expected,
+                                        {**linked_context(row), "description": getattr(item, "description", "")})
+        assessment.update(rule_id=rule.id, analysis_revision=rule.analysis_revision,
+                          evidence_id=row["evidence_id"], alias=alias, source_digest=digest(rule.description),
+                          project_id=requirement.project_id, document_version_id=requirement.document_version_id)
+        if not explicit and len(candidates) == 1 and not assessment["eligible"]:
+            assessment["link"] = "unverified"
+            return [], [], [assessment]
+        if explicit or assessment["eligible"]:
+            checks.append(assessment)
+            if assessment["link"] == "verified":
+                refs.append({"rule_id": rule.id, "name": rule.name, "explicit": True})
+                sources.append(row)
+    if not explicit and len(checks) != 1:
+        return [], [], [invalid("NO_UNIQUE_SOURCE")]
+    return refs, sources, checks
+
+
+def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hint: str = "", *,
+                verified_evidence: dict[int, list[dict]] | None = None) -> tuple[list[dict], dict]:
     requirement_text = f"{requirement.title}\n{requirement.description or ''}"
-    rules_text = "\n".join(f"- {rule.name}: {rule.description}" for rule in rules) or "无"
+    alias_map = {f"R{index:02d}": rule for index, rule in enumerate(rules, 1)}
+    verified_evidence = verified_evidence or {}
+    prompt_lines = [f"版本: semantic-review-v{POLICY_VERSION}"]
+    for alias, rule in alias_map.items():
+        quotes = [item["quote"] for item in verified_evidence.get(rule.id, []) if item.get("kind", "target") == "target"]
+        prompt_lines.append(f"- {alias} {rule.name}: {rule.description}｜原文证据：{'；'.join(quotes) or '暂无可核验证据'}")
+    rules_text = "\n".join(prompt_lines)
     system, user = requirement_testpoint_prompt(requirement_text, rules_text, coverage_hint=coverage_hint)
     # 缓存键必须含 prompt 内容指纹：需求/规则内容更新（同 id）后不得命中旧缓存
     content_fp = sha256(user)[:12]
@@ -256,18 +569,24 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
             # R8（复核报告）：预期结果缺失/不可判定的测试点必须待复核，不得当可直接使用资产
             review_status = "needs_review"
             review_reason = review_reason or "预期结果缺失，需人工补充"
-        # R5（复核报告）：规则关联精确化——只允许「完整规则名（≥4 字）恰好出现在标题」且
-        # 唯一命中才挂接；短名/子串/多规则同名一律空关联（未验证），禁止首命中错挂。
-        exact_matches = [
-            rule for rule in rules
-            if rule.name and len(rule.name.strip()) >= 4 and rule.name.strip() in title
-        ]
-        refs: list[dict] = []
-        if len(exact_matches) == 1:
-            rule = exact_matches[0]
-            refs.append(
-                {"rule_id": rule.id, "name": rule.name, "explicit": bool(rule.is_explicit) and not rule.needs_confirmation}
-            )
+        # Plan 102: server-local alias + current evidence, never the title.
+        refs, evidence, checks = _assess_rule_links(
+            requirement, item, alias_map, verified_evidence, expected
+        )
+        if reasoning == "explicit" and (
+            not checks or not all(check["eligible"] for check in checks)
+        ):
+            review_reason = review_reason or "规则或预期未通过语义核验"
+        if review_reason:
+            review_status = "needs_review"
+            if reasoning == "explicit":
+                reasoning = "inferred"
+        if reasoning != "explicit":
+            for check in checks:
+                if check["eligible"]:
+                    check["findings"] = [{"code":"SOURCE_KIND_UNCLEAR","reason":"模型将场景标为推断或未知，请人工核对前提与原文"}]
+                check["eligible"] = False
+        semantic = {"policy_version": POLICY_VERSION, "expected_digest": digest(expected), "checks": checks}
         # docs/plans/17 阶段一：LLM 未精确命中任何规则时保持空关联，不得兜底全关联
         # （否则一个不相关的 LLM 点会虚报覆盖全部规则）。
         points.append(
@@ -285,8 +604,8 @@ def _llm_points(requirement: Requirement, rules: list[BusinessRule], coverage_hi
                 "review_status": review_status,
                 "review_reason": review_reason,
                 "prompt_version": get_prompt_version(),
-                "extra": {},
-                "evidence": [],
+                "extra": {"semantic_review": semantic},
+                "evidence": evidence,
                 "rule_refs": refs,
                 "reasoning_type": reasoning,
                 "expected_behavior": expected,
@@ -323,12 +642,66 @@ def _apply_conflict_boundary(candidates: list[dict], rules: list[BusinessRule]) 
         expected = candidate.get("expected_behavior") or ""
         if not any(phrase in title for phrase in change_phrases):
             continue
-        if any(word in expected for word in ("成功", "允许", "通过")):
+        # “不允许”“未通过”均为负向结果。去除明确否定后再判断剩余正向描述。
+        positive = re.sub(r"(?:不|未|不得|不能|不会|无法|禁止)(?:成功|允许|通过)", "", expected)
+        if any(word in positive for word in ("成功", "允许", "通过")):
             candidate["review_status"] = "rejected"
             candidate["review_reason"] = "与不可修改字段规则冲突：不允许修改成功"
         elif candidate.get("review_status") == "draft":
             candidate["review_status"] = "needs_review"
             candidate["review_reason"] = "需确认系统是否存在修改入口及拒绝方式"
+
+
+class GenerationSourceChanged(ValueError):
+    """模型返回时来源已变，本批结果不能再写回。"""
+
+
+def _active_rules(db, requirement_id):
+    return (
+        db.query(BusinessRule)
+        .filter(BusinessRule.requirement_id == requirement_id, BusinessRule.stale.is_(False),
+                BusinessRule.review_status != "rejected", BusinessRule.superseded_by.is_(None))
+        .order_by(BusinessRule.id).populate_existing().all()
+    )
+
+
+def _source_snapshot(requirement, rules, evidence_by_rule=None):
+    return (
+        requirement.document_version_id, requirement.project_id, requirement.review_status,
+        requirement.module_name, requirement.title, requirement.description,
+        tuple((rid, tuple((item["evidence_id"], item["quote"], item["kind"], item["scope_digest"], item["section"], item["page"], item["paragraph"])
+                         for item in items)) for rid, items in sorted((evidence_by_rule or {}).items())),
+        tuple(requirement.preconditions or []), tuple(requirement.postconditions or []),
+        tuple((r.id, r.name, r.description, r.needs_confirmation, r.is_explicit, r.review_status,
+               r.analysis_revision, r.superseded_by, r.project_id) for r in rules),
+    )
+
+
+def _active_points(db, requirement_id):
+    return (
+        db.query(TestPoint)
+        .filter(
+            TestPoint.requirement_id == requirement_id,
+            TestPoint.deleted_at.is_(None),
+            TestPoint.stale.is_(False),
+            TestPoint.review_status != "rejected",
+        )
+        .populate_existing().all()
+    )
+
+
+def _recheck_source(db, requirement_id, before, dry_run):
+    # 模型返回后才进入短写事务。先占有写锁再重新读，避免用等待前缓存的锁定状态覆盖人工决定。
+    db.flush()
+    if not dry_run:
+        reserve_write(db)
+    current = db.get(Requirement, requirement_id, populate_existing=True)
+    rules = _active_rules(db, requirement_id)
+    if (not current or current.deleted_at or current.stale or obj_has_unresolved(current) or document_changed(db, current)
+            or before != _source_snapshot(current, rules, _scoped_evidence(db, current, rules))):
+        db.rollback()
+        raise GenerationSourceChanged("生成期间需求或规则已变化，未保存旧结果，请核对后重新生成")
+    return current, rules
 
 
 def regenerate_for_requirement(
@@ -349,26 +722,37 @@ def regenerate_for_requirement(
     requirement = db.get(Requirement, requirement_id)
     if requirement is None or requirement.deleted_at is not None or requirement.stale:
         return stats
-    rules = (
-        db.query(BusinessRule)
-        .filter(BusinessRule.requirement_id == requirement.id, BusinessRule.stale.is_(False))
-        .all()
-    )
+    if document_changed(db, requirement):
+        stats["clarifications"].append("文档已更新或不可用，请先重新分析当前版本并复核变更")
+        return stats
+    if obj_has_unresolved(requirement):
+        stats["clarifications"].append("需求变更待核对，请先确认冲突再生成测试点")
+        return stats
+    if requirement.review_status in ("needs_review", "rejected"):
+        stats["clarifications"].append("需求待复核或已驳回，不能生成测试点")
+        return stats
+    db.flush()
+    pasted = preparation_rules.is_pasted(requirement)
+    problem = ""
+    if pasted:
+        use_llm = False
+        stats["origin"] = preparation_rules.LOCAL_VERSION
+        problem = preparation_rules.prepare_generation(db, requirement, stats)
+    rules = [] if problem else _active_rules(db, requirement.id)
+    if pasted and not rules:
+        stats["clarifications"].append(problem or preparation_rules.UNVERIFIED)
+        db.rollback()  # 释放核对旧单时申请的短写锁。
+        return stats
+    evidence_by_rule = _scoped_evidence(db, requirement, rules)
+    current_evidence_by_rule = {rid:evidence_index(rows) for rid,rows in evidence_by_rule.items()}
+    before = _source_snapshot(requirement, rules, evidence_by_rule)
     stats["rules_total"] = len(rules)
 
     # B2 生成前覆盖规划：以当前有效测试点为基线计算「规则×维度」缺口，
     # 注入 LLM 生成提示，生成后同算法回算对照（不落新表、不阻断生成）。
     # docs/plans/17 阶段一：覆盖三态——已验证（关联+规则级证据）/ 未验证关联 / 未覆盖。
     valid_rules = [rule for rule in rules if not rule.needs_confirmation]
-    existing_points = (
-        db.query(TestPoint)
-        .filter(
-            TestPoint.requirement_id == requirement.id,
-            TestPoint.deleted_at.is_(None),
-            TestPoint.stale.is_(False),
-        )
-        .all()
-    )
+    existing_points = _active_points(db, requirement.id)
     evidence_rule_ids: set[int] = set()
     if valid_rules:
         evidence_rule_ids = {
@@ -381,7 +765,8 @@ def regenerate_for_requirement(
             .all()
         }
     plan = coverage_plan.build_coverage_plan(
-        requirement, valid_rules, existing_points, evidence_rule_ids=evidence_rule_ids
+        requirement, valid_rules, existing_points, evidence_rule_ids=evidence_rule_ids,
+        current_evidence_by_rule=current_evidence_by_rule
     )
     stats["coverage_plan"] = {
         "gap_count": plan["gap_count"],
@@ -389,16 +774,24 @@ def regenerate_for_requirement(
         "unverified_count": plan["unverified_count"],
     }
 
-    candidates, clarifications = _template_points(db, requirement, rules)
-    stats["clarifications"] = clarifications
-
+    llm_points = []
     llm_status = {"called": False, "status": "skipped", "error": ""}
     if use_llm:
         coverage_hint = coverage_plan.coverage_hint_text(plan)
-        llm_points, llm_status = _llm_points(requirement, rules, coverage_hint=coverage_hint)
+        llm_points, llm_status = _llm_points(requirement, rules, coverage_hint=coverage_hint,
+                                             verified_evidence=evidence_by_rule)
         llm_status["called"] = True
-        candidates = candidates + llm_points
+    templates, clarifications = _template_points(db, requirement, rules, fallback=llm_status["status"] != "ok")
+    candidates = templates + llm_points
+    stats["clarifications"] = clarifications
+    for point in candidates:
+        if pasted:
+            point["prompt_version"] = preparation_rules.LOCAL_VERSION
+        semantic = (point.get("extra") or {}).get("semantic_review")
+        if semantic is not None:
+            semantic["input_digest"] = input_digest(point)
     stats["llm"] = llm_status
+    requirement, rules = _recheck_source(db, requirement_id, before, dry_run)
 
     seen: set[str] = set()
     unique: list[dict] = []
@@ -407,6 +800,21 @@ def regenerate_for_requirement(
         if key in seen:
             for existing in unique:
                 if fingerprint.normalize_title(existing["title"]) == key:
+                    first = (existing.get("expected_behavior") or "").strip()
+                    second = (candidate.get("expected_behavior") or "").strip()
+                    if first and second and first != second:
+                        # 同标题不保证相同预期，合并时保留差异供人复核。
+                        existing["review_status"] = "needs_review"
+                        existing["review_reason"] = ("同名测试点另有预期：" + second)[:32]
+                        stats["clarifications"].append(f"「{candidate['title']}」存在不同预期：{first} / {second}")
+                    a = (existing.get("extra") or {}).get("semantic_review")
+                    b = (candidate.get("extra") or {}).get("semantic_review")
+                    if a is not None or b is not None:
+                        if (a and b and a != b) or first != second or existing.get("rule_refs") != candidate.get("rule_refs"):
+                            existing["review_status"] = "needs_review"
+                            existing["review_reason"] = existing.get("review_reason") or "同名测试点规则依据不同"
+                            existing["extra"] = {**(existing.get("extra") or {}), "semantic_review":{
+                                "policy_version":POLICY_VERSION,"expected_digest":digest(first),"checks":[]}}
                     for source in candidate.get("sources", []):
                         if source not in existing["sources"]:
                             existing["sources"].append(source)
@@ -423,18 +831,9 @@ def regenerate_for_requirement(
     candidates = unique
     _apply_conflict_boundary(candidates, rules)
 
-    # B2 生成后对照：缺口在候选点中的解决情况（同算法、同口径）
-    unresolved = coverage_plan.unresolved_after_generation(
-        plan, valid_rules, candidates, evidence_rule_ids=evidence_rule_ids
-    )
-    stats["coverage_plan"].update(
-        {
-            "resolved_count": max(0, plan["gap_count"] - len(unresolved)),
-            "unresolved_count": len(unresolved),
-            "unresolved": unresolved,
-        }
-    )
-
+    # 投影本批成功更新后的有效点，预演也保留未被覆盖的历史维度。
+    retained = {p.id: p for p in _active_points(db, requirement_id)}
+    written = []
     for candidate in candidates:
         existing = (
             db.query(TestPoint)
@@ -443,10 +842,11 @@ def regenerate_for_requirement(
                 TestPoint.fingerprint == candidate["fingerprint"],
                 TestPoint.deleted_at.is_(None),
             )
-            .first()
+            .populate_existing().first()
         )
         if existing is None:
             stats["inserted"] += 1
+            written.append(candidate)
             if not dry_run:
                 row = TestPoint(**candidate)
                 db.add(row)
@@ -458,20 +858,30 @@ def regenerate_for_requirement(
             continue
         if existing.review_status == "needs_review":
             stats["deferred"] += 1
-            if not dry_run and existing.stale:
-                # 待复核资产：内容不覆盖，但解除失效标记（本轮重新推导出它）
-                existing.stale = False
+            if existing.stale and all(
+                getattr(existing, key) == candidate.get(key)
+                for key in ("expected_behavior", "description", "rule_refs", "evidence")
+            ):
+                retained[existing.id] = existing
+                if not dry_run:
+                    apply_restore(existing)
             continue
+        retained.pop(existing.id, None)
+        written.append(candidate)
         stats["updated"] += 1
         if not dry_run:
             existing.title = candidate["title"]
             existing.description = candidate["description"]
             existing.module_name = candidate["module_name"]
+            if pasted:
+                existing.prompt_version = preparation_rules.LOCAL_VERSION
             existing.expected_behavior = candidate["expected_behavior"]
             existing.priority = candidate["priority"]
             existing.category = candidate["category"]
             existing.evidence = candidate["evidence"]
             existing.rule_refs = candidate["rule_refs"]
+            if "semantic_review" in (candidate.get("extra") or {}):
+                existing.extra = {**(existing.extra or {}), "semantic_review": candidate["extra"]["semantic_review"]}
             existing.reasoning_type = candidate["reasoning_type"]
             existing.review_status = candidate["review_status"]
             existing.review_reason = candidate["review_reason"]
@@ -481,21 +891,65 @@ def regenerate_for_requirement(
                     merged_sources.append(item)
             existing.sources = merged_sources
             existing.version = (existing.version or 1) + 1
-            existing.stale = False  # 重新生成复活失效资产
+            apply_restore(existing)
             _link(db, requirement.id, existing.id)
 
-    covered_rule_ids: set[int] = set()
-    for candidate in candidates:
-        for ref in candidate.get("rule_refs") or []:
-            rule_id = ref.get("rule_id")
-            if isinstance(rule_id, int):
-                covered_rule_ids.add(rule_id)
-    stats["rules_covered"] = len(covered_rule_ids)
-    stats["rules_uncovered"] = max(0, len(rules) - len(covered_rule_ids))
+    effective = [item for item in retained.values() if item.review_status not in ("needs_review", "rejected")]
+    effective.extend(row for row in written if row["review_status"] not in ("needs_review", "rejected"))
+    unresolved = coverage_plan.unresolved_after_generation(
+        plan, valid_rules, effective, evidence_rule_ids=evidence_rule_ids,
+        current_evidence_by_rule=current_evidence_by_rule
+    )
+    stats["coverage_plan"].update(
+        resolved_count=max(0, plan["gap_count"] - len(unresolved)),
+        unresolved_count=len(unresolved),
+        unresolved=unresolved,
+    )
+    covered_rule_ids = set()
+    for item in effective:
+        refs = item.get("rule_refs") if isinstance(item, dict) else item.rule_refs
+        covered_rule_ids.update(
+            ref["rule_id"] for ref in refs or [] if isinstance(ref, dict) and type(ref.get("rule_id")) is int
+            and semantic_rule_eligible(item, ref["rule_id"], current_rule=next((r for r in rules if r.id==ref["rule_id"]), None),
+            current_evidence=current_evidence_by_rule.get(ref["rule_id"], {}))
+        )
+    stats["rules_covered"] = len(covered_rule_ids & {r.id for r in rules})
+    stats["rules_uncovered"] = len(rules) - stats["rules_covered"]
+    # Add a strict semantic view; historical callers keep existing counts.
+    by_kind = {"target":0,"current":0,"inferred":0,"clarify":0}
+    verified_ids = set()
+    historical_ids = set()
+    for rule in rules:
+        kinds = {clause["kind"] for clause in classify_clauses(rule.description)}
+        kind = next(iter(kinds)) if len(kinds) == 1 else "clarify"
+        if rows := evidence_by_rule.get(rule.id):
+            row_kinds = {row["kind"] for row in rows}
+            if row_kinds != {"target"} or not needs_clarification(rule.description):
+                kind = next(iter(row_kinds)) if len(row_kinds) == 1 else "clarify"
+        by_kind[kind] += 1
+        if kind != "target" or rule.needs_confirmation:
+            continue
+        for item in effective:
+            refs = item.get("rule_refs") if isinstance(item, dict) else item.rule_refs
+            if not any(isinstance(ref, dict) and type(ref.get("rule_id")) is int and ref["rule_id"]==rule.id for ref in refs or []):
+                continue
+            meta = (item.get("extra") if isinstance(item, dict) else item.extra) or {}
+            if "semantic_review" not in meta:
+                historical_ids.add(rule.id)
+            elif semantic_rule_eligible(item, rule.id, current_rule=rule,
+                                           current_evidence=current_evidence_by_rule.get(rule.id, {})):
+                verified_ids.add(rule.id)
+    stats["semantic_coverage"] = {"policy_version":POLICY_VERSION, "rule_kinds":by_kind,
+        "target_total":by_kind["target"], "verified_design":len(verified_ids),
+        "historical_unverified":len(historical_ids-verified_ids),
+        "unverified_targets":by_kind["target"]-len(verified_ids)}
+
 
     if dry_run:
         db.rollback()
     else:
+        db.flush()
+        stats["clarifications"].extend(review_refund_points(db, requirement))
         db.commit()
     return stats
 

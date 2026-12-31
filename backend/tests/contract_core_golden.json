@@ -1,0 +1,459 @@
+{
+  "meta": {
+    "schema_version": 1,
+    "generated_at": "2026-12-17T21:29:06",
+    "generated_from_commit": "cf3afee644ddc82594132367e0c2630efefdf7e2",
+    "pre_refactor_checker_sha256": {
+      "check-project-contract.mjs": "31fe8571f705595755f46d12d7a040df24ae253091e9aecac3c4749303d1c311",
+      "check-execution-contract.mjs": "541efe0c3a8ac1f2264181a4feddb63302cb2ffeeeddb887709c3030b3ce3f62"
+    },
+    "pre_refactor_source_sha256": {
+      "projects.ts": "9c4dc893db5b118944601ef875b86be551b9ab7a28d3db13dfc98aed6df64e6e",
+      "executions.ts": "ce2e94c2bfab20ce2d48e750b9df4ac458404fb6ee199d480ecb4f89f05ebb70"
+    },
+    "note": "Golden 由重构前（方案85 修改检查器之前）的检查器生成；正常测试禁止更新。"
+  },
+  "cases": {
+    "project-baseline-pass": {
+      "checker": "project",
+      "description": "原始正确契约通过（基线工件 ↔ projects.ts）",
+      "categories": [
+        "baseline-pass"
+      ],
+      "expect_exit": 0,
+      "locate": null,
+      "exit_code": 0,
+      "stdout": "项目契约检查通过：ProjectBrief ↔ Project、ProjectPage ↔ ProjectPage、ProjectArchiveAffected ↔ ProjectArchiveAffected、ProjectArchivePreview ↔ ProjectArchivePreview、ProjectArchiveConfirmed ↔ ProjectArchiveConfirmed的必填性、类型、字面量、引用与可空性一致。\n  - 已比对基线必需依赖字段：35 个\n  - 归档响应联合：ProjectArchivePreview | ProjectArchiveConfirmed ↔ ProjectArchiveResponse\n  - 前端 API：deleteProject → ProjectArchiveResponse；listProjects → ProjectPage\n  - 基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts\n  - 未提供 --openapi：仅核对基线工件 ↔ 前端；后端 live 字段由 pytest 传入 --openapi 核对",
+      "stderr": ""
+    },
+    "project-live-additive-dynamic-pass": {
+      "checker": "project",
+      "description": "后端兼容新增动态统计字段通过（live 额外字段允许）",
+      "categories": [
+        "backend-additive",
+        "dynamic-fields"
+      ],
+      "expect_exit": 0,
+      "locate": null,
+      "exit_code": 0,
+      "stdout": "项目契约检查通过：ProjectBrief ↔ Project、ProjectPage ↔ ProjectPage、ProjectArchiveAffected ↔ ProjectArchiveAffected、ProjectArchivePreview ↔ ProjectArchivePreview、ProjectArchiveConfirmed ↔ ProjectArchiveConfirmed的必填性、类型、字面量、引用与可空性一致。\n  - 已比对基线必需依赖字段：35 个\n  - 归档响应联合：ProjectArchivePreview | ProjectArchiveConfirmed ↔ ProjectArchiveResponse\n  - 前端 API：deleteProject → ProjectArchiveResponse；listProjects → ProjectPage\n  - 基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts\n  - live OpenAPI 基线字段/响应引用核对通过（允许额外兼容字段）：<CASE>/project.live.openapi.json",
+      "stderr": ""
+    },
+    "project-required-field-removed-fail": {
+      "checker": "project",
+      "description": "前端删除必填依赖字段失败",
+      "categories": [
+        "required-field-removed",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectBrief.name",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectBrief.name：前端未声明基线依赖字段（删除/漏声明前端依赖字段）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-type-changed-fail": {
+      "checker": "project",
+      "description": "字段类型改变失败",
+      "categories": [
+        "type-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectBrief.description",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectBrief.description：类型不一致（基线 string，前端 number）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-nullability-changed-fail": {
+      "checker": "project",
+      "description": "字段可空性改变失败",
+      "categories": [
+        "nullability-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectBrief.description",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectBrief.description：可空性不一致（基线非空，但前端允许 null）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-requiredness-changed-fail": {
+      "checker": "project",
+      "description": "字段必填性改变失败",
+      "categories": [
+        "requiredness-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectBrief.is_builtin",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectBrief.is_builtin：必填性不一致（基线 required，但前端为可选/允许 undefined）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-literal-changed-fail": {
+      "checker": "project",
+      "description": "字面量（const）改变失败",
+      "categories": [
+        "enum-literal-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectArchivePreview.deleted",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectArchivePreview.deleted：字面量不一致（基线 false，前端 true）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-union-branch-removed-fail": {
+      "checker": "project",
+      "description": "归档响应联合分支删除失败",
+      "categories": [
+        "union-branch",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectArchiveConfirmed",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（3 项）：\n- 基线工件：DELETE /api/projects/{project_id} 200 缺少联合分支 ProjectArchiveConfirmed\n- 基线工件：DELETE /api/projects/{project_id} 200 联合分支应恰好为 ProjectArchivePreview | ProjectArchiveConfirmed，实际 ProjectArchivePreview\n- ProjectArchiveResponse：联合成员应恰好为基线归档分支 ProjectArchivePreview（不允许额外/非引用成员），实际 ProjectArchivePreview | ProjectArchiveConfirmed\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-union-branch-unexpected-fail": {
+      "checker": "project",
+      "description": "归档响应联合非法增加分支失败",
+      "categories": [
+        "union-branch",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectError",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（3 项）：\n- 基线工件：DELETE /api/projects/{project_id} 200 出现未契约化联合分支 ProjectError\n- 基线工件：DELETE /api/projects/{project_id} 200 联合分支应恰好为 ProjectArchivePreview | ProjectArchiveConfirmed，实际 ProjectArchivePreview | ProjectArchiveConfirmed | ProjectError\n- ProjectArchiveResponse：联合成员应恰好为基线归档分支 ProjectArchivePreview | ProjectArchiveConfirmed | ProjectError（不允许额外/非引用成员），实际 ProjectArchivePreview | ProjectArchiveConfirmed\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-nested-object-drift-fail": {
+      "checker": "project",
+      "description": "嵌套对象（ProjectArchiveAffected）字段漂移失败",
+      "categories": [
+        "nested-object-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectArchiveAffected.testcases",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectArchiveAffected.testcases：后端类型漂移（基线 number，live string）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts；live OpenAPI：<CASE>/project.live.openapi.json"
+    },
+    "project-array-member-type-fail": {
+      "checker": "project",
+      "description": "数组成员类型错误失败（ProjectPage.items）",
+      "categories": [
+        "array-member-type",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectPage.items",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectPage.items：数组元素类型不一致（基线 ProjectBrief[]（前端应为 Project[]），前端 ProjectArchiveAffected[]）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-ref-error-fail": {
+      "checker": "project",
+      "description": "$ref 引用无法解析失败",
+      "categories": [
+        "ref-error",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "MissingBrief",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败：无法解析 $ref：#/components/schemas/MissingBrief"
+    },
+    "project-api-return-changed-fail": {
+      "checker": "project",
+      "description": "前端 API 返回类型变化失败（listProjects）",
+      "categories": [
+        "api-return",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "listProjects",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- listProjects 返回类型应为 Promise<ProjectPage>，实际 Promise<Project>\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-union-alias-changed-fail": {
+      "checker": "project",
+      "description": "前端归档联合别名成员变化失败",
+      "categories": [
+        "union-branch",
+        "api-return",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectArchiveResponse",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectArchiveResponse：联合成员应恰好为基线归档分支 ProjectArchivePreview | ProjectArchiveConfirmed（不允许额外/非引用成员），实际 ProjectArchivePreview\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-index-signature-fail": {
+      "checker": "project",
+      "description": "宽泛索引签名仍然失败",
+      "categories": [
+        "index-signature",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "Project",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- 前端 Project 含索引签名（不允许用宽泛索引绕过依赖字段校验）\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "project-frontend-extra-field-fail": {
+      "checker": "project",
+      "description": "前端声明基线外字段仍然失败",
+      "categories": [
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ProjectBrief.future_ui_hint",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "项目契约检查失败（1 项）：\n- ProjectBrief.future_ui_hint：前端声明了基线契约外字段；如为新增依赖字段，请更新基线工件/契约\n  基线工件：<CASE>/project.contract.json；前端源码：<CASE>/projects.ts"
+    },
+    "execution-baseline-pass": {
+      "checker": "execution",
+      "description": "原始正确契约通过（基线工件 ↔ executions.ts）",
+      "categories": [
+        "baseline-pass"
+      ],
+      "expect_exit": 0,
+      "locate": null,
+      "exit_code": 0,
+      "stdout": "执行契约检查通过：CandidateObservation ↔ CandidateObservation、ExecutionSummary ↔ ExecutionSummary、ExecutionPage ↔ ExecutionPage、ExecutionBrief ↔ ExecutionBrief、ExecutionResult ↔ ExecutionResult、ExecutionDetail ↔ ExecutionDetail、ExecutionFailureSummary ↔ ExecutionFailureSummary、ExecutionPreviewCase ↔ ExecutionPreviewCase、ExecutionPreview ↔ ExecutionPreview、ExecutionSyncResponse ↔ ExecutionSyncResponse、ExecutionBackgroundResponse ↔ ExecutionBackgroundResponse、ExecutionCancelResponse ↔ ExecutionCancelResponse的必填性、类型、枚举/字面量、引用、数组、动态对象与可空性一致。\n  - 已比对基线依赖字段：107 个\n  - 创建响应联合：ExecutionSyncResponse | ExecutionBackgroundResponse ↔ ExecutionCreateResponse\n  - 前端 API：listExecutions→ExecutionPage、getExecution→ExecutionDetail、previewExecution→ExecutionPreview、createExecution→ExecutionCreateResponse、cancelExecution→ExecutionCancelResponse\n  - 基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts\n  - 未提供 --openapi：仅核对基线工件 ↔ 前端；后端 live 字段由 pytest 传入 --openapi 核对",
+      "stderr": ""
+    },
+    "execution-live-additive-dynamic-pass": {
+      "checker": "execution",
+      "description": "后端兼容新增字段通过，动态 snapshot 开放映射保持",
+      "categories": [
+        "backend-additive",
+        "dynamic-fields"
+      ],
+      "expect_exit": 0,
+      "locate": null,
+      "exit_code": 0,
+      "stdout": "执行契约检查通过：CandidateObservation ↔ CandidateObservation、ExecutionSummary ↔ ExecutionSummary、ExecutionPage ↔ ExecutionPage、ExecutionBrief ↔ ExecutionBrief、ExecutionResult ↔ ExecutionResult、ExecutionDetail ↔ ExecutionDetail、ExecutionFailureSummary ↔ ExecutionFailureSummary、ExecutionPreviewCase ↔ ExecutionPreviewCase、ExecutionPreview ↔ ExecutionPreview、ExecutionSyncResponse ↔ ExecutionSyncResponse、ExecutionBackgroundResponse ↔ ExecutionBackgroundResponse、ExecutionCancelResponse ↔ ExecutionCancelResponse的必填性、类型、枚举/字面量、引用、数组、动态对象与可空性一致。\n  - 已比对基线依赖字段：107 个\n  - 创建响应联合：ExecutionSyncResponse | ExecutionBackgroundResponse ↔ ExecutionCreateResponse\n  - 前端 API：listExecutions→ExecutionPage、getExecution→ExecutionDetail、previewExecution→ExecutionPreview、createExecution→ExecutionCreateResponse、cancelExecution→ExecutionCancelResponse\n  - 基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts\n  - live OpenAPI 基线字段/响应引用核对通过（允许额外兼容字段）：<CASE>/execution.live.openapi.json",
+      "stderr": ""
+    },
+    "execution-required-field-removed-fail": {
+      "checker": "execution",
+      "description": "前端删除必填依赖字段失败",
+      "categories": [
+        "required-field-removed",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary.project_status",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionSummary.project_status：前端未声明基线依赖字段（删除/漏声明前端依赖字段）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-type-changed-fail": {
+      "checker": "execution",
+      "description": "字段类型改变失败",
+      "categories": [
+        "type-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary.project_status",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionSummary.project_status：类型不一致（基线 string，前端 number）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-nullability-changed-fail": {
+      "checker": "execution",
+      "description": "字段可空性改变失败",
+      "categories": [
+        "nullability-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary.environment_id",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionSummary.environment_id：可空性不一致（基线允许 null，前端未声明 null）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-requiredness-changed-fail": {
+      "checker": "execution",
+      "description": "字段必填性改变失败",
+      "categories": [
+        "requiredness-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary.project_status",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionSummary.project_status：必填性不一致（基线 required，但前端为可选/允许 undefined）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-enum-changed-fail": {
+      "checker": "execution",
+      "description": "枚举联合改变失败（selection_mode）",
+      "categories": [
+        "enum-literal-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionPreview.selection_mode",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionPreview.selection_mode：枚举/字面量联合不一致（基线 [\"explicit\",\"filtered\"]，前端 \"explicit\"）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-literal-changed-fail": {
+      "checker": "execution",
+      "description": "字面量改变失败（cancelled）",
+      "categories": [
+        "enum-literal-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionCancelResponse.cancelled",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionCancelResponse.cancelled：字面量不一致（基线 true，前端 false）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-union-branch-unexpected-fail": {
+      "checker": "execution",
+      "description": "创建响应联合非法增加分支失败",
+      "categories": [
+        "union-branch",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionPolicyError",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（2 项）：\n- 基线工件：POST /api/executions 200 出现未契约化联合分支 ExecutionPolicyError\n- 基线工件：POST /api/executions 200 联合分支应恰好为 ExecutionSyncResponse | ExecutionBackgroundResponse，实际 ExecutionSyncResponse | ExecutionBackgroundResponse | ExecutionPolicyError\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-nested-object-drift-fail": {
+      "checker": "execution",
+      "description": "嵌套对象（ExecutionPreviewCase）字段漂移失败",
+      "categories": [
+        "nested-object-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionPreviewCase.level",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionPreviewCase.level：后端类型漂移（基线 string，live number）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts；live OpenAPI：<CASE>/execution.live.openapi.json"
+    },
+    "execution-array-member-type-fail": {
+      "checker": "execution",
+      "description": "数组成员类型错误失败（ExecutionPage.items）",
+      "categories": [
+        "array-member-type",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionPage.items",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionPage.items：数组元素类型不一致（基线 ExecutionSummary[]（前端应为 ExecutionSummary[]），前端 ExecutionBrief[]）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-ref-error-fail": {
+      "checker": "execution",
+      "description": "$ref 引用无法解析失败",
+      "categories": [
+        "ref-error",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "MissingExecution",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败：无法解析 $ref：#/components/schemas/MissingExecution"
+    },
+    "execution-api-return-changed-fail": {
+      "checker": "execution",
+      "description": "前端 API 精确返回类型变化失败（getExecution）",
+      "categories": [
+        "api-return",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "getExecution",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- getExecution 返回类型应为 Promise<ExecutionDetail>，实际 Promise<ExecutionSummary>\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-union-alias-changed-fail": {
+      "checker": "execution",
+      "description": "前端创建联合别名成员变化失败",
+      "categories": [
+        "union-branch",
+        "api-return",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionCreateResponse",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionCreateResponse：联合成员应恰好为 ExecutionSyncResponse | ExecutionBackgroundResponse（不允许额外/非引用成员），实际 ExecutionSyncResponse\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-index-signature-fail": {
+      "checker": "execution",
+      "description": "宽泛索引签名仍然失败",
+      "categories": [
+        "index-signature",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- 前端 ExecutionSummary 含索引签名（不允许用宽泛索引绕过依赖字段校验）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-frontend-extra-field-fail": {
+      "checker": "execution",
+      "description": "前端声明基线外字段仍然失败",
+      "categories": [
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionSummary.future_ui_hint",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionSummary.future_ui_hint：前端声明了基线契约外字段；如为新增依赖字段，请更新基线工件/契约\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    },
+    "execution-dynamic-map-closed-fail": {
+      "checker": "execution",
+      "description": "动态 snapshot 从开放映射改闭合时失败（动态字段保留保护）",
+      "categories": [
+        "dynamic-fields",
+        "nested-object-drift",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionResult.request_snapshot",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（1 项）：\n- ExecutionResult.request_snapshot：后端类型漂移（基线 map-open<any>，live map-closed）\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts；live OpenAPI：<CASE>/execution.live.openapi.json"
+    },
+    "execution-union-branch-removed-fail": {
+      "checker": "execution",
+      "description": "创建响应联合分支删除失败",
+      "categories": [
+        "union-branch",
+        "error-location"
+      ],
+      "expect_exit": 1,
+      "locate": "ExecutionBackgroundResponse",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "执行契约检查失败（2 项）：\n- 基线工件：POST /api/executions 200 缺少联合分支 ExecutionBackgroundResponse\n- 基线工件：POST /api/executions 200 联合分支应恰好为 ExecutionSyncResponse | ExecutionBackgroundResponse，实际 ExecutionSyncResponse\n  基线工件：<CASE>/execution.contract.json；前端源码：<CASE>/executions.ts"
+    }
+  }
+}

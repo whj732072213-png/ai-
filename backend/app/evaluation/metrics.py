@@ -42,31 +42,54 @@ def metric_association(snapshot: dict, valid_requirement_ids: set, valid_point_i
     return {"code": "association", "status": "passed" if ok else "failed", "issues": [] if ok else ["invalid_association"]}
 
 
-def metric_expected_verifiability(snapshot: dict) -> dict:
+# 有些预期只用几种套话拼成一句长句。仅在所有分句均为空泛说明时提示，
+# 避免把包含具体金额、状态或界面文案的组合预期误判为笼统。
+_GENERIC_RESULT = re.compile(
+    r"(?:系统|用户|页面|界面|数据|业务|功能|操作|执行|处理|显示|返回|运行|流程|实际|最终|结果|一切|均|都|完全|应当|应该|应|能|可以|保持|的)*"
+    r"(?:正常|成功|正确|符合预期(?:结果)?|无异常|通过|待定|待确认|待补充|TBD|TODO)", re.I
+)
+_OBSERVABLE_RESULT = re.compile(
+    r"(?:状态(?:栏|字段|值)?|提示框|结果字段|标记)显示(?:为)?(?:成功|失败|通过|不通过|待确认)|"
+    r"(?:页面|界面)显示(?:为)?待确认|"
+    r"(?:状态|结果|字段|提示|标记)(?:显示)?(?:变更为|变为|为|是|设为|[=：:])|"
+    r"(?:显示|提示|返回|出现|弹出)[“‘「\"']|[0-9]+(?:元|条|次|件|%|秒|分钟)"
+)
+
+
+def metric_expected_verifiability(snapshot: dict, *, disputed_rule_ids=None) -> dict:
     expected = (snapshot.get("expected_result") or "").strip()
     if not expected or len(expected) <= 1:
         return {"code": "expected_verifiability", "status": "failed", "issues": ["empty_expected"]}
-    if any(pattern in expected for pattern in VAGUE_PATTERNS) and len(expected) <= VAGUE_BARE_MAX_LEN:
+    if disputed_rule_ids and any(
+        isinstance(ref, dict) and type(ref.get("rule_id")) is int and ref["rule_id"] in disputed_rule_ids
+        for ref in snapshot.get("rule_refs") or []
+    ):
+        return {"code": "expected_verifiability", "status": "needs_review", "issues": ["source_rule_conflict"]}
+    compact = _norm(expected)
+    clauses = [part for part in re.split(r"[，,。.!！；;、]+", compact) if part]
+    generic = bool(clauses) and all(_GENERIC_RESULT.fullmatch(part) for part in clauses)
+    short = len(compact) <= VAGUE_BARE_MAX_LEN and any(pattern in compact for pattern in VAGUE_PATTERNS)
+    if (generic or short) and not _OBSERVABLE_RESULT.search(compact):
         return {"code": "expected_verifiability", "status": "needs_review", "issues": ["vague_expected_result"]}
     return {"code": "expected_verifiability", "status": "passed", "issues": []}
 
 
-def _duplicate_keys(snapshots: list[dict]) -> list[str]:
-    keys = []
-    for snapshot in snapshots:
-        keys.append(
-            _norm(snapshot.get("name"))
-            + "|"
-            + _norm("".join(snapshot.get("steps") or []))
-            + "|"
-            + _norm(snapshot.get("expected_result"))
+def _duplicate_keys(snapshots: list[dict]) -> list[tuple]:
+    # 前置条件不同（例如已支付和未支付）是不同验证场景；保留每一步的边界。
+    return [
+        (
+            _norm(s.get("name")),
+            tuple(map(_norm, s.get("preconditions") or [])),
+            tuple(map(_norm, s.get("steps") or [])),
+            _norm(s.get("expected_result")),
         )
-    return keys
+        for s in snapshots
+    ]
 
 
 def metric_duplicate(snapshots: list[dict]) -> dict:
     keys = _duplicate_keys(snapshots)
-    first: dict[str, int] = {}
+    first: dict[tuple, int] = {}
     duplicates: list[dict] = []
     for index, key in enumerate(keys):
         if key in first:
@@ -76,24 +99,85 @@ def metric_duplicate(snapshots: list[dict]) -> dict:
     return {"code": "duplicate_detection", "count": len(duplicates), "groups": duplicates}
 
 
+def _conflicting_requirements(snapshot: dict, point_to_requirement: dict) -> bool:
+    """只对取样时两条明确且相互矛盾的需求引用判定错挂。"""
+    direct = snapshot.get("requirement_id")
+    via_point = point_to_requirement.get(snapshot.get("test_point_id"))
+    return direct is not None and via_point is not None and direct != via_point
+
+
 def metric_traceability(snapshot: dict, valid_requirement_ids: set, point_to_requirement: dict) -> dict:
     rid = snapshot.get("requirement_id")
     pid = snapshot.get("test_point_id")
     if not rid and not pid:
         return {"code": "traceability", "status": "skipped", "issues": ["no_association"]}
+    if _conflicting_requirements(snapshot, point_to_requirement):
+        return {"code": "traceability", "status": "failed", "issues": ["case_point_requirement_mismatch"]}
     traceable = (rid and rid in valid_requirement_ids) or (
         pid and point_to_requirement.get(pid) in valid_requirement_ids
     )
     return {"code": "traceability", "status": "passed" if traceable else "failed", "issues": [] if traceable else ["not_traceable"]}
 
 
+# ---------------------------------------------------------------- docs/plans/55：接口来源分层评测（R1）
+
+def metric_contract_source(snapshot: dict, valid_spec_ids: set | None) -> dict:
+    """契约来源追溯：接口用例快照必须能追溯到有效 ApiSpec。无 api_spec_id → failed，不得误判通过。"""
+    spec_id = snapshot.get("api_spec_id")
+    if not spec_id:
+        return {"code": "contract_source", "status": "failed", "issues": ["spec_missing"]}
+    if valid_spec_ids is not None and spec_id not in valid_spec_ids:
+        return {"code": "contract_source", "status": "failed", "issues": ["spec_invalid"]}
+    return {"code": "contract_source", "status": "passed", "issues": []}
+
+
+def metric_document_source(snapshot: dict, spec_doc_map: dict, valid_document_ids: set | None) -> dict:
+    """文档来源追溯：ApiSpec → Document 未删除。契约无文档引用 → skipped（不适用）；文档已删除 → failed。"""
+    spec_id = snapshot.get("api_spec_id")
+    if not spec_id:
+        return {"code": "document_source", "status": "skipped", "issues": ["spec_missing"]}
+    doc_id = spec_doc_map.get(spec_id)
+    if doc_id is None:
+        return {"code": "document_source", "status": "skipped", "issues": ["no_document_ref"]}
+    if valid_document_ids is not None and doc_id not in valid_document_ids:
+        return {"code": "document_source", "status": "failed", "issues": ["document_missing"]}
+    return {"code": "document_source", "status": "passed", "issues": []}
+
+
+def metric_business_association(
+    snapshot: dict,
+    point_source: str | None,
+    valid_requirement_ids: set,
+    point_to_requirement: dict,
+) -> dict:
+    """业务需求关联：测试点→需求有效则通过；来源为契约/fuzz（rule/schemathesis）且无需求关联 → not_applicable
+    （不判失败）；其他来源无有效需求关联 → failed。"""
+    rid = snapshot.get("requirement_id")
+    pid = snapshot.get("test_point_id")
+    if _conflicting_requirements(snapshot, point_to_requirement):
+        return {"code": "business_association", "status": "failed", "issues": ["case_point_requirement_mismatch"]}
+    linked = False
+    if rid and rid in valid_requirement_ids:
+        linked = True
+    elif pid and point_to_requirement.get(pid) in valid_requirement_ids:
+        linked = True
+    if linked:
+        return {"code": "business_association", "status": "passed", "issues": []}
+    if (point_source or "") in ("rule", "schemathesis"):
+        return {"code": "business_association", "status": "not_applicable", "issues": ["no_requirement_by_source"]}
+    if not rid and not pid:
+        return {"code": "business_association", "status": "failed", "issues": ["no_association"]}
+    return {"code": "business_association", "status": "failed", "issues": ["not_traceable"]}
+
+
 def overall_status(results: list[dict]) -> str:
-    statuses = [result["status"] for result in results]
+    """docs/plans/55：not_applicable 视同 skipped——不进入失败、不进入分母。"""
+    statuses = [item.get("status") if isinstance(item, dict) else None for item in results]
     if any(status == "failed" for status in statuses):
         return "failed"
-    if any(status == "needs_review" for status in statuses):
+    if any(status not in ("passed", "failed", "skipped", "not_applicable") for status in statuses):
         return "needs_review"
-    if statuses and all(status == "skipped" for status in statuses):
+    if all(status in ("skipped", "not_applicable") for status in statuses):
         return "skipped"
     return "passed"
 

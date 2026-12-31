@@ -149,8 +149,23 @@ def _log(
             )
             db.commit()
     except Exception:  # noqa: BLE001
-        # 日志表不可用（如全新检出未迁移）时静默：日志写入失败不得破坏 LLM 主链路
-        pass
+        # 不打印异常或参数，避免 SQL、请求内容或密钥进入日志。
+        logger.warning("模型调用记录未写入，本次用量可能未计入统计")
+
+
+def llm_signature() -> dict:
+    """docs/plans/55：评审器分组签名（model + prompt_version），用于校准池分组统计。
+
+    不抛异常：无 Key 时返回空签名，校准统计按空组聚合。
+    """
+    try:
+        config = _resolve_config()
+    except Exception:  # noqa: BLE001
+        config = {}
+    return {
+        "model": config.get("model") or "",
+        "prompt_version": settings.prompt_version or "",
+    }
 
 
 def call_structured(
@@ -161,6 +176,7 @@ def call_structured(
     spec_hash: str = "",
     operation_id: str = "",
     task_type: str = "",
+    use_cache: bool = True,
 ) -> tuple[T, bool]:
     config = _resolve_config()
     model = config["model"]
@@ -177,23 +193,26 @@ def call_structured(
         max_tokens=max_tokens,
     )
 
-    cached = get_cached(key)
-    if cached is not None:
-        try:
-            data = schema.model_validate_json(cached)
-            _log(
-                cache_hit=True,
-                status="cache_hit",
-                operation_id=operation_id,
-                spec_hash=spec_hash,
-                request_hash=key,
-                model=model,
-                task_type=task_type,
-            )
-            return data, True
-        except ValidationError:
-            # 坏缓存必须作废：否则每次命中→校验失败→重新计费
-            invalidate_cached(key)
+    # use_cache=False：强制重新调用模型（跳过读缓存，成功后仍回写最新结果），
+    # 供「跳过缓存重新抽取」显式请求使用；否则同输入永远重放旧产出，失效条目无法被重新判断。
+    if use_cache:
+        cached = get_cached(key)
+        if cached is not None:
+            try:
+                data = schema.model_validate_json(cached)
+                _log(
+                    cache_hit=True,
+                    status="cache_hit",
+                    operation_id=operation_id,
+                    spec_hash=spec_hash,
+                    request_hash=key,
+                    model=model,
+                    task_type=task_type,
+                )
+                return data, True
+            except ValidationError:
+                # 坏缓存必须作废：否则每次命中→校验失败→重新计费
+                invalidate_cached(key)
 
     client = _client(config)
     last_error: Exception | None = None
@@ -248,7 +267,22 @@ def call_structured(
         choices = getattr(resp, "choices", None) or []
         if not choices:
             raise LLMGenerationError("LLM 返回为空（无 choices）")
-        content = choices[0].message.content or "{}"
+        content = (choices[0].message.content or "").strip()
+        if not content:
+            # P0-02：空 content 不是「合法空结果」。若退化为 "{}"，会通过所有结果
+            # schema 的空列表默认值校验，被计为 succeeded 并写入缓存；需求分析随后
+            # 会把本轮未出现的旧需求当成「缺席」批量置 stale。必须按调用失败重试。
+            last_error = LLMGenerationError("LLM 返回空内容")
+            _log(
+                cache_hit=False,
+                status="empty",
+                operation_id=operation_id,
+                spec_hash=spec_hash,
+                request_hash=key,
+                model=model,
+                task_type=task_type,
+            )
+            continue
         usage = resp.usage
         tokens_in = usage.prompt_tokens if usage else 0
         tokens_out = usage.completion_tokens if usage else 0
@@ -286,7 +320,7 @@ def call_structured(
         set_cached(key, content)
         return data, False
 
-    raise LLMGenerationError("LLM JSON failed Pydantic validation after retries", last_error)
+    raise LLMGenerationError("LLM 输出为空或 JSON 未通过结构校验（已重试）", last_error)
 
 
 def call_vision(prompt: str, image_bytes: bytes, mime: str = "image/png", *, max_tokens: int = 3000) -> str:
@@ -320,3 +354,15 @@ def call_vision(prompt: str, image_bytes: bytes, mime: str = "image/png", *, max
     if not choices:
         raise LLMGenerationError("视觉模型返回为空（无 choices）")
     return (choices[0].message.content or "").strip()
+
+
+def preview_choice(system: str, text: str, schema: Type[T]) -> T:
+    """一次只读辅助选择。复用模型配置与并发门禁，不把短需求写入缓存或日志。"""
+    config = {**_resolve_config(), "timeout": 8}
+    with _client(config) as client, job_governance.llm_slot():
+        response = client.chat.completions.create(
+            model=config["model"], temperature=config["temperature"], max_tokens=512,
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
+        )
+    return schema.model_validate_json(response.choices[0].message.content)

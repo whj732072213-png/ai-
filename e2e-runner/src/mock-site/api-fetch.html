@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>API 500 注入页</title>
+  <h1>接口 500 注入</h1>
+  <p id="marker">请求中</p>
+  <script>
+    fetch("/api/data")
+      .then(() => {
+        document.querySelector("#marker").textContent = "请求完成";
+      })
+      .catch(() => {
+        document.querySelector("#marker").textContent = "请求完成";
+      });
+  </script>
+</html>

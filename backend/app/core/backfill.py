@@ -3,6 +3,7 @@ import re
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
+from app.core.version_snapshots import api_case
 from app.models import ApiSpec, TestCase, TestCaseVersion, TestPoint
 from app.testpoint import mutation
 
@@ -80,18 +81,6 @@ def _case_fingerprint(case: TestCase) -> str:
     )
 
 
-def _case_snapshot(case: TestCase) -> dict:
-    return {
-        "name": case.name,
-        "request": case.request,
-        "assertions": case.assertions,
-        "level": case.level,
-        "status": case.status,
-        "review_reason": case.review_reason,
-        "version": case.version,
-    }
-
-
 def backfill(db: Session, dry_run: bool = False) -> dict:
     stats = {"points": 0, "cases": 0, "versions": 0}
 
@@ -159,7 +148,7 @@ def backfill(db: Session, dry_run: bool = False) -> dict:
                     TestCaseVersion(
                         case_id=case.id,
                         version=case.version or 1,
-                        snapshot=_case_snapshot(case),
+                        snapshot=api_case(case),
                         change_source="legacy",
                         reason="backfill",
                     )

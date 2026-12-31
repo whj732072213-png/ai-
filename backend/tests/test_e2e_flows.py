@@ -123,7 +123,16 @@ def _fake_call(system, user, schema, **kwargs):
     elif name == "RequirementPointList":
         content = POINTS_JSON
     elif name == "FunctionalCaseResult":
-        content = CASES_JSON
+        # Generate positive controls with explicit business links and observable results.
+        example = json.loads(CASES_JSON)
+        case = example["cases"][0]
+        if "每人只能提交一次有效申请" in user:
+            case.update(title="同一员工重复提交入职申请", steps=["完成首次申请", "再次提交相同申请"],
+                        covered_rules=["每人只能提交一次有效申请"], expected_result="重复提交会被拒绝")
+        elif "审批通过后才能创建账号" in user:
+            case.update(title="审批通过后创建员工账号", steps=["审核入职申请", "尝试创建员工账号"],
+                        covered_rules=["审批通过后才能创建账号"], expected_result="审批通过后才能创建员工账号")
+        content = json.dumps(example, ensure_ascii=False)
     else:
         content = '{"cases": [], "points": []}'
     return schema.model_validate_json(content), False
@@ -243,8 +252,12 @@ def test_full_golden_flow(client, tmp_path):
     assert "审批通过后创建员工账号" in titles
     assert any("员工入职申请" in title for title in titles)
 
-    target = points["items"][0]["id"]
-    old_title = points["items"][0]["title"]
+    # Plan 102: a title-only model draft without evidence must not
+    # become eligible merely because bulk review changed its status.
+    # Pick a real template point to continue the approved golden path.
+    good = next(item for item in points["items"] if item["source"]=="requirement" and item["review_status"]=="draft")
+    target = good["id"]
+    old_title = good["title"]
     client.patch(f"/api/testpoints/{target}", json={"title": "自定义测试点标题", "reviewer": "e2e", "reason": "e2e"})
     after = _points(client, pid, rid)
     updated = next(item for item in after["items"] if item["id"] == target)
@@ -252,19 +265,30 @@ def test_full_golden_flow(client, tmp_path):
     assert updated["title"] != old_title
 
     bulk = client.post("/api/testpoints/bulk-review", json={"ids": point_ids, "action": "approve"})
-    assert bulk.json()["affected"] == len(point_ids)
+    # Two exact rule templates. The generic main flow and unbound model drafts must stay out.
+    expected_approvals = 2
+    assert stats["semantic_coverage"]["verified_design"] == 2
+    assert bulk.json()["affected"]==expected_approvals
+    assert bulk.json().get("skipped_semantic",0)==len(point_ids)-expected_approvals
 
     single = client.post("/api/testpoints/generate-cases", json={"test_point_ids": [target], "use_llm": True, "wait": True})
     assert single.json()["stats"]["inserted"] >= 1
     batch = client.post(
         "/api/testpoints/generate-cases", json={"test_point_ids": point_ids, "use_llm": True, "wait": True}
     )
-    assert batch.json()["stats"]["inserted"] >= len(point_ids) - 1
-
+    validated_ids = [item["id"] for item in points["items"] if item["source"]=="requirement" and item["review_status"]=="draft"]
+    assert len(validated_ids) == 2
+    assert batch.json()["stats"]["inserted"] >= len(validated_ids) - 1
+    # Explicitly require that legacy title-only model suggestions cannot be
+    # turned into formal test cases simply by bulk approval.
+    for item in points["items"]:
+        if item["source"]=="llm":
+            preview = client.post("/api/testpoints/generate-cases", json={
+                "test_point_ids":[item["id"]], "use_llm":True, "wait":True, "dry_run":True})
+            assert preview.status_code==200 and preview.json()["stats"]["inserted"]==0
     cases = _cases(client, pid)
-    assert cases["total"] >= len(point_ids)
-    # 需求页「下游」计数：用例生成后同样应能反映，供跳转用例列表使用
-    assert _requirements(client, pid)["items"][0]["case_count"] >= len(point_ids)
+    assert cases["total"] >= len(validated_ids)
+    assert _requirements(client, pid)["items"][0]["case_count"] >= len(validated_ids)
     case = cases["items"][0]
     assert case["steps"] or case["expected_result"]
 
@@ -281,7 +305,11 @@ def test_full_golden_flow(client, tmp_path):
     assert patched.json()["version"] == 2
 
     case_ids = [item["id"] for item in cases["items"]]
-    client.post("/api/testcases/bulk-review", json={"ids": case_ids, "action": "approve"})
+    # A previously verified case was edited above to a vague "提交成功".
+    reviewed = client.post("/api/testcases/bulk-review", json={"ids": case_ids, "action": "approve"})
+    assert reviewed.json()["affected"] == 1
+    assert reviewed.json()["skipped_semantic"] == 1
+    assert client.get(f"/api/testcases/{case['id']}").json()["status"] != "approved"
 
     export_path = tmp_path / "exports"
     export_path.mkdir()
@@ -301,7 +329,12 @@ def test_full_golden_flow(client, tmp_path):
         )
         assert exported.status_code == 200
         assert exported.headers["content-type"].startswith("application/vnd.openxmlformats")
-        assert exported.headers["x-export-count"] == str(len(case_ids))
+        assert exported.headers["x-export-count"] == "1"
+        from io import BytesIO
+        from openpyxl import load_workbook
+        exported_rows = list(load_workbook(BytesIO(exported.content)).active.values)
+        assert len(exported_rows) == 2
+        assert exported_rows[1][0] == f"TC-{next(i for i in case_ids if i != case['id'])}"
         assert exported.content[:2] == b"PK"
         files = list(export_path.glob("testcases_*.xlsx"))
         assert files, "附件文件应落在导出根目录内"
@@ -312,7 +345,7 @@ def test_full_golden_flow(client, tmp_path):
     stats = client.get(f"/api/projects/{pid}/stats").json()
     assert stats["documents"] == 1
     assert stats["requirements"] == 1
-    assert stats["testpoints"] == stats["testpoints"]
+    assert stats["testpoints"] == len(point_ids)
     assert stats["testcases"] == len(case_ids)
 
 
@@ -407,8 +440,9 @@ def test_regeneration_protection(client):
     points = _points(client, pid, rid)["items"]
     point_ids = [item["id"] for item in points]
 
-    protected_id = point_ids[0]
-    client.patch(f"/api/testpoints/{protected_id}", json={"review_status": "approved", "reviewer": "e2e"})
+    protected_id = next(item["id"] for item in points if item["source"]=="requirement" and item["review_status"]=="draft")
+    approval=client.patch(f"/api/testpoints/{protected_id}", json={"review_status": "approved", "reviewer": "e2e"})
+    assert approval.status_code==200
     before = {item["id"]: item["title"] for item in points}
 
     regenerated = client.post(f"/api/requirements/{rid}/testpoints/generate", json={"dry_run": False})
@@ -421,7 +455,7 @@ def test_regeneration_protection(client):
     assert protected["title"] == before[protected_id]
     assert protected["locked"] is True
 
-    manual_id = point_ids[1]
+    manual_id = next(item for item in point_ids if item!=protected_id)
     client.patch(f"/api/testpoints/{manual_id}", json={"title": "人工改过标题", "reviewer": "e2e"})
     client.post(f"/api/requirements/{rid}/testpoints/generate", json={"dry_run": False})
     final = {item["id"]: item["title"] for item in _points(client, pid, rid)["items"]}
@@ -471,7 +505,8 @@ def test_project_isolation_and_archive(client):
     client.post("/api/testpoints/bulk-review", json={"ids": point_ids, "action": "approve"})
     client.post("/api/testpoints/generate-cases", json={"test_point_ids": point_ids, "use_llm": True, "wait": True})
     case_ids = [item["id"] for item in _cases(client, project_a["id"])["items"]]
-    client.post("/api/testcases/bulk-review", json={"ids": case_ids, "action": "approve"})
+    approved = client.post("/api/testcases/bulk-review", json={"ids": case_ids, "action": "approve"})
+    assert approved.json()["affected"] == len(case_ids) == 2
 
     dry = client.delete(f"/api/projects/{project_a['id']}")
     assert dry.json()["requires_confirm"] is True

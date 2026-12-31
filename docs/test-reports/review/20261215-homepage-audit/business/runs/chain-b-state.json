@@ -1,0 +1,669 @@
+{
+  "checks": {
+    "qualityAlert": "总体检查状态：待优化（0 个阻断 · 21 个警告 · 8 个通过）",
+    "evalReportText": "任务 业务链路B-功能用例质量评测-20261215 已完成 评测对象 功能用例 评测来源 按需求 匹配候选 5 实际评测 5 通过/失败/待复核/跳过 5 / 0 / 0 / 0 评测对象状态 待复核 5 创建时间 2026-12-15 21:08:11 质量结论：未发现问题样本 5 条样本通过规则检查，未发现问题样本（仅代表本任务范围与所启用指标口径，不代表业务正确性已验证）。 指标明细（分子/分母/口径） 指标 通过/命中 参与样本 结果 结构完整率 5 5 100% 需求/测试点关联率 5 5 100% 预期结果可验证性 5 5 明确通过 5 · 可疑 0 · 明确失败 0（值=100%） 需求追溯率 5 5 100% 重复用例率 0 5 0% 问题分布 无问题样本 评审器校准 暂无人工复核样本；LLM 评审结论仅作筛查线索，不进入质量结论。 回归约束 总数 0 已确认 0 待确认 0 已忽略 0 样本结果 结果状态 刷新 ID 用例标题 结果 问题 复核 操作 1345 入职日期填写为系统当天时提交入职申请成功 通过 - - 详情 1346 入职日期恰好为一个月前当天（边界-包含边界定义待确认） 通过 - - 详情 1347 入职日期恰好为一个月前当天（边界-不包含边界定义待确认） 通过 - - 详情 1348 入职日期在一个月以内（正向-基准日待确认） 通过 - - 详情 1349 入职日期超过一个月（反向-基准日待确认） 通过 - - 详情"
+  },
+  "projectId": 15,
+  "requirement": {
+    "id": 4064,
+    "title": "入职日期必须在一个月以内"
+  },
+  "testpointsBefore": 7,
+  "testpoints": [
+    {
+      "id": 1951,
+      "title": "入职日期填写为明显超出一个月的历史日期时提交入职申请被拦截",
+      "source": "llm",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "category": "异常/失败分支",
+      "priority": "P1",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1950,
+      "title": "入职日期超出一个月的边界值（一个月前次日）提交入职申请被拦截",
+      "source": "llm",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "category": "边界条件",
+      "priority": "P1",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1947,
+      "title": "入职日期填写为近一个月内的日期时提交入职申请成功",
+      "source": "llm",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "category": "主流程-规则校验",
+      "priority": "P1",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1945,
+      "title": "入职日期必须在一个月以内",
+      "source": "requirement",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "category": "positive",
+      "priority": "P1",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1946,
+      "title": "入职日期范围限制",
+      "source": "requirement",
+      "review_status": "draft",
+      "reasoning_type": "explicit",
+      "category": "boundary",
+      "priority": "P2",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1949,
+      "title": "入职日期恰好为一个月前的当天提交入职申请（边界值）",
+      "source": "llm",
+      "review_status": "approved",
+      "reasoning_type": "inferred",
+      "category": "边界条件",
+      "priority": "P1",
+      "rule_refs": [],
+      "evidence_count": 0
+    },
+    {
+      "id": 1948,
+      "title": "入职日期填写为当天时提交入职申请成功",
+      "source": "llm",
+      "review_status": "approved",
+      "reasoning_type": "inferred",
+      "category": "正向场景",
+      "priority": "P2",
+      "rule_refs": [],
+      "evidence_count": 0
+    }
+  ],
+  "approvedPoints": [
+    {
+      "id": 1951,
+      "title": "入职日期填写为明显超出一个月的历史日期时提交入职申请被拦截",
+      "before": "draft",
+      "after": "approved",
+      "locked": true,
+      "review_records": 1,
+      "source": "llm"
+    },
+    {
+      "id": 1950,
+      "title": "入职日期超出一个月的边界值（一个月前次日）提交入职申请被拦截",
+      "before": "draft",
+      "after": "approved",
+      "locked": true,
+      "review_records": 1,
+      "source": "llm"
+    }
+  ],
+  "testpointDetailText": "测试点详情 通过并锁定 驳回 编辑 标题 入职日期超出一个月的边界值（一个月前次日）提交入职申请被拦截 来源需求 入职日期必须在一个月以内 模块 入职申请 类型 边界条件 优先级 P1 来源 AI 补充 依据类型 原文明确 版本 v1 复核状态 草稿 描述 入职日期填写为当前日期往前推一个月再加一天（刚超出范围的最小越界值），提交入职申请，验证规则「入职日期范围限制」的拦截能力。 预期行为 系统拦截提交并提示入职日期必须在一个月以内，申请不被创建。 前置条件 - 关联业务规则 未关联具体业务规则 来源证据 无证据（推断内容需人工确认）",
+  "testpointsAfterApprove": [
+    {
+      "id": 1947,
+      "title": "入职日期填写为近一个月内的日期时提交入职申请成功",
+      "review_status": "draft",
+      "source": "llm"
+    },
+    {
+      "id": 1945,
+      "title": "入职日期必须在一个月以内",
+      "review_status": "draft",
+      "source": "requirement"
+    },
+    {
+      "id": 1946,
+      "title": "入职日期范围限制",
+      "review_status": "draft",
+      "source": "requirement"
+    },
+    {
+      "id": 1949,
+      "title": "入职日期恰好为一个月前的当天提交入职申请（边界值）",
+      "review_status": "approved",
+      "source": "llm"
+    },
+    {
+      "id": 1948,
+      "title": "入职日期填写为当天时提交入职申请成功",
+      "review_status": "approved",
+      "source": "llm"
+    },
+    {
+      "id": 1951,
+      "title": "入职日期填写为明显超出一个月的历史日期时提交入职申请被拦截",
+      "review_status": "approved",
+      "source": "llm"
+    },
+    {
+      "id": 1950,
+      "title": "入职日期超出一个月的边界值（一个月前次日）提交入职申请被拦截",
+      "review_status": "approved",
+      "source": "llm"
+    }
+  ],
+  "casesBefore": 5,
+  "caseJob": null,
+  "cases": [
+    {
+      "id": 1762,
+      "name": "入职日期超过一个月（反向-基准日待确认）",
+      "test_point_id": 1949,
+      "status": "needs_review",
+      "reasoning_type": "unknown",
+      "scenario_type": "negative",
+      "quality_issues": [
+        "用例存在待确认内容，需人工复核",
+        "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+        "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+        "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+      ],
+      "version": 1,
+      "step_count": 5,
+      "evidence_count": 1,
+      "rule_refs": [
+        "入职日期范围限制"
+      ]
+    },
+    {
+      "id": 1760,
+      "name": "入职日期恰好为一个月前当天（边界-不包含边界定义待确认）",
+      "test_point_id": 1949,
+      "status": "needs_review",
+      "reasoning_type": "unknown",
+      "scenario_type": "boundary",
+      "quality_issues": [
+        "用例存在待确认内容，需人工复核",
+        "需求未明确「一个月以内」是否包含恰好一个月前的当天，本用例假设不包含边界。",
+        "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+        "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+        "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+      ],
+      "version": 1,
+      "step_count": 5,
+      "evidence_count": 1,
+      "rule_refs": [
+        "入职日期范围限制"
+      ]
+    },
+    {
+      "id": 1759,
+      "name": "入职日期恰好为一个月前当天（边界-包含边界定义待确认）",
+      "test_point_id": 1949,
+      "status": "needs_review",
+      "reasoning_type": "unknown",
+      "scenario_type": "boundary",
+      "quality_issues": [
+        "用例存在待确认内容，需人工复核",
+        "需求未明确「一个月以内」是否包含恰好一个月前的当天，本用例假设包含边界。",
+        "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+        "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+        "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+      ],
+      "version": 1,
+      "step_count": 5,
+      "evidence_count": 1,
+      "rule_refs": [
+        "入职日期范围限制"
+      ]
+    },
+    {
+      "id": 1758,
+      "name": "入职日期填写为系统当天时提交入职申请成功",
+      "test_point_id": 1948,
+      "status": "needs_review",
+      "reasoning_type": "unknown",
+      "scenario_type": "boundary",
+      "quality_issues": [
+        "用例存在待确认内容，需人工复核",
+        "该测试点依据类型为inferred，仅验证当天提交的合法输入",
+        "规则未明确“一个月以内”的起算基准（提交日或审批日）、是否包含一个月边界、是否允许早于当前日期；本用例不对边界及过去日期作确定性断言"
+      ],
+      "version": 1,
+      "step_count": 3,
+      "evidence_count": 1,
+      "rule_refs": [
+        "入职日期范围限制"
+      ]
+    },
+    {
+      "id": 1761,
+      "name": "入职日期在一个月以内（正向-基准日待确认）",
+      "test_point_id": 1949,
+      "status": "needs_review",
+      "reasoning_type": "unknown",
+      "scenario_type": "positive",
+      "quality_issues": [
+        "用例存在待确认内容，需人工复核",
+        "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+        "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+        "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+      ],
+      "version": 1,
+      "step_count": 5,
+      "evidence_count": 1,
+      "rule_refs": [
+        "入职日期范围限制"
+      ]
+    }
+  ],
+  "caseDetail": {
+    "id": 1762,
+    "status": "needs_review",
+    "quality_issues": [
+      "用例存在待确认内容，需人工复核",
+      "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+      "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+      "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+    ],
+    "has_quality_section": true,
+    "has_evidence_section": true,
+    "has_rule_section": true,
+    "has_version_section": true,
+    "text_excerpt": "用例详情与编辑 来源需求 入职日期必须在一个月以内 来源测试点 入职日期恰好为一个月前的当天提交入职申请（边界值） 场景类型 负向 依据类型 依据不足 待复核原因 存在质量问题 复核状态 待复核 模块 入职申请 保护状态 无 浏览器场景 尚未生成浏览器场景草稿。可点上方「生成 E2E 草稿」；生成后仍需人工校对定位器/断言并审核。 依据业务规则 入职日期范围限制 来源证据 入职日期必须在一个月以内 1. 入职申请 质量提示 用例存在待确认内容，需人工复核 需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。 需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。 来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。 标题 优先级 P1 前置条件 测试步骤 测试数据 预期结果 保存修改 版本历史（1） 版本 来源 原因 操作 1 AI 生成 功能用例生成 回滚 通过并锁定 驳回 修改用例内容会自动回到草稿并重新复核"
+  },
+  "qualityCheck": {
+    "report_id": 17,
+    "trigger": "manual",
+    "scope": "all",
+    "status": "warning",
+    "total_count": 29,
+    "passed_count": 8,
+    "warning_count": 21,
+    "failed_count": 0,
+    "scores": {
+      "requirement": 70,
+      "test_point": 100,
+      "test_case": 100
+    },
+    "link_stats": {
+      "req_total": 17,
+      "req_linked": 1,
+      "req_rate": 5.9,
+      "point_total": 7,
+      "point_linked": 2,
+      "point_rate": 28.6,
+      "api_chain_points_excluded": 0,
+      "api_chain_cases_excluded": 0,
+      "note": "关联率只代表数据关联情况，不代表业务测试覆盖率"
+    },
+    "section_keys": [
+      "requirement",
+      "evidence_support",
+      "test_point",
+      "test_case"
+    ],
+    "issues": [
+      {
+        "object_type": "requirement",
+        "object_id": 4054,
+        "requirement_id": 4054,
+        "requirement_title": "文档未包含可抽取的业务需求内容",
+        "test_point_id": null,
+        "code": "REQ_UNCONFIRMED",
+        "level": "warning",
+        "message": "需求依据不明确（unknown），应有待确认标记",
+        "field": "reasoning_type",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4070,
+        "requirement_id": 4070,
+        "requirement_title": "通知渠道、发送时机与文案未定义",
+        "test_point_id": null,
+        "code": "REQ_UNCONFIRMED",
+        "level": "warning",
+        "message": "需求依据不明确（unknown），应有待确认标记",
+        "field": "reasoning_type",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4054,
+        "requirement_id": 4054,
+        "requirement_title": "文档未包含可抽取的业务需求内容",
+        "test_point_id": null,
+        "code": "REQ_NO_RULES",
+        "level": "warning",
+        "message": "需求未拆出任何业务规则（字段/约束类需求请确认是否遗漏）",
+        "field": "business_rules",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4069,
+        "requirement_id": 4069,
+        "requirement_title": "新员工入职后应尽快收到提醒",
+        "test_point_id": null,
+        "code": "REQ_NO_RULES",
+        "level": "warning",
+        "message": "需求未拆出任何业务规则（字段/约束类需求请确认是否遗漏）",
+        "field": "business_rules",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4070,
+        "requirement_id": 4070,
+        "requirement_title": "通知渠道、发送时机与文案未定义",
+        "test_point_id": null,
+        "code": "REQ_NO_RULES",
+        "level": "warning",
+        "message": "需求未拆出任何业务规则（字段/约束类需求请确认是否遗漏）",
+        "field": "business_rules",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4054,
+        "requirement_id": 4054,
+        "requirement_title": "文档未包含可抽取的业务需求内容",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4055,
+        "requirement_id": 4055,
+        "requirement_title": "员工提交入职申请",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4056,
+        "requirement_id": 4056,
+        "requirement_title": "入职申请需填写姓名",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4057,
+        "requirement_id": 4057,
+        "requirement_title": "入职申请需填写工号",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4058,
+        "requirement_id": 4058,
+        "requirement_title": "入职申请需填写入职日期",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4059,
+        "requirement_id": 4059,
+        "requirement_title": "提交后由HR审批",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4060,
+        "requirement_id": 4060,
+        "requirement_title": "审批通过后才能创建员工账号",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4061,
+        "requirement_id": 4061,
+        "requirement_title": "审批驳回则流程结束",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4062,
+        "requirement_id": 4062,
+        "requirement_title": "每人只能提交一次有效申请",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      },
+      {
+        "object_type": "requirement",
+        "object_id": 4063,
+        "requirement_id": 4063,
+        "requirement_title": "重复提交入职申请会被拒绝",
+        "test_point_id": null,
+        "code": "REQ_NO_TESTPOINT",
+        "level": "warning",
+        "message": "需求没有任何关联测试点（疑似遗漏）",
+        "field": "",
+        "related_id": null
+      }
+    ],
+    "issue_total": 27,
+    "auto_reports": [
+      {
+        "id": 16,
+        "scope": "all",
+        "trigger": "manual",
+        "status": "warning",
+        "total": 29
+      },
+      {
+        "id": 15,
+        "scope": "test_case",
+        "trigger": "auto",
+        "status": "passed",
+        "total": 5
+      },
+      {
+        "id": 14,
+        "scope": "test_point",
+        "trigger": "auto",
+        "status": "warning",
+        "total": 7
+      },
+      {
+        "id": 13,
+        "scope": "requirement",
+        "trigger": "auto",
+        "status": "warning",
+        "total": 17
+      }
+    ]
+  },
+  "evaluation": {
+    "id": 88,
+    "name": "业务链路B-功能用例质量评测-20261215",
+    "status": "completed",
+    "target_type": "functional_testcase",
+    "source_type": "requirement",
+    "source_ref": "requirement:4064",
+    "total_samples": 5,
+    "quality_conclusion": {
+      "code": "no_issues",
+      "severity": "success",
+      "label": "未发现问题样本",
+      "text": "5 条样本通过规则检查，未发现问题样本（仅代表本任务范围与所启用指标口径，不代表业务正确性已验证）。"
+    },
+    "sample_counts": {
+      "passed": 5,
+      "failed": 0,
+      "needs_review": 0,
+      "skipped": 0
+    },
+    "scope": {
+      "matched": 5,
+      "evaluated": 5,
+      "truncated": false,
+      "limit": 200
+    },
+    "asset_status": {
+      "needs_review": 5
+    },
+    "degraded": false,
+    "degraded_message": "",
+    "metric_summary": {
+      "association": {
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      "expected_verifiability": {
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0,
+        "passed_count": 5,
+        "vague_count": 0,
+        "failed_count": 0
+      },
+      "structure_completeness": {
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      "traceability": {
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      "duplicate_detection": {
+        "numerator": 0,
+        "denominator": 5,
+        "value": 0,
+        "skipped": 0,
+        "not_applicable": 0,
+        "count": 0
+      }
+    },
+    "metrics": [
+      {
+        "code": "association",
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      {
+        "code": "expected_verifiability",
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      {
+        "code": "structure_completeness",
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      {
+        "code": "traceability",
+        "numerator": 5,
+        "denominator": 5,
+        "value": 100,
+        "skipped": 0,
+        "not_applicable": 0
+      },
+      {
+        "code": "duplicate_detection",
+        "numerator": 0,
+        "denominator": 5,
+        "value": 0,
+        "skipped": 0,
+        "not_applicable": 0
+      }
+    ],
+    "issue_distribution": {},
+    "top_failed_issues": []
+  },
+  "evaluationReportText": "任务 业务链路B-功能用例质量评测-20261215 已完成 评测对象 功能用例 评测来源 按需求 匹配候选 5 实际评测 5 通过/失败/待复核/跳过 5 / 0 / 0 / 0 评测对象状态 待复核 5 创建时间 2026-12-15 21:08:11 质量结论：未发现问题样本 5 条样本通过规则检查，未发现问题样本（仅代表本任务范围与所启用指标口径，不代表业务正确性已验证）。 指标明细（分子/分母/口径） 指标 通过/命中 参与样本 结果 结构完整率 5 5 100% 需求/测试点关联率 5 5 100% 预期结果可验证性 5 5 明确通过 5 · 可疑 0 · 明确失败 0（值=100%） 需求追溯率 5 5 100% 重复用例率 0 5 0% 问题分布 无问题样本 评审器校准 暂无人工复核样本；LLM 评审结论仅作筛查线索，不进入质量结论。 回归约束 总数 0 已确认 0 待确认 0 已忽略 0 样本结果 结果状态 刷新 ID 用例标题 结果 问题 复核 操作 1345 入职日期填写为系统当天时提交入职申请成功 通过 - - 详情 1346 入职日期恰好为一个月前当天（边界-包含边界定义待确认） 通过 - - 详情 1347 入职日期恰好为一个月前当天（边界-不包含边界定义待确认） 通过 - - 详情 1348 入职日期在一个月以内（正向-基准日待确认） 通过 - - 详情 1349 入职日期超过一个月（反向-基准日待确认） 通过 - - 详情",
+  "forNextChains": {
+    "projectId": 15,
+    "requirementId": 4064,
+    "requirementTitle": "入职日期必须在一个月以内",
+    "approvedTestpointIds": [
+      1949,
+      1948,
+      1951,
+      1950
+    ],
+    "testpointIds": [
+      1947,
+      1945,
+      1946,
+      1949,
+      1948,
+      1951,
+      1950
+    ],
+    "testcaseIds": [
+      1762,
+      1760,
+      1759,
+      1758,
+      1761
+    ],
+    "testcaseWithIssuesId": 1762,
+    "qualityReportId": 17,
+    "evaluationRunId": 88
+  }
+}

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from app.requirement.semantic_review import semantic_rule_eligible
+
 COVERAGE_DIMENSIONS = ("positive", "negative", "boundary", "state", "permission", "idempotent")
 
 # category（模板英文 / LLM 中文）→ 统一维度
@@ -69,14 +71,17 @@ def suggested_dimensions(rule) -> list[str]:
     return dims
 
 
-def covered_dimensions_of_rule(points: Iterable, rule_id: int) -> set[str]:
+def covered_dimensions_of_rule(points: Iterable, rule_id: int, *, current_rule=None, current_evidence=None) -> set[str]:
     dims: set[str] = set()
     for point in points:
+        status = point.get("review_status") if isinstance(point, dict) else getattr(point, "review_status", None)
+        if status in {"needs_review", "rejected"} or not semantic_rule_eligible(point, rule_id, current_rule=current_rule, current_evidence=current_evidence):
+            continue
         if isinstance(point, dict):
             refs, category = point.get("rule_refs") or [], point.get("category")
         else:
             refs, category = point.rule_refs or [], getattr(point, "category", None)
-        if not any(isinstance(ref, dict) and ref.get("rule_id") == rule_id for ref in refs):
+        if not any(isinstance(ref, dict) and type(ref.get("rule_id")) is int and ref["rule_id"] == rule_id for ref in refs):
             continue
         dim = dimension_for_category(category)
         if dim:
@@ -84,7 +89,7 @@ def covered_dimensions_of_rule(points: Iterable, rule_id: int) -> set[str]:
     return dims
 
 
-def build_coverage_plan(requirement, rules: list, existing_points: list, *, evidence_rule_ids: set[int] | None = None) -> dict:
+def build_coverage_plan(requirement, rules: list, existing_points: list, *, evidence_rule_ids: set[int] | None = None, current_evidence_by_rule: dict[int,set[int]] | None = None) -> dict:
     """生成前缺口清单（rules 应为非失效、非待确认规则；existing_points 为当前有效测试点）。
 
     docs/plans/17 阶段一（三态口径）：
@@ -96,7 +101,8 @@ def build_coverage_plan(requirement, rules: list, existing_points: list, *, evid
     gaps: list[dict] = []
     for rule in rules:
         suggested = suggested_dimensions(rule)
-        covered = covered_dimensions_of_rule(existing_points, rule.id)
+        covered = covered_dimensions_of_rule(existing_points, rule.id, current_rule=rule,
+                                      current_evidence=(current_evidence_by_rule or {}).get(rule.id,set()) if current_evidence_by_rule is not None else None)
         verified = covered if rule.id in evidence_ids else set()
         missing = [dim for dim in suggested if dim not in verified]
         unverified = [dim for dim in suggested if dim in covered and dim not in verified]
@@ -153,6 +159,7 @@ def unresolved_after_generation(
     candidates: list[dict],
     *,
     evidence_rule_ids: set[int] | None = None,
+    current_evidence_by_rule: dict[int,set[int]] | None = None,
 ) -> list[dict]:
     """生成后对照（docs/plans/17 三态口径）：缺口规则中仍未被「验证覆盖」维度的清单；
     未验证关联（有关联无证据）不得视为已解决，随条目以 unverified_dimensions 呈现。"""
@@ -161,7 +168,8 @@ def unresolved_after_generation(
     unresolved: list[dict] = []
     for gap in plan.get("gaps") or []:
         rule_id = gap["rule_id"]
-        covered = covered_dimensions_of_rule(candidates, rule_id)
+        covered = covered_dimensions_of_rule(candidates, rule_id, current_rule=rules_by_id.get(rule_id),
+                                            current_evidence=(current_evidence_by_rule or {}).get(rule_id,set()) if current_evidence_by_rule is not None else None)
         verified = covered if rule_id in evidence_ids else set()
         suggested = gap.get("suggested_dimensions") or []
         missing = [dim for dim in suggested if dim not in verified]

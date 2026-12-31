@@ -103,9 +103,17 @@ def test_auto_testpoint_chain(client):
     db.close()
 
 
-def test_sampling_plan_and_run(client):
+def test_sampling_plan_and_run(client, monkeypatch):
+    """抽样计划与任务物化（docs/plans/52 起 LLM 评审始终运行，测试环境固定降级为无 Key 保持密闭）。"""
     test_client, session_factory = client
     ids = _seed(test_client, session_factory)
+
+    def no_key(*args, **kwargs):
+        from app.core.llm_client import LLMUnavailableError
+
+        raise LLMUnavailableError("LLM API key not configured")
+
+    monkeypatch.setattr(evaluation_service, "call_structured", no_key)
     plan = test_client.get("/api/evaluations/sampling-plan", params={"project_id": ids["project"]}).json()
     assert plan["week"]
     assert len(plan["items"]) >= 1
@@ -124,18 +132,25 @@ def test_sampling_plan_and_run(client):
         json={"human_review_status": "approved", "note": "可直接采用", "duration_minutes": 3},
     ).json()
     assert reviewed["human_review_status"] == "approved"
+    assert reviewed["human_review_minutes"] == 3, "抽检耗时必须回显，否则页面无法继续编辑/核对已填耗时"
+    listed = test_client.get(
+        f"/api/evaluations/runs/{run['id']}/samples", params={"page": 1, "size": 20}
+    ).json()["items"]
+    listed_sample = next(item for item in listed if item["id"] == sample["id"])
+    assert listed_sample["human_review_minutes"] == 3
     # 重复创建同一周抽样任务 → 幂等复用
     again = test_client.post("/api/evaluations/sampling", json={"project_id": ids["project"]}).json()
     assert again["id"] == run["id"]
 
 
 def test_judge_calibration_gate(client):
+    """docs/plans/52 D1：校准=真实人机对照。只有人工复核数、没有 LLM 对照不得声称已校准。"""
     test_client, session_factory = client
     ids = _seed(test_client, session_factory)
     db = session_factory()
     status = evaluation_service.judge_calibration_status(db)
     assert status["calibrated"] is False
-    assert "仅作筛查" in status["note"]
+    assert "筛查线索" in status["note"]
 
     run = EvaluationRun(
         project_id=ids["project"], name="校准样本任务", target_type="mixed", source_type="sampling",
@@ -152,7 +167,31 @@ def test_judge_calibration_gate(client):
             )
         )
     db.commit()
-    assert evaluation_service.judge_calibration_status(db)["calibrated"] is True
+    status = evaluation_service.judge_calibration_status(db)
+    assert status["reviewed"] == 20
+    assert status["comparable"] == 0, "没有 LLM 评审结论可对照时不得计入对照"
+    assert status["calibrated"] is False, "20 条人工复核但无人机对照不得声称「评审器已校准」"
+    assert "尚未达到校准验证条件" in status["note"]
+
+    # 补齐 LLM 实际运行且与人一致（clean + approved）→ 满足校准门槛
+    for row in db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run.id).all():
+        row.judge_results = {"status": "ok", "findings": [], "calibrated": False, "signature": {"model": "calibration-fixture", "prompt_version": "v1"}}
+    db.commit()
+    status = evaluation_service.judge_calibration_status(db)
+    assert status["comparable"] == 20
+    assert status["agreement_rate"] == 100.0
+    assert status["calibrated"] is True
+
+    # 制造 5 条人机不一致（LLM flagged + 人 approved）→ 一致率 75% → 不得校准
+    rows = db.query(EvaluationSampleResult).filter(EvaluationSampleResult.run_id == run.id).all()
+    for row in rows[:5]:
+        row.judge_results = {"status": "ok", "findings": [{"issue": "疑似问题", "severity": "medium", "quote": "原文"}], "calibrated": False, "signature": {"model": "calibration-fixture", "prompt_version": "v1"}}
+    db.commit()
+    status = evaluation_service.judge_calibration_status(db)
+    assert status["calibrated"] is False
+    assert status["agreement_rate"] == 75.0
+    assert "未达 90% 校准门槛" in status["note"]
+    assert "已校准" not in status["note"]
     db.close()
 
 

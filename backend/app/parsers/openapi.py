@@ -33,7 +33,7 @@ def _lookup_ref(spec: dict, ref: str):
     return node
 
 
-def resolve_refs(spec: dict, node, issues: list | None = None, where: str = "", depth: int = 0):
+def resolve_refs(spec: dict, node, issues: list | None = None, where: str = "", depth: int = 0, _seen=frozenset()):
     if depth > 12:
         if issues is not None:
             issues.append(f"{where}: $ref 递归过深")
@@ -45,16 +45,20 @@ def resolve_refs(spec: dict, node, issues: list | None = None, where: str = "", 
                 if issues is not None:
                     issues.append(f"{where}: 外部 $ref 不支持，已忽略 {ref}")
                 return {}
+            if ref in _seen:
+                if issues is not None:
+                    issues.append(f"{where}: $ref 递归过深（循环引用），生成输入不再展开")
+                return {}
             target = _lookup_ref(spec, ref)
             if target is None:
                 if issues is not None:
                     issues.append(f"{where}: $ref 未找到 {ref}")
                 return {}
             # 深度预算只对 $ref 解引用递增（防环），普通嵌套不占预算
-            return resolve_refs(spec, target, issues, where, depth + 1)
-        return {key: resolve_refs(spec, value, issues, where, depth) for key, value in node.items()}
+            return resolve_refs(spec, target, issues, where, depth + 1, _seen | {ref})
+        return {key: resolve_refs(spec, value, issues, where, depth, _seen) for key, value in node.items()}
     if isinstance(node, list):
-        return [resolve_refs(spec, item, issues, where, depth) for item in node]
+        return [resolve_refs(spec, item, issues, where, depth, _seen) for item in node]
     return node
 
 
@@ -135,10 +139,64 @@ def _body_schema(spec: dict, op: dict, issues: list, tag: str) -> dict:
     }
 
 
+def response_validation_schema(spec, schema, issues=None, where=""):
+    """响应保留局部引用图；每个定义只保存一次，递归结构仍可真正校验。"""
+    definitions = {}
+    names = {}
+
+    def convert(node, inline=False, stack=frozenset()):
+        if isinstance(node, list):
+            return [convert(item, False, stack) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref = node["$ref"]
+            target = _lookup_ref(spec, ref) if isinstance(ref, str) else None
+            if target is None:
+                if issues is not None:
+                    issues.append(f"{where}: 外部 $ref 不支持或 $ref 未找到 {ref}")
+                return {}
+            if inline and ref not in stack:
+                return convert({**target, **{k:v for k,v in node.items() if k != "$ref"}}, True, stack | {ref})
+            if ref not in names:
+                name = f"schema_{len(names)}"
+                names[ref] = name
+                definitions[name] = {}  # 在递归前登记身份
+                definitions[name] = convert(target, True, stack | {ref})
+            return {"$ref": f"#/$defs/{names[ref]}", **{k:convert(v) for k,v in node.items() if k != "$ref"}}
+        result = {k:convert(v, False, stack) for k,v in node.items() if k != "allOf"}
+        if node.get("allOf"):
+            base = {}
+            for part in node["allOf"]:
+                base = _merge_allof(base, convert(part, True, stack))
+            result = _merge_allof(base, result)
+        return result
+
+    result = convert(schema or {}, True)
+    if not isinstance(result, dict):
+        return {}
+    if definitions:
+        result["$defs"] = {**(result.get("$defs") or {}), **definitions}
+    return result
+
+
+def _resolve_container(spec, value, issues, tag):
+    # requestBody/response/parameter 的引用只解容器，不递归展开内部Schema。
+    seen = set()
+    while isinstance(value, dict) and "$ref" in value:
+        ref = value["$ref"]
+        if ref in seen or _lookup_ref(spec, ref) is None:
+            issues.append(f"{tag}: $ref 无效或循环")
+            return {}
+        seen.add(ref)
+        value = {**_lookup_ref(spec, ref), **{k:v for k,v in value.items() if k != "$ref"}}
+    return value
+
+
 def _responses(spec: dict, op: dict, issues: list, tag: str) -> dict:
     result: dict = {}
     for code, response in (op.get("responses") or {}).items():
-        response = resolve_refs(spec, response, issues, tag)
+        response = _resolve_container(spec, response, issues, tag)
         if not isinstance(response, dict):
             issues.append(f"{tag} {code}: 响应结构非法，已忽略")
             continue
@@ -147,7 +205,7 @@ def _responses(spec: dict, op: dict, issues: list, tag: str) -> dict:
             issues.append(f"{tag} {code}: 响应 content 结构非法，已忽略")
             continue
         media = next((m for m in content if "json" in m), next(iter(content), "")) if content else ""
-        schema = normalize_schema(spec, (content.get(media) or {}).get("schema", {}), issues, f"{tag} {code}") if media else {}
+        schema = response_validation_schema(spec, (content.get(media) or {}).get("schema", {}), issues, f"{tag} {code}") if media else {}
         result[str(code)] = {
             "description": response.get("description", ""),
             "content_type": media,
@@ -284,12 +342,15 @@ def diagnose(spec: dict) -> dict:
     }
 
 
-def parse_document(db: Session, name: str, raw: str, project_id: int | None = None) -> tuple[Document, bool]:
+def parse_document(
+    db: Session, name: str, raw: str, project_id: int | None = None, *, scope_unassigned: bool = False
+) -> tuple[Document, bool]:
+    """解析器保留旧的全局查重调用；统一摄取入口显式把 None 限定为未归属域。"""
     content_hash = sha256(raw)
     existing_query = select(Document).where(
         Document.content_hash == content_hash, Document.deleted_at.is_(None)
     )
-    if project_id is not None:
+    if project_id is not None or scope_unassigned:
         existing_query = existing_query.where(Document.project_id == project_id)
     # 迁移 0007 去掉了 content_hash 唯一约束：多行时取第一条，不再抛 MultipleResultsFound 500
     existing = db.execute(existing_query).scalars().first()

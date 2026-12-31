@@ -1,0 +1,22 @@
+{
+  "name": "autotest-platform-e2e-runner",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^20.11.0 || >=22.0.0",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "test": "npm run check:node && PLAYWRIGHT_BROWSERS_PATH=.pw-browsers node --test --test-concurrency=2",
+    "check:node": "node ../scripts/check-node-version.mjs",
+    "check:evidence": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers node --test tests/evidence.test.mjs",
+    "check:source-context": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers node scripts/verify-source-context.mjs",
+    "check:coverage": "node scripts/verify-coverage.mjs",
+    "mock": "node src/mock-server.mjs",
+    "audit:layout": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers node scripts/ui-layout-audit.mjs",
+    "audit:pages": "PLAYWRIGHT_BROWSERS_PATH=.pw-browsers node scripts/e2e-page-leak-smoke.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.0"
+  }
+}

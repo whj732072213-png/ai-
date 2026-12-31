@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>条件弹窗页</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    button { margin-right: 8px; }
+    dialog { border: 1px solid #99c; border-radius: 8px; padding: 20px; min-width: 320px; }
+    #log { white-space: pre-line; background: #f5f5f5; padding: 12px; margin-top: 16px; }
+  </style>
+  <h1>条件弹窗页</h1>
+  <p>可选确认弹窗：只有访问路径带 <code>?show=1</code> 时才出现（1b 条件执行基准）。页面正文始终有「保存」按钮。</p>
+  <button class="save-btn" onclick="log('已保存')">保存</button>
+  <button id="close-optional" onclick="document.querySelector('#optional').close(); log('弹窗已手动关闭')">关闭弹窗</button>
+  <div id="log" aria-label="操作日志"></div>
+
+  <dialog id="optional" aria-label="可选确认">
+    <h3>可选确认</h3>
+    <p>这是一个不一定出现的提示弹窗。</p>
+    <div style="margin-top: 12px">
+      <button class="optional-confirm" onclick="confirmOptional()">确认</button>
+      <button onclick="document.querySelector('#optional').close()">取消</button>
+    </div>
+  </dialog>
+
+  <script>
+    function log(text) {
+      const box = document.querySelector("#log");
+      box.textContent = box.textContent + text + "\n";
+    }
+    function confirmOptional() {
+      document.querySelector("#optional").close();
+      log("可选弹窗已确认");
+    }
+    if (new URLSearchParams(location.search).get("show") === "1") {
+      document.querySelector("#optional").showModal();
+    }
+  </script>
+</html>

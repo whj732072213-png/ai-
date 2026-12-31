@@ -96,7 +96,7 @@ def test_p0_end_to_end_analyze_fine_retry_and_case_coverage(monkeypatch):
                         FunctionalCase(
                             title="正常流程用例",
                             steps=["提交测试申请步骤", "检查处理结果"],
-                            expected_result="结果符合预期",
+                            expected_result="提交后申请状态为待审批，并返回申请编号",
                             covered_rules=["规则A"],
                         )
                     ]

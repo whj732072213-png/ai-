@@ -1,0 +1,157 @@
+{
+  "projectId": 15,
+  "target": {
+    "caseId": 1762,
+    "name": "入职日期超过一个月（反向-基准日待确认）"
+  },
+  "project": {
+    "cells": [
+      "15",
+      "业务链路E2E-20261215",
+      "核心业务链路 A–E 真实 E2E 验证自有测试项目（2026-12-15，沙箱 8100；非生产业务数据）",
+      "",
+      "1",
+      "17",
+      "7",
+      "5",
+      "文档 编辑 删除"
+    ],
+    "api": {
+      "documents": 1,
+      "requirements": 17,
+      "testpoints": 7,
+      "testcases": 5,
+      "e2e_scenarios": 1,
+      "e2e_runs": 2
+    }
+  },
+  "projectDocuments": {
+    "url": "http://127.0.0.1:8100/documents?project_id=15",
+    "rows": [
+      "23 prd-business-e2e.md Markdown 1 879 B 2026-12-15 21:04:49 版本 一致性分析 重新解析 删除"
+    ]
+  },
+  "requirementsList": {
+    "uiRows": 17,
+    "apiCount": 17,
+    "sample": [
+      "4063 入职申请 重复提交入职申请会被拒绝 prd-business-e2e.md 原文明确 草稿 测试点 0 · 用例 0 P0 详情 生成测试点 通过并锁定 驳回 删除",
+      "4062 入职申请 每人只能提交一次有效申请 prd-business-e2e.md 原文明确 草稿 测试点 0 · 用例 0 P0 详情 生成测试点 通过并锁定 驳回 删除",
+      "4060 入职申请 审批通过后才能创建员工账号 prd-business-e2e.md 原文明确 草稿 测试点 0 · 用例 0 P0 详情 生成测试点 通过并锁定 驳回 删除"
+    ]
+  },
+  "casesList": {
+    "uiRows": 5,
+    "apiCount": 5,
+    "rows": [
+      "1760 入职日期恰好为一个月前当天（边界-不包含边界定义待确认） 功能用例 入职申请 P1 待复核 待复核 原因 边界 1 详情 生成 E2E 草稿 删除",
+      "1759 入职日期恰好为一个月前当天（边界-包含边界定义待确认） 功能用例 入职申请 P1 待复核 待复核 原因 边界 1 详情 生成 E2E 草稿 删除",
+      "1758 入职日期填写为系统当天时提交入职申请成功 功能用例 入职申请 P1 待复核 待复核 原因 边界 1 详情 生成 E2E 草稿 删除",
+      "1761 入职日期在一个月以内（正向-基准日待确认） 功能用例 入职申请 P2 待复核 待复核 原因 正向 1 详情 生成 E2E 草稿 删除",
+      "1762 入职日期超过一个月（反向-基准日待确认） 功能用例 入职申请 P1 依据不足 已通过 已锁定 原因 负向 1 详情 生成 E2E 草稿 删除"
+    ]
+  },
+  "caseBefore": {
+    "status": "needs_review",
+    "locked": false,
+    "version": 1
+  },
+  "caseDetail": {
+    "name": "入职日期超过一个月（反向-基准日待确认）",
+    "status": "approved",
+    "locked": true,
+    "version": 1,
+    "quality_issues": [
+      "用例存在待确认内容，需人工复核",
+      "需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。",
+      "需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。",
+      "来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。"
+    ],
+    "has_quality_section": true,
+    "has_rule_section": true,
+    "has_evidence_section": true,
+    "has_version_section": true,
+    "has_source_chain": true,
+    "title_input": "入职日期超过一个月（反向-基准日待确认）",
+    "text_excerpt": "用例详情与编辑 来源需求 入职日期必须在一个月以内 来源测试点 入职日期恰好为一个月前的当天提交入职申请（边界值） 场景类型 负向 依据类型 依据不足 待复核原因 存在质量问题 复核状态 已通过 模块 入职申请 保护状态 已锁定（重新生成不覆盖） 浏览器场景 尚未生成浏览器场景草稿。可点上方「生成 E2E 草稿」；生成后仍需人工校对定位器/断言并审核。 依据业务规则 入职日期范围限制 来源证据 入职日期必须在一个月以内 1. 入职申请 质量提示 用例存在待确认内容，需人工复核 需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。 需求未明确入职日期是否允许早于当前日期，本用例按测试点使用过去日期，需确认。 来源未给出具体员工账号，使用测试账号 test_emp_20261215_01 占位，需确认。 标题 优先级 P1 前置条件 测试步骤 测试数据 预期结果 保存修改 版本历史（1） 版本 来源 原因 操作 1 AI 生成 功能用例生成 回滚 已通过 驳回 修改用例内容会自动回到草稿并重新复核"
+  },
+  "summaryBefore": {
+    "req_needs_review": 113,
+    "req_approved": 162,
+    "tp_needs_review": 5,
+    "tc_needs_review": 217,
+    "tc_approved": 1476
+  },
+  "homeBefore": {
+    "tcQueue": 217,
+    "nowTitle": "Web 执行 #139 有 5 个失败待定位",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「文档未包含可抽取的业务需求内容」 继续处理 1 分钟前 · 最近审核/编辑记录，非浏览历史"
+  },
+  "error": "locator.innerText: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('tr.el-table__row').filter({ hasText: '入职日期超过一个月（反向-基准日待确认）' }).first()\n",
+  "confirmText": "复核用例 #1762 通过将锁定该用例，重新生成不会覆盖。确认通过？ 取消 确认通过",
+  "caseAfter": {
+    "status": "approved",
+    "locked": true,
+    "version": 1
+  },
+  "reviewRecords": [
+    {
+      "id": 2922,
+      "action": "approve",
+      "reviewer": "ui",
+      "created_at": "2026-12-15T13:35:19.722663"
+    }
+  ],
+  "originalReviewRecords": [
+    {
+      "id": 2922,
+      "action": "approve",
+      "reviewer": "ui",
+      "created_at": "2026-12-15T13:35:19.722663"
+    }
+  ],
+  "resumedFromPartial": true,
+  "caseCurrent": {
+    "status": "approved",
+    "locked": true,
+    "version": 1
+  },
+  "refreshedRowText": "1762 入职日期超过一个月（反向-基准日待确认） 功能用例 入职申请 P1 依据不足 已通过 已锁定 原因 负向 1 详情 生成 E2E 草稿 删除",
+  "reloadedRowText": "1762 入职日期超过一个月（反向-基准日待确认） 功能用例 入职申请 P1 依据不足 已通过 已锁定 原因 负向 1 详情 生成 E2E 草稿 删除",
+  "projectCellsAfter": [
+    "15",
+    "业务链路E2E-20261215",
+    "核心业务链路 A–E 真实 E2E 验证自有测试项目（2026-12-15，沙箱 8100；非生产业务数据）",
+    "",
+    "1",
+    "17",
+    "7",
+    "5",
+    "文档 编辑 删除"
+  ],
+  "summaryAfter": {
+    "req_needs_review": 113,
+    "req_approved": 162,
+    "tp_needs_review": 5,
+    "tc_needs_review": 216,
+    "tc_approved": 1477
+  },
+  "homeAfter": {
+    "tcQueue": 216,
+    "nowTitle": "「Directus合同全生命周期-20261210-171551」有 1 个场景未通过",
+    "resume": "最近处理 最近审核/编辑记录 编辑测试套件「工作台首页 2.0 冒烟套件」 继续编辑 3 分钟前 · 最近审核/编辑记录，非浏览历史"
+  },
+  "resumeJump": {
+    "via": "direct-deeplink（当前最近处理为他人在审记录：/e2e/suites?project_id=0&suite_id=45）",
+    "url": "http://127.0.0.1:8100/testcases?status=all&project_id=0&case_id=1762",
+    "drawerTitle": "入职日期超过一个月（反向-基准日待确认）",
+    "drawerText": "用例详情与编辑 来源需求 入职日期必须在一个月以内 来源测试点 入职日期恰好为一个月前的当天提交入职申请（边界值） 场景类型 负向 依据类型 依据不足 待复核原因 存在质量问题 复核状态 已通过 模块 入职申请 保护状态 已锁定（重新生成不覆盖） 浏览器场景 尚未生成浏览器场景草稿。可点上方「生成 E2E 草稿」；生成后仍需人工校对定位器/断言并审核。 依据业务规则 入职日期范围限制 来源证据 入职日期必须在一个月以内 1. 入职申请 质量提示 用例存在待确认内容，需人工复核 需求未明确起算日期以提交日还是审批日为基准，本用例假设以提交日 2026-12-15 为基准。 需求未明确入职日期是否"
+  },
+  "done": true,
+  "doneAt": "2026-12-15T13:44:37.800Z",
+  "homeAfterAtE": {
+    "tcQueue": 216,
+    "nowTitle": "Web 执行 #139 有 5 个失败待定位",
+    "resume": "最近处理 最近审核/编辑记录 通过用例「入职日期超过一个月（反向-基准日待确认）」 继续处理 1 分钟前 · 最近审核/编辑记录，非浏览历史"
+  }
+}

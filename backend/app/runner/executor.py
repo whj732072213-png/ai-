@@ -1,12 +1,16 @@
+import json
 import re
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, quote_plus, urlparse
 
 import httpx
 import jsonschema
 
 from app.core import url_guard
 from app.core.config import settings
+from app.runner.assertions import _extract_found, json_equal, validate_assertions
+from app.runner import assertion_diagnostics as diag
+from app.runner.request_parts import _prepare_headers, _render_path, body_arguments
 
 SENSITIVE_HEADERS = {
     "authorization",
@@ -87,11 +91,19 @@ def _is_sensitive_param(name: str) -> bool:
     return any(hint in lowered for hint in SENSITIVE_PARAM_HINTS)
 
 
+def has_inline_secret(request: dict) -> bool:
+    for field in ("path", "path_template"):
+        query = str(request.get(field) or "").partition("?")[2].partition("#")[0]
+        if any((_is_sensitive_param(k) or diag.sensitive_field(k)) and v for k, v in parse_qsl(query)):
+            return True
+    return False
+
+
 def _mask_headers(headers: dict, token: str = "") -> dict:
     """按名称脱敏；任何包含真实 token 的值也必须脱敏，避免非标准头名泄漏凭据。"""
     masked = {}
     for key, value in (headers or {}).items():
-        if key.lower() in SENSITIVE_HEADERS:
+        if key.lower() in SENSITIVE_HEADERS or _is_sensitive_param(key):
             masked[key] = "***"
             continue
         if token and isinstance(value, str) and token in value:
@@ -112,44 +124,10 @@ def _mask_params(params: dict) -> dict:
     return masked
 
 
-def _prepare_headers(raw_headers: dict, token: str) -> dict:
-    headers = {
-        key: (value.replace("{{token}}", token) if isinstance(value, str) else value)
-        for key, value in (raw_headers or {}).items()
-    }
-    # V1.0.0 收尾修复（真实文档验收发现）：token 未配置时，模板 "Bearer {{token}}" 替换后
-    # 会变成 "Bearer "（非法请求头值），导致整批执行报 Illegal header value。
-    # 未配置 token 的鉴权头应整体丢弃，由目标接口按未鉴权处理并如实记录结果。
-    headers = {
-        key: value
-        for key, value in headers.items()
-        if value is not None
-        and not (isinstance(value, str) and (not value.strip() or value.strip() == "Bearer"))
-    }
-    if token and not any(key.lower() == "authorization" for key in headers):
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
 def _build_url(base_url: str, path: str) -> str:
     if path.startswith("http://") or path.startswith("https://"):
         raise url_guard.SecurityError("禁止通过 path 传入绝对 URL")
     return base_url.rstrip("/") + "/" + path.lstrip("/")
-
-
-def _render_path(request: dict) -> str:
-    template = request.get("path_template")
-    if not template:
-        return request.get("path") or "/"
-    path = template
-    params = request.get("path_params") or {}
-    for name, meta in params.items():
-        value = meta.get("value") if isinstance(meta, dict) else meta
-        if value is None:
-            value = ""
-        # 必须按段编码：含 / ? # 的值会打穿目标接口（路径穿越/查询污染）
-        path = path.replace("{" + name + "}", quote(str(value), safe=""))
-    return re.sub(r"\{[^}]+\}", "", path)
 
 
 def _extract(payload, path: str):
@@ -175,69 +153,65 @@ def _extract(payload, path: str):
     return current
 
 
-def _extract_found(payload, path: str) -> tuple[object, bool]:
-    """按 `a.b[0].c`（可带 `$` 前缀）提取，返回 (值, 是否命中)；与 _extract 同语义但区分「未命中」与「值为 None」。"""
-    if not path:
-        return payload, True
-    path = path.strip()
-    if path.startswith("$"):
-        path = path[1:]
-    if path.startswith("."):
-        path = path[1:]
-    current = payload
-    for part in path.split("."):
-        name, _, index = part.partition("[")
-        if name:
-            if not isinstance(current, dict) or name not in current:
-                return None, False
-            current = current[name]
-        if index:
-            try:
-                current = current[int(index.rstrip("]"))]
-            except (ValueError, IndexError, TypeError):
-                return None, False
-    return current, True
-
-
-def _check(assertion: dict, response: httpx.Response) -> tuple[bool, str]:
+def _compare(assertion: dict, response: httpx.Response):
     kind = assertion.get("type")
     expect = assertion.get("expect")
+    comparison = {"kind":kind,"expected":expect,"found":False}
     if kind == "status_code":
+        comparison.update(actual=response.status_code,found=True,reason="STATUS_MISMATCH",
+                          operator="in" if isinstance(expect,list) else "equals")
         if isinstance(expect, list):
-            return response.status_code in expect, f"状态码 {response.status_code} 不在 {expect}"
-        return response.status_code == expect, f"状态码 {response.status_code} != {expect}"
+            return response.status_code in expect, f"状态码 {response.status_code} 不在 {expect}", comparison
+        return response.status_code == expect, f"状态码 {response.status_code} != {expect}",comparison
     if kind == "status_not_in":
         if not isinstance(expect, list):
             raise AssertionConfigError(f"status_not_in 断言 expect 必须是列表，实际为 {type(expect).__name__}")
-        return response.status_code not in expect, f"状态码 {response.status_code} 命中禁止集合 {expect}"
+        comparison.update(actual=response.status_code,found=True,reason="STATUS_MISMATCH",operator="not_in")
+        return response.status_code not in expect, f"状态码 {response.status_code} 命中禁止集合 {expect}",comparison
     if kind == "jsonpath":
+        comparison["path"]=assertion.get("path") or ""
+        # A path may itself embed identifiers. Only fixed structural names are safe here.
+        display = comparison["path"] if comparison["path"] in ("$.id", "$.code", "$.status", "$.count") else "响应字段"
         try:
             payload = response.json()
         except Exception:
-            return False, "响应不是合法 JSON"
-        actual, found = _extract_found(payload, assertion.get("path") or "")
+            comparison["reason"]="NON_JSON"
+            return False, "响应不是合法 JSON",comparison
+        actual, found = _extract_found(payload, comparison["path"])
+        comparison.update(actual=actual,found=found)
         if not found:
-            return False, f"jsonpath {assertion.get('path')} 未命中响应结构"
-        return actual == expect, f"jsonpath {assertion.get('path')} 实际 {actual!r} != {expect!r}"
+            comparison["reason"]="PATH_MISSING"
+            return False, f"JSON 路径 {display} 未命中响应结构",comparison
+        # Use the exact same comparison and original response before redaction.
+        comparison["reason"]="TYPE_MISMATCH" if diag.value_type(actual)!=diag.value_type(expect) else "VALUE_MISMATCH"
+        return json_equal(actual, expect), f"JSON {display} 实际值与预期不一致",comparison
     if kind == "contains":
-        return str(expect) in response.text, f"响应文本未包含 {expect!r}"
+        comparison.update(reason="CONTAINS_MISSING",operator="contains")
+        return str(expect) in response.text, "响应未包含预期文本",comparison
     if kind in ("json_schema", "schema"):
-        if response.status_code == 204 or not response.content:
-            return True, ""
+        comparison.update(reason="SCHEMA_MISMATCH",operator="schema")
+        if response.status_code == 204:
+            return True, "",comparison
         try:
             payload = response.json()
         except Exception:
-            return False, "响应不是合法 JSON"
+            comparison["reason"]="NON_JSON"
+            return False, "响应不是合法 JSON",comparison
         if not isinstance(expect, dict) or not expect:
-            return True, ""
+            raise AssertionConfigError("JSON Schema 断言不能为空")
         try:
             jsonschema.validate(payload, expect)
         except jsonschema.ValidationError as exc:
-            return False, f"JSON Schema 校验失败: {exc.message}"
+            return False, f"JSON Schema 校验失败（规则：{exc.validator}）",comparison
         except jsonschema.SchemaError as exc:
-            raise AssertionConfigError(f"非法 JSON Schema: {exc.message}") from exc
-        return True, ""
+            raise AssertionConfigError("非法 JSON Schema") from exc
+        return True, "",comparison
     raise UnknownAssertionError(f"未知断言类型: {kind}")
+
+
+def _check(assertion: dict, response: httpx.Response) -> tuple[bool, str]:
+    ok,message,_ = _compare(assertion,response)
+    return ok,message
 
 
 def _safe_body(response: httpx.Response, secrets: list[str] | None = None):
@@ -247,27 +221,50 @@ def _safe_body(response: httpx.Response, secrets: list[str] | None = None):
         return _redact(response.text[:2000], secrets or [])
 
 
+def _private_field(key):
+    return _is_sensitive_param(str(key)) or diag.sensitive_field(key) or diag.identifier_field(key)
+
+
+def _text_json_secrets(value: str) -> list[str]:
+    """只为脱敏解析 JSON 文本，保留同名字段的每一次出现。"""
+    if not value.lstrip().startswith(("{", "[")):
+        return []
+
+    def keep_all(pairs):
+        fields = {}
+        for name, item in pairs:
+            fields.setdefault(name, []).append(item)
+        return {k: items[0] if len(items) == 1 else items for k, items in fields.items()}
+
+    try:
+        decoded = json.loads(value, object_pairs_hook=keep_all, parse_int=str, parse_float=str)
+        return _sensitive_values(decoded)
+    except (ValueError, RecursionError):
+        return []
+
+
 def _mask_body(value, secrets: list[str]):
     """请求/响应体脱敏：dict 按敏感 key 名打码，str/bytes 按秘密值替换，递归处理嵌套。"""
     clean = [s for s in secrets if s]
     if isinstance(value, dict):
         masked = {}
         for key, item in value.items():
-            masked[key] = "***" if _is_sensitive_param(str(key)) else _mask_body(item, clean)
+            masked[key] = "***" if _private_field(key) else _mask_body(item, clean)
         return masked
     if isinstance(value, list):
         return [_mask_body(item, clean) for item in value]
     if isinstance(value, bytes):
-        return _redact(value.decode("utf-8", errors="replace"), clean)
+        value = value.decode("utf-8", errors="replace")
     if isinstance(value, str):
-        return _redact(value, clean)
+        # 换行、引号和 Unicode 转义会让原文与解码后的值不同，直接隐藏含敏感字段的文本。
+        return "***" if _text_json_secrets(value) else _redact(value, clean)
     return value
 
 
 def _sensitive_path_values(path_params: dict) -> list[str]:
     values = []
     for key, meta in (path_params or {}).items():
-        if not _is_sensitive_param(str(key)):
+        if not _private_field(key):
             continue
         value = meta.get("value") if isinstance(meta, dict) else meta
         if value is None:
@@ -279,10 +276,67 @@ def _sensitive_path_values(path_params: dict) -> list[str]:
 
 
 def _redact(text: str, secrets: list[str]) -> str:
-    for secret in secrets:
-        if secret:
-            text = text.replace(secret, "***")
+    variants = {v for s in secrets if s for v in (s, quote(s, safe=""), quote_plus(s, safe=""))}
+    for secret in sorted(variants, key=len, reverse=True):
+        text = text.replace(secret, "***")
     return text
+
+
+def _sensitive_values(value) -> list[str]:
+    """收集请求中的敏感字段值，防异常 URL、响应回显绕过按字段名脱敏。"""
+    def strings(item):
+        if type(item) in (str, int, float):
+            return [str(item)] if str(item) else []
+        if isinstance(item, dict):
+            return [text for child in item.values() for text in strings(child)]
+        if isinstance(item, list):
+            return [text for child in item for text in strings(child)]
+        return []
+
+    if isinstance(value, dict):
+        result = []
+        for key, item in value.items():
+            if _private_field(key):
+                result.extend(strings(item))
+                # In keyed old -> new mappings even field *names* are original IDs.
+                if str(key).casefold() in ("mapping", "mappings") and isinstance(item, dict):
+                    result.extend(str(k) for k in item if k)
+            else:
+                result.extend(_sensitive_values(item))
+        return result
+    if isinstance(value, list):
+        return [text for item in value for text in _sensitive_values(item)]
+    if isinstance(value, str):
+        return _text_json_secrets(value)
+    return []
+
+
+def _excess_secrets(values):
+    return len(values) > 128 or sum(map(len, values)) > 16384
+
+
+def stored_result_view(request, response, error):
+    """Apply current snapshot protections to older rows without updating the DB."""
+    from app.runner.outcomes import safe_request_snapshot
+
+    request = safe_request_snapshot(request)
+    response = response if isinstance(response, dict) else {}
+    # Keep dispatch metadata and HTTP facts separate from business payloads.
+    parts = ("headers", "query", "path_params", "body", "url", "path_template")
+    sent = {key:request[key] for key in parts if key in request}
+    received = {key:value for key, value in response.items() if key not in ("status_code", diag.KEY)}
+    secrets = set(_sensitive_values([sent, received])) - {"***"}
+    if _excess_secrets(secrets):
+        return {"request_snapshot":{"redacted":True},
+                "response_snapshot":{"status_code":response.get("status_code"), "body":"***"},
+                "error_message":"内容已隐藏，请核对执行结果" if error else ""}
+    def clean(payload):
+        return diag.redact_known_values(_mask_body(payload, list(secrets)), secrets)
+    public_response = {**response, **clean(received)}
+    if diag.KEY in response:
+        public_response[diag.KEY] = diag.stored_diagnostics(response[diag.KEY], secrets)
+    return {"request_snapshot":{**request, **clean(sent)}, "response_snapshot":public_response,
+            "error_message":_redact(error or "", list(secrets))}
 
 
 def _request_with_limit(
@@ -305,7 +359,7 @@ def _request_with_limit(
     return status_code, response_headers, content, oversized
 
 
-def execute_case(
+def _execute_case_http(
     request: dict,
     assertions: list,
     *,
@@ -314,29 +368,22 @@ def execute_case(
     allow_hosts: list[str] | None = None,
     timeout: float | None = None,
     max_response_bytes: int | None = None,
+    context=None,
+    extraction_request=None,
+    diagnostic_dynamic=False,
 ) -> dict:
     request = request or {}
     assertions = assertions or []
     path_params = request.get("path_params") or {}
     query = request.get("query") or {}
-    secrets = [token] if token else []
-    if not assertions:
-        return {
-            "status": "error",
-            "duration_ms": 0,
-            "error_message": "用例无断言，需人工补充后可执行",
-            "request_snapshot": {
-                "method": (request.get("method") or "GET").upper(),
-                "url": "",
-                "path_template": request.get("path_template"),
-                "path_params": _mask_params(path_params),
-                "query": _mask_params(query),
-                "headers": {},
-                "body": _mask_body(request.get("body"), secrets),
-                "mutation": request.get("mutation"),
-            },
-            "response_snapshot": {},
-        }
+    secrets = ([token] if token else []) + _sensitive_values(request)
+    try:
+        if has_inline_secret(request):
+            raise ValueError("敏感查询参数不能写在路径中，请用独立查询参数")
+        validate_assertions(assertions)
+    except ValueError as exc:
+        return {"status": "error", "duration_ms": 0, "error_message": str(exc) + "，未发送请求",
+                "request_snapshot": {}, "response_snapshot": {}}
     headers = _prepare_headers(request.get("headers") or {}, token)
     method = (request.get("method") or "GET").upper()
     body = request.get("body")
@@ -351,6 +398,9 @@ def execute_case(
         "mutation": request.get("mutation"),
     }
 
+    if isinstance(body, str) and request.get("body_format") == "json":
+        snapshot["body_format"] = "json"
+    snapshot = _mask_body(snapshot, secrets)
     try:
         url = _build_url(base_url, _render_path(request))
         url_guard.validate_target(
@@ -362,11 +412,11 @@ def execute_case(
         return {
             "status": "error",
             "duration_ms": 0,
-            "error_message": f"安全校验失败: {exc}",
+            "error_message": _redact(f"安全校验失败: {exc}", secrets),
             "request_snapshot": snapshot,
             "response_snapshot": {},
         }
-    snapshot["url"] = _redact(url, _sensitive_path_values(path_params) + ([token] if token else []))
+    snapshot["url"] = _redact(url, _sensitive_path_values(path_params) + secrets)
 
     started = time.time()
     kwargs: dict = {
@@ -375,10 +425,7 @@ def execute_case(
         "timeout": timeout or settings.request_timeout,
         "follow_redirects": False,
     }
-    if isinstance(body, (bytes, bytearray, str)):
-        kwargs["content"] = body
-    elif body is not None:
-        kwargs["json"] = body
+    kwargs.update(body_arguments(request))
     try:
         status_code, response_headers, content, oversized = _request_with_limit(
             method, url, limit=max_response_bytes or 2_000_000, **kwargs
@@ -387,7 +434,7 @@ def execute_case(
         return {
             "status": "error",
             "duration_ms": int((time.time() - started) * 1000),
-            "error_message": f"请求异常: {exc}",
+            "error_message": f"请求异常（{type(exc).__name__}）",
             "request_snapshot": snapshot,
             "response_snapshot": {},
         }
@@ -404,26 +451,117 @@ def execute_case(
         }
 
     response = httpx.Response(status_code=status_code, headers=response_headers, content=content)
+    extracted = {}
+    extraction_error = ""
+    if context is not None:
+        from app.runner.sequence import VariableError
+        try:
+            extracted = context.extract(extraction_request or {}, response)
+        except VariableError as exc:
+            extraction_error = str(exc)
+        secrets.extend(context.secrets)
 
     failures = []
+    diagnostic_items = []
+    # Discover aliases before any assertion, including successful reads.
+    # Bound the cost of replacing embedded echoes on large response lists.
+    try:
+        diagnostic_secrets = set(_sensitive_values(response.json()))
+    except (ValueError, RecursionError):
+        diagnostic_secrets = set()
     for assertion in assertions:
+        if assertion.get("type") == "jsonpath" and diag.sensitive_path(assertion.get("path")):
+            value = assertion.get("expect")
+            if type(value) in (str, int, float, bool) and str(value):
+                diagnostic_secrets.add(str(value))
+    suppress = _excess_secrets(diagnostic_secrets)
+    if suppress:
+        snapshot = {"redacted": True}
+        diagnostic_secrets.clear()
+    else:
+        secrets.extend(diagnostic_secrets)
+        snapshot = diag.redact_known_values(snapshot, diagnostic_secrets)
+
+    def safe_response_body():
+        if suppress:
+            return "***"
+        return diag.redact_known_values(_safe_body(response, secrets), diagnostic_secrets)
+
+    for index, assertion in enumerate(assertions,1):
         try:
-            ok, message = _check(assertion, response)
+            ok, message, comparison = _compare(assertion, response)
         except (UnknownAssertionError, AssertionConfigError) as exc:
             return {
                 "status": "error",
                 "duration_ms": duration,
-                "error_message": str(exc),
+                "error_message": _redact(str(exc), secrets),
                 "request_snapshot": snapshot,
-                "response_snapshot": {"status_code": response.status_code, "body": _safe_body(response, secrets)},
+                "response_snapshot": {"status_code": response.status_code, "body": safe_response_body()},
             }
         if not ok:
             failures.append(message)
+            if comparison.get("kind")=="jsonpath" and diag.sensitive_path(comparison.get("path")):
+                for value in (comparison.get("expected"),comparison.get("actual")):
+                    if type(value) in (str,int,float,bool):
+                        diagnostic_secrets.add(str(value))
+            if len(diagnostic_items)<diag.MAX_ITEMS:
+                try:
+                    diagnostic_items.append(diag.safe_item(index,comparison,request=request,base_url=base_url,
+                        policy=[] if suppress else settings.assertion_diagnostics_safe_fields,secrets=secrets,dynamic=diagnostic_dynamic))
+                except Exception:
+                    diagnostic_items.append({"assertion":index,"kind":"unknown","operator":"unknown",
+                        "field":"响应校验","reason":"DETAIL_UNAVAILABLE",
+                        "expected":{"state":"hidden"},"actual":{"state":"hidden"}})
 
+    if diagnostic_secrets:
+        for item in diagnostic_items:
+            for side in ("expected","actual"):
+                value=item[side].get("value")
+                if item[side].get("state")=="visible" and diag.redact_known_values(value,diagnostic_secrets)!=value:
+                    item["expected"]={"state":"hidden"}
+                    item["actual"]={"state":"hidden"}
+                    item.pop("delta",None)
+                    break
+        snapshot=diag.redact_known_values(snapshot,diagnostic_secrets)
+        secrets.extend(str(v) for v in diagnostic_secrets if str(v))
+    if context is not None and not failures and not extraction_error:
+        context.values.update(extracted)
     return {
-        "status": "passed" if not failures else "failed",
+        "status": "failed" if failures else "error" if extraction_error else "passed",
         "duration_ms": duration,
-        "error_message": "; ".join(failures),
+        "error_message": _redact("; ".join(failures) or extraction_error, secrets),
         "request_snapshot": snapshot,
-        "response_snapshot": {"status_code": response.status_code, "body": _safe_body(response, secrets)},
+        "response_snapshot": {"status_code": response.status_code, "body": safe_response_body(),
+                              **({diag.KEY:{**diag.envelope(diagnostic_items,len(failures)), "http_status":response.status_code}} if failures else {})},
     }
+
+
+def execute_case(request, assertions, *, base_url, token, allow_hosts=None, timeout=None,
+                 max_response_bytes=None, context=None):
+    """保留独立请求接口；顺序执行传入同一次运行的变量上下文。"""
+    from app.runner.sequence import SequenceContext, VariableError, referenced_names
+    request = request or {}
+    original = request
+    original_assertions=assertions or []
+    try:
+        if context is None and (request.get("variables") or request.get("extract") or
+                                (referenced_names(request) | referenced_names(assertions)) - {"token"}):
+            context = SequenceContext(token)
+        if context is not None:
+            request, assertions = context.prepare(request, assertions or [])
+            token = str(context.values.get("token", token) or "")
+        result = _execute_case_http(
+            request, assertions, base_url=base_url, token=token, allow_hosts=allow_hosts,
+            timeout=timeout, max_response_bytes=max_response_bytes,
+            context=context, extraction_request=original,
+            diagnostic_dynamic=bool(referenced_names(original_assertions) or referenced_names(original) or original.get("extract") or original.get("variables")),
+        )
+    except VariableError as exc:
+        result = {"status": "error", "duration_ms": 0, "error_message": str(exc),
+                  "request_snapshot": {}, "response_snapshot": {}}
+    if context is not None:
+        result["error_message"] = context.sanitize(result["error_message"])
+        result["request_snapshot"] = context.sanitize(result["request_snapshot"])
+        if "body" in result["response_snapshot"]:
+            result["response_snapshot"]["body"] = context.sanitize(result["response_snapshot"]["body"])
+    return result

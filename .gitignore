@@ -27,12 +27,17 @@ backend/.venv/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+/e2e-runner/node_modules/
+/e2e-runner/test-results/
+/e2e-runner/.pw-browsers/
 npm-debug.log*
 yarn-error.log*
 
 # ---- 派生产物 ----
 # E2E/临时脚本与截图（不入库）
 /.tmp/
+# 本机历史快照可从归档索引中的 Git 提交重建
+/docs/archive/2026-12-24-历史资料-31501ef.zip
 *.tar.gz
 # 通用日志（docs/test-reports 下已入库的 E2E 证据日志保持已跟踪状态）
 *.log

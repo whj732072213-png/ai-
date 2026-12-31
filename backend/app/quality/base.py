@@ -53,6 +53,19 @@ def make_issue(
     }
 
 
+def section_stats(total: int, issues: list[dict], score: int | None) -> dict:
+    """每个对象只归入最高等级。提示是建议，与 aggregate_status 一致，不扣除通过数。"""
+    errors = {item["object_id"] for item in issues if item["level"] == LEVEL_ERROR}
+    warnings = {item["object_id"] for item in issues if item["level"] == LEVEL_WARNING} - errors
+    return {
+        "total": total,
+        "passed": total - len(errors) - len(warnings),
+        "warning": len(warnings),
+        "failed": len(errors),
+        "score": score,
+    }
+
+
 def aggregate_status(issues: list[dict]) -> str:
     if any(item["level"] == LEVEL_ERROR for item in issues):
         return "failed"
@@ -71,7 +84,7 @@ def compute_score(weights: dict[str, int], passed_dimensions: set[str]) -> int |
 
 
 def cap_issues(issues: list[dict], limit: int = 1000) -> tuple[list[dict], bool]:
-    """截断策略：error 全保留；warning/info 按规则码轮询抽样，保证各规则码都有代表性样本。"""
+    """截断策略：error 优先，若已超过上限则只保留前 limit 条；warning/info 按规则码轮询抽样，保证各规则码都有代表性样本。"""
     if len(issues) <= limit:
         return issues, False
     errors = [item for item in issues if item["level"] == LEVEL_ERROR]

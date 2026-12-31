@@ -1,0 +1,20 @@
+{
+  "project_id": 5,
+  "document_id": 2,
+  "requirement_id": 2,
+  "test_point_id": 6,
+  "test_case_id": 2,
+  "scenario_id": 2,
+  "suite_id": 1,
+  "environment_id": 2,
+  "run_ids": [
+    1,
+    2
+  ],
+  "run_statuses": [
+    "passed",
+    "passed"
+  ],
+  "model": "deterministic fixture; actual model quality not evaluated",
+  "passed": true
+}

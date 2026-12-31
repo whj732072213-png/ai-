@@ -56,8 +56,7 @@ def parse_markdown_document(
     existing_query = select(Document).where(
         Document.content_hash == content_hash, Document.deleted_at.is_(None)
     )
-    if project_id is not None:
-        existing_query = existing_query.where(Document.project_id == project_id)
+    existing_query = existing_query.where(Document.project_id == project_id)
     existing = db.execute(existing_query).scalars().first()
     if existing is not None:
         return existing, True

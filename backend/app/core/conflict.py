@@ -19,6 +19,7 @@ CONFLICT_SOURCE_TYPES = frozenset(
         "rule_absent_on_reanalysis",
         "not_regenerated",
         "upstream_invalid",
+        "semantic_point_rebind",
     }
 )
 

@@ -5,6 +5,7 @@ from app.quality.base import (
     LEVEL_WARNING,
     compute_score,
     make_issue,
+    section_stats,
     normalize_for_dup,
 )
 
@@ -119,12 +120,4 @@ def validate_test_points(
         passed_dimensions.add("description")
 
     score = compute_score(TEST_POINT_WEIGHTS, passed_dimensions)
-    problem_ids = {item["object_id"] for item in issues}
-    stats = {
-        "total": total,
-        "passed": max(0, total - len(problem_ids)),
-        "warning": len({item["object_id"] for item in issues if item["level"] == LEVEL_WARNING}),
-        "failed": len({item["object_id"] for item in issues if item["level"] == LEVEL_ERROR}),
-        "score": score,
-    }
-    return issues, stats
+    return issues, section_stats(total, issues, score)

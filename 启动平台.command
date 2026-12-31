@@ -3,6 +3,9 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
+if [ -f "$ROOT/scripts/prefer-supported-node.sh" ]; then
+  . "$ROOT/scripts/prefer-supported-node.sh"
+fi
 
 pause() {
   if [ -t 0 ]; then
@@ -48,9 +51,61 @@ echo "项目根：$ROOT"
 echo "后端目录：$BACKEND"
 if [ -n "$FRONTEND" ]; then echo "前端目录：$FRONTEND"; else echo "前端目录：未找到（将只启动后端/API）"; fi
 
+open_platform() {
+  echo "接口入口：左侧 自动化测试 → 接口自动化 → 接口回归 / 接口环境"
+  # 新地址触发文档导航，避免继续停留在更新前的页面；不携带业务信息。
+  open "http://127.0.0.1:8000/?launch=$(date +%s)"
+}
+
+BUILD_DIR=""
+cleanup_build() {
+  if [ -n "$BUILD_DIR" ] && [ -d "$BUILD_DIR" ]; then rm -rf -- "$BUILD_DIR"; fi
+}
+trap cleanup_build EXIT
+
+# 已运行也要检查构建。只更新静态文件，不停止服务或运行中的任务。
+if [ -n "$FRONTEND" ]; then
+  NEED_BUILD=0
+  if [ ! -f "$FRONTEND/dist/index.html" ]; then
+    NEED_BUILD=1
+  else
+    for source in "$FRONTEND/src" "$FRONTEND/public" "$FRONTEND/scripts" \
+      "$FRONTEND/index.html" "$FRONTEND"/package*.json "$FRONTEND"/tsconfig*.json \
+      "$FRONTEND"/vite.config.* "$ROOT/scripts/check-node-version.mjs"; do
+      [ -e "$source" ] || continue
+      if [ -n "$(find "$source" -type f -newer "$FRONTEND/dist/index.html" -print -quit)" ]; then
+        NEED_BUILD=1
+        break
+      fi
+    done
+  fi
+  if [ "$NEED_BUILD" = 1 ]; then
+    if ! command -v npm >/dev/null 2>&1; then
+      echo "错误：前端构建缺失或已过期，但未找到 npm；未打开旧页面"
+      pause
+      exit 1
+    fi
+    cd "$FRONTEND" || exit 1
+    if [ ! -d node_modules ]; then
+      echo "安装前端依赖..."
+      npm install --no-audit --no-fund || { echo "npm install 失败"; pause; exit 1; }
+    fi
+    echo "前端构建缺失或已过期，正在构建最新页面..."
+    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/autotest-frontend.XXXXXX")" || exit 1
+    npm run build -- --outDir "$BUILD_DIR/content" || { echo "前端构建失败，保留原页面文件"; pause; exit 1; }
+    # 先发布资源、最后替换入口；保留旧哈希资源供已打开的标签页使用。
+    mv "$BUILD_DIR/content/index.html" "$BUILD_DIR/index.html" || exit 1
+    mkdir -p "$FRONTEND/dist" || exit 1
+    cp -R "$BUILD_DIR/content/." "$FRONTEND/dist/" || exit 1
+    mv "$BUILD_DIR/index.html" "$FRONTEND/dist/index.html" || exit 1
+    cleanup_build
+    BUILD_DIR=""
+  fi
+fi
+
 if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-  echo "平台已在运行，直接打开浏览器：http://127.0.0.1:8000"
-  open http://127.0.0.1:8000
+  echo "平台已在运行，打开最新页面：http://127.0.0.1:8000"
+  open_platform
   pause
   exit 0
 fi
@@ -72,21 +127,6 @@ if [ ! -f "$BACKEND/.env" ] && [ -f "$BACKEND/.env.example" ]; then
   echo "提示：如需 AI 功能，请填写 ATP_LLM_API_KEY 与 ATP_SECRET_KEY"
 fi
 
-if [ -n "$FRONTEND" ] && [ ! -f "$FRONTEND/dist/index.html" ]; then
-  if ! command -v npm >/dev/null 2>&1; then
-    echo "错误：未找到 npm，无法构建前端"
-    pause
-    exit 1
-  fi
-  cd "$FRONTEND" || exit 1
-  if [ ! -d node_modules ]; then
-    echo "安装前端依赖..."
-    npm install --no-audit --no-fund || { echo "npm install 失败"; pause; exit 1; }
-  fi
-  echo "构建前端..."
-  npm run build || { echo "前端构建失败"; pause; exit 1; }
-fi
-
 cd "$BACKEND" || exit 1
 mkdir -p storage
 
@@ -102,7 +142,7 @@ for _ in $(seq 1 30); do
   if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
     echo "平台已启动：http://127.0.0.1:8000"
     echo "日志：$BACKEND/storage/platform.log"
-    open http://127.0.0.1:8000
+    open_platform
     pause
     exit 0
   fi

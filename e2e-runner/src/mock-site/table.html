@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>多行表格页</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    .table-wrap { position: relative; width: 760px; overflow: hidden; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
+    th { background: #f0f0f0; }
+    /* 右侧固定列镜像：独立图层克隆「操作」列（模拟 antd 固定列双渲染造成的 DOM 重复与遮挡） */
+    .fixed-mirror { position: absolute; top: 0; right: 0; width: auto; background: #fff; box-shadow: -2px 0 4px rgba(0,0,0,.08); }
+    .fixed-mirror th, .fixed-mirror td { min-width: 88px; }
+    #log { white-space: pre-line; background: #f5f5f5; padding: 12px; margin-top: 16px; }
+    .checked-info { color: #2672d9; font-size: 13px; margin-top: 8px; }
+  </style>
+  <h1>多行表格页</h1>
+  <p>表头带「全选」；每行一个行勾选框 + 一个「删除」按钮。右侧固定列镜像会克隆每行的「删除」按钮——同一行在 DOM 中出现两个「删除」，模拟固定列双渲染（T1.4 评估素材）。</p>
+  <div class="table-wrap">
+    <table aria-label="员工表格">
+      <thead>
+        <tr>
+          <th><input type="checkbox" aria-label="全选" onchange="toggleAll(this)" /></th>
+          <th>姓名</th>
+          <th>部门</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <tr data-name="张三"><td><input type="checkbox" class="row-check" onchange="syncState()" /></td><td>张三</td><td>研发部</td><td><button class="row-del" onclick="delRow(this)">删除</button></td></tr>
+        <tr data-name="李四"><td><input type="checkbox" class="row-check" onchange="syncState()" /></td><td>李四</td><td>测试部</td><td><button class="row-del" onclick="delRow(this)">删除</button></td></tr>
+        <tr data-name="王五"><td><input type="checkbox" class="row-check" onchange="syncState()" /></td><td>王五</td><td>产品部</td><td><button class="row-del" onclick="delRow(this)">删除</button></td></tr>
+        <tr data-name="赵六"><td><input type="checkbox" class="row-check" onchange="syncState()" /></td><td>赵六</td><td>运营部</td><td><button class="row-del" onclick="delRow(this)">删除</button></td></tr>
+        <tr data-name="钱七"><td><input type="checkbox" class="row-check" onchange="syncState()" /></td><td>钱七</td><td>财务部</td><td><button class="row-del" onclick="delRow(this)">删除</button></td></tr>
+      </tbody>
+    </table>
+    <table class="fixed-mirror" aria-hidden="true">
+      <thead><tr><th>操作</th></tr></thead>
+      <tbody id="mirror-body"></tbody>
+    </table>
+  </div>
+  <div class="checked-info" aria-label="勾选状态" id="checked-info"></div>
+  <div id="log" aria-label="操作日志"></div>
+  <script>
+    function log(text) {
+      const box = document.querySelector("#log");
+      box.textContent = box.textContent + text + "\n";
+    }
+    function mirror() {
+      const body = document.querySelector("#mirror-body");
+      body.innerHTML = "";
+      document.querySelectorAll("#tbody tr").forEach((row) => {
+        const cell = document.createElement("td");
+        const clone = document.createElement("button");
+        clone.textContent = "删除";
+        clone.className = "row-del fixed-mirror-btn";
+        clone.onclick = () => delRow(row.querySelector(".row-del"));
+        cell.appendChild(clone);
+        const mirrorRow = document.createElement("tr");
+        mirrorRow.dataset.name = row.dataset.name;
+        mirrorRow.appendChild(cell);
+        body.appendChild(mirrorRow);
+      });
+    }
+    function checkedNames() {
+      return [...document.querySelectorAll(".row-check:checked")].map((c) => c.closest("tr").dataset.name);
+    }
+    function syncState() {
+      document.querySelector("#checked-info").textContent =
+        checkedNames().length ? `已勾选：${checkedNames().join("、")}` : "未勾选任何行";
+    }
+    function toggleAll(checkbox) {
+      document.querySelectorAll(".row-check").forEach((c) => (c.checked = checkbox.checked));
+      syncState();
+      log(checkbox.checked ? "已全选" : "已取消全选");
+    }
+    function delRow(button) {
+      const row = button.closest("tr");
+      log(`删除行 ${row.dataset.name}`);
+      row.remove();
+      mirror();
+      syncState();
+    }
+    mirror();
+    syncState();
+  </script>
+</html>

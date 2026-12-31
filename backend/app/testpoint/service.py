@@ -2,24 +2,65 @@ import json
 import time
 from datetime import datetime
 
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core import fingerprint
 from app.core import jobs as job_governance
 from app.core.audit import record as record_review
+from app.core.cache import sha256
 from app.core.conflict import add_conflict
+from app.core.db import reserve_write
 from app.core.eta import estimate_eta
 from app.core.fingerprint import canonical as _canonical
 from app.core.protection import is_protected_obj
 from app.core.stale import STALE_REASON_NOT_REGENERATED
-from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestPoint
+from app.models import AiJob, ApiSpec, Document, GenerationBatch, TestCase, TestPoint
 from app.parsers.openapi import load_spec
-from app.testpoint import llm_semantic, mutation, rules, schemathesis_gen
+from app.testpoint import design_scope, llm_semantic, mutation, rules, schemathesis_gen
 
-# P0-1：Schemathesis 产物与 rule/llm 同为「确定性生成源」，本轮未再生成的未保护点必须置 stale，
-# 否则契约变化后旧 fuzz 点持续残留为有效资产（docs/reviews/2026-12-06 P0-1）
-DETERMINISTIC_SOURCES = {"rule", "llm", "schemathesis"}
+# 随机采样和模型补充不是穷举。关闭、降级、样本数量减少均不能证明同一契约上的旧点已失效。
+OPTIONAL_SOURCES = {"llm", "schemathesis"}
+
+
+def _stale_cases_for_points(db: Session, point_ids: list[int]) -> tuple[list[int], list[int]]:
+    """P0-03：接口测试点失效后级联其用例。
+
+    未受保护用例置 stale（与需求链缺席收尾同口径）；受保护用例不失效，改写冲突，
+    避免「测试点已失效但旧 approved 用例仍被导出/执行」。
+    """
+    if not point_ids:
+        return [], []
+    now = datetime.utcnow()
+    cases = (
+        db.query(TestCase)
+        .filter(TestCase.test_point_id.in_(point_ids), TestCase.deleted_at.is_(None))
+        .all()
+    )
+    stale_case_ids: list[int] = []
+    conflict_case_ids: list[int] = []
+    for case in cases:
+        if case.stale:
+            continue
+        if is_protected_obj(case):
+            meta = dict(case.meta or {})
+            case.meta = {
+                **meta,
+                "conflicts": add_conflict(
+                    meta.get("conflicts"),
+                    asset_type="test_case",
+                    asset_id=case.id,
+                    source_type="not_regenerated",
+                    source_id=case.test_point_id,
+                    reason="上游接口测试点本轮未再生成",
+                ),
+            }
+            conflict_case_ids.append(case.id)
+        else:
+            case.stale = True
+            case.stale_reason = STALE_REASON_NOT_REGENERATED
+            case.stale_at = now
+            stale_case_ids.append(case.id)
+    return stale_case_ids, conflict_case_ids
 
 
 def _merge(points: list[dict]) -> list[dict]:
@@ -142,6 +183,7 @@ def generate_and_store(
         "to_skip_same": 0,
         "to_skip_protected": 0,
         "to_deferred": 0,
+        "retained_optional": 0,
         "to_stale": 0,
         "to_conflict": 0,
         "dry_run": dry_run,
@@ -160,16 +202,17 @@ def generate_and_store(
     stats["parse_error"] = parse_error
     stats["parse_ok"] = parse_error is None
 
+    source_doc = design_scope.GenerationSource.capture(document)
+    contracts = {api.id: api.spec_hash for api in apis}
     batch_id = 0
     batch = None
     if not dry_run:
-        batch = GenerationBatch(job_id=job_id, source="generate", document_id=document.id, status="running")
-        db.add(batch)
+        # No open batch while planning. A cancellation or version change can stop here.
         db.commit()
-        db.refresh(batch)
-        batch_id = batch.id
 
     allow_fuzz = use_schemathesis and (document.doc_type or "") == "openapi"
+    # 保存本轮实际输入。生成指纹不包含版本、时间或批次。
+    raw_hash = sha256(document.raw) if document.raw else ""
     llm_errors: list[str] = []
     plans = []
     total_apis = len(apis)
@@ -189,13 +232,13 @@ def generate_and_store(
             plan_progress_cb(planned, total_apis)
     stats["llm_errors"] = llm_errors
     stats["llm_status"] = (
-        "ok"
+        "skipped"
+        if not use_llm
+        else "ok"
         if not llm_errors
         else "unavailable"
         if use_llm and len(llm_errors) == len(apis)
         else "partial"
-        if llm_errors
-        else "skipped"
     )
     processed = 0
     stale_ids: list[int] = []
@@ -204,17 +247,54 @@ def generate_and_store(
         produced: set[str] = set()
         # 批次内去重：autoflush=False 下同批次刚插入的行查不到，同指纹多样例会重复入库
         batch_seen: set[str] = set()
-        # 预加载本接口全部现存测试点（一次查询替代逐点查询，N+1 治理）；按 id 升序取最低 id 命中
+        # 规划期间不持写锁。每次进度提交后重新读取，不覆盖其他会话刚完成的审核。
+        if not dry_run:
+            reserve_write(db)
+            if not source_doc.current(db, contract=(api.id, contracts[api.id])):
+                if batch is not None:
+                    batch.status = "failed"
+                    batch.finished_at = datetime.utcnow()
+                    db.commit()
+                raise design_scope.SourceChanged("来源文档版本、归属或接口已变化。已停止生成，请刷新后重新核对。")
+            if batch is None:
+                batch = GenerationBatch(job_id=job_id, source="generate", document_id=source_doc.doc_id, status="running")
+                db.add(batch)
+                db.flush()
+                batch_id = batch.id
+        existing_rows = (db.query(TestPoint)
+                         .filter(TestPoint.api_spec_id == api.id, TestPoint.deleted_at.is_(None))
+                         .order_by(TestPoint.id).populate_existing().all())
         existing_by_fp: dict[str, TestPoint] = {}
-        for row in (
-            db.query(TestPoint)
-            .filter(TestPoint.api_spec_id == api.id, TestPoint.deleted_at.is_(None))
-            .order_by(TestPoint.id)
-            .all()
-        ):
+        for row in existing_rows:
             existing_by_fp.setdefault(row.fingerprint, row)
+        # 同输入按生成序号复用采样点。真正换版时仍按当前内容指纹判断。
+        existing_fuzz = [pt for pt in existing_rows if pt.source == "schemathesis"]
+        doc_content_hash = raw_hash or api.spec_hash or ""
+        fuzz_by_index = {
+            index + 1: point
+            for index, point in enumerate(
+                [pt for pt in existing_fuzz if ((pt.extra or {}).get("spec_hash") or "") == doc_content_hash]
+            )
+        }
+        fuzz_index = 0
         for point in points:
             source = point.get("source", "rule")
+            if source in OPTIONAL_SOURCES:
+                point["extra"] = {**(point.get("extra") or {}), "spec_hash": doc_content_hash}
+            if source == "schemathesis":
+                fuzz_index += 1
+                stable_match = fuzz_by_index.get(fuzz_index)
+                if stable_match is not None:
+                    # 复用既有测试点：其指纹加入 produced，避免被误标失效
+                    produced.add(stable_match.fingerprint)
+                    if _is_protected(stable_match):
+                        stats["to_skip_protected"] += 1
+                    else:
+                        stats["to_skip_same"] += 1
+                        if not dry_run and stable_match.stale:
+                            stable_match.stale = False
+                            stable_match.batch_id = batch_id
+                    continue
             stats[source] = stats.get(source, 0) + 1
             stats["total"] += 1
             value = _ensure_fingerprint(api, point)
@@ -265,57 +345,49 @@ def generate_and_store(
                     # 待复核等受保护资产：内容不覆盖，但解除失效标记（本轮重新推导出它）
                     existing.stale = False
 
-        stale_query = db.query(TestPoint).filter(
-            TestPoint.api_spec_id == api.id,
-            TestPoint.deleted_at.is_(None),
-            TestPoint.source.in_(list(DETERMINISTIC_SOURCES)),
-            TestPoint.fingerprint.isnot(None),
-            or_(TestPoint.locked.is_(False), TestPoint.locked.is_(None)),
-            or_(TestPoint.manual_edited.is_(False), TestPoint.manual_edited.is_(None)),
-            ~TestPoint.review_status.in_(["approved", "rejected"]),
-            or_(TestPoint.stale.is_(False), TestPoint.stale.is_(None)),
-        )
-        # D3：受保护但本轮未再生成的接口点 → 写冲突（不失效），与「非保护写 stale」互补
-        protected_query = db.query(TestPoint).filter(
-            TestPoint.api_spec_id == api.id,
-            TestPoint.deleted_at.is_(None),
-            TestPoint.source.in_(list(DETERMINISTIC_SOURCES)),
-            TestPoint.fingerprint.isnot(None),
-            or_(TestPoint.locked.is_(True), TestPoint.manual_edited.is_(True), TestPoint.review_status.in_(["approved", "rejected"])),
-            or_(TestPoint.stale.is_(False), TestPoint.stale.is_(None)),
-        )
-        if produced:
-            stale_query = stale_query.filter(~TestPoint.fingerprint.in_(produced))
-            protected_query = protected_query.filter(~TestPoint.fingerprint.in_(produced))
-        if dry_run:
-            stats["to_stale"] += stale_query.count()
-            stats["to_conflict"] += protected_query.count()
-        else:
-            _now = datetime.utcnow()
-            for pt in stale_query.all():
-                pt.stale = True
-                pt.stale_reason = STALE_REASON_NOT_REGENERATED
-                pt.stale_at = _now
-                stale_ids.append(pt.id)
-                stats["to_stale"] += 1
-            for pt in protected_query.all():
-                _extra = dict(pt.extra or {})
+        now = datetime.utcnow()
+        for pt in existing_rows:
+            if pt.stale or pt.fingerprint is None or pt.fingerprint in produced:
+                continue
+            if pt.source in OPTIONAL_SOURCES:
+                prior = (pt.extra or {}).get("spec_hash")
+                if not prior or not doc_content_hash or prior == doc_content_hash or parse_error:
+                    stats["retained_optional"] += 1
+                    continue
+            elif pt.source != "rule":
+                continue
+            if _is_protected(pt):
+                stats["to_conflict"] += 1
+                if dry_run:
+                    continue
+                extra = dict(pt.extra or {})
                 pt.extra = {
-                    **_extra,
+                    **extra,
                     "conflicts": add_conflict(
-                        _extra.get("conflicts"),
+                        extra.get("conflicts"),
                         asset_type="test_point", asset_id=pt.id,
                         source_type="not_regenerated", source_id=api.id,
                         reason="接口契约变化后本轮未再生成",
                     ),
                 }
                 conflict_ids.append(pt.id)
-                stats["to_conflict"] += 1
+            else:
+                stats["to_stale"] += 1
+                if dry_run:
+                    continue
+                pt.stale = True
+                pt.stale_reason = STALE_REASON_NOT_REGENERATED
+                pt.stale_at = now
+                stale_ids.append(pt.id)
         processed += 1
         if progress_cb is not None:
             progress_cb(processed, total_apis)
 
     if not dry_run:
+        # P0-03：测试点失效必须级联其用例，否则旧用例仍会进入导出/执行。
+        stale_case_ids, conflict_case_ids = _stale_cases_for_points(db, stale_ids)
+        stats["stale_cases"] = len(stale_case_ids)
+        stats["conflict_cases"] = len(conflict_case_ids)
         # D10：接口点生成差异收尾写动作级审计（after 含 stale_assets / conflict_assets 明细）
         if stale_ids or conflict_ids:
             record_review(
@@ -326,8 +398,8 @@ def generate_and_store(
                 before={},
                 after={
                     "reason": "not_regenerated",
-                    "stale_assets": {"points": stale_ids},
-                    "conflict_assets": {"points": conflict_ids},
+                    "stale_assets": {"points": stale_ids, "cases": stale_case_ids},
+                    "conflict_assets": {"points": conflict_ids, "cases": conflict_case_ids},
                 },
                 reviewer="system",
                 reason="interface_point_generation_diff",
@@ -349,6 +421,9 @@ def finalize_generation_job(job: AiJob, stats: dict) -> None:
     elif llm_status == "unavailable" and produced == 0:
         job.status = "failed"
         job.error = "; ".join((stats.get("llm_errors") or [])[:3]) or "LLM 不可用且无规则测试点产出"
+    elif stats.get("cases_paused"):
+        job.status = "partial_succeeded"
+        job.error = stats["cases_paused"]
     elif llm_status == "partial":
         # P0-2：部分接口 LLM 失败不得被普通成功提示掩盖——任务落 partial_succeeded，
         # 规则/fuzz 资产保留，失败接口清单在 result.llm_errors 中可查（前端展示并引导重试）
@@ -361,6 +436,53 @@ def finalize_generation_job(job: AiJob, stats: dict) -> None:
     job.progress = 100
     job.result = stats
     job.finished_at = datetime.utcnow()
+
+
+def _continue_with_cases(db, job, document, stats, emit_progress):
+    """Within the same claim, use only new points in this batch. Never pass an empty list as 'all'."""
+    from app.casegen.service import generate_cases_and_store
+    if job_governance.is_cancelled(db, job.id):
+        raise job_governance.JobCancelled()
+    if not stats.get("to_insert"):
+        stats["cases_paused"] = "当前范围没有新测试点，未起草用例。请核对路径和请求方法。"
+        return
+    if stats.get("parse_error") or stats.get("llm_status") == "partial":
+        stats["cases_paused"] = "部分测试点需要核对，已暂停用例起草。"
+        return
+    try:
+        design_scope.guard_generation(db, document.id, job.params)
+    except ValueError as exc:
+        stats["cases_paused"] = str(exc)
+        return
+    try:
+        ids = [pid for (pid,) in db.query(TestPoint.id)
+               .join(GenerationBatch, GenerationBatch.id == TestPoint.batch_id)
+               .join(ApiSpec, ApiSpec.id == TestPoint.api_spec_id)
+               .filter(GenerationBatch.job_id == job.id, ApiSpec.document_id == document.id,
+                       TestPoint.project_id == document.project_id, TestPoint.deleted_at.is_(None),
+                       TestPoint.stale.is_(False), TestPoint.review_status != "rejected",
+                       TestPoint.manual_edited.is_(False), TestPoint.locked.is_(False),
+                       ~db.query(TestCase.id).filter(TestCase.test_point_id == TestPoint.id).exists())]
+        if not ids or len(ids) != stats["to_insert"]:
+            stats["cases_paused"] = "本次新增测试点的状态或关联已变化，请核对后单独生成用例。"
+            return
+        result = generate_cases_and_store(
+            db, document, point_ids=ids, new_points_only=True, job_id=job.id, use_llm=job.params["use_llm"],
+            progress_cb=lambda n,total: emit_progress("cases", "起草接口用例", n, total),
+            plan_progress_cb=lambda n,total: emit_progress("case_planning", "检查用例范围", n, total),
+        )
+        stats["cases"] = result
+        if result.get("skipped_source"):
+            changed = [str(r["point_id"]) for r in result["errors"] if r.get("error_code") == "source_changed"]
+            stats["cases_paused"] = f"已跳过 {len(changed)} 个来源发生变化的测试点（编号 {', '.join(changed[:8])}），请核对后再起草。"
+        elif not result["to_insert"] or result["skipped"] or result["errors"] or result["llm_errors"]:
+            stats["cases_paused"] = "用例未全部生成或模型补充未完成。请核对本次草稿后再继续。"
+    except job_governance.JobCancelled:
+        raise
+    except Exception:
+        db.rollback()
+        # A failure in the second stage must not invite users to regenerate the first.
+        stats["cases_paused"] = "用例生成中断，已保留测试点和已写入的草稿。请核对后单独生成用例。"
 
 
 def run_generation_job(
@@ -386,6 +508,9 @@ def run_generation_job(
         document = db.get(Document, document_id)
         if document is None or document.deleted_at is not None:
             raise ValueError("document not found")
+        params = job.params or {}
+        combined = bool(params.get("include_cases"))
+        design_scope.guard_generation(db, document_id, params, first=combined)
         apis = list(document.specs)
         if prefix:
             apis = [api for api in apis if (api.path or "").startswith(prefix)]
@@ -399,9 +524,14 @@ def run_generation_job(
             # v1.2 T1-4/T1-5：协作式取消（条目边界检查）+ 独立心跳
             if job_governance.is_cancelled(db, job_id):
                 raise job_governance.JobCancelled(f"job {job_id} cancelled")
+            design_scope.guard_generation(db, document_id, params)
             elapsed_ms = int((time.monotonic() - started) * 1000)
             job.heartbeat_at = datetime.utcnow()
-            job.progress = max(0, min(99, int(done * 99 / max(1, phase_total))))
+            percent = max(0, min(99, int(done * 99 / max(1, phase_total))))
+            if combined:
+                group = {"planning":0, "generating":1, "case_planning":2, "cases":3}[stage]
+                percent = 25 * group + percent // 4
+            job.progress = percent
             job.result = {
                 "stage": stage,
                 "stage_label": stage_label,
@@ -418,7 +548,7 @@ def run_generation_job(
 
         def plan_progress(done: int, phase_total: int) -> None:
             # P2-1：规划/LLM 调用阶段可见进度；0 个完成时也显示真实阶段而不是 0/0 空窗
-            emit_progress("planning", "接口规划与 LLM 调用", done, phase_total)
+            emit_progress("planning", "接口规划与 LLM 调用" if use_llm else "按本机规则规划测试点", done, phase_total)
 
         stats = generate_and_store(
             db,
@@ -432,6 +562,8 @@ def run_generation_job(
             progress_cb=progress,
             plan_progress_cb=plan_progress,
         )
+        if combined:
+            _continue_with_cases(db, job, document, stats, emit_progress)
         finalize_generation_job(job, stats)
         elapsed_ms = int((time.monotonic() - started) * 1000)
         result = dict(stats)

@@ -52,6 +52,7 @@ def extract_from_chunk(
     fine_grained: bool = False,
     outline: str = "",
     doc_type: str = "",
+    use_cache: bool = True,
 ) -> RequirementExtractionResult:
     system, user = requirement_extraction_prompt(
         title,
@@ -95,6 +96,7 @@ def extract_from_chunk(
             spec_hash=spec_hash,
             operation_id=operation_id,
             task_type="requirement_extraction",
+            use_cache=use_cache,
         )
     except (LLMUnavailableError, LLMGenerationError):
         raise

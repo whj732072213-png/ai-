@@ -1,0 +1,1378 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AutoTest Platform · Execution API Contract Baseline",
+    "version": "a2-group2"
+  },
+  "paths": {
+    "/api/executions": {
+      "get": {
+        "summary": "List Executions",
+        "description": "0031：project_id 筛选（None/0=全部；-1=未归属；N=该项目）+ keyword（名称/失败摘要）。",
+        "operationId": "list_executions_api_executions_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Size"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "include_diagnostics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Diagnostics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Execution",
+        "operationId": "create_execution_api_executions_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ExecutionSyncResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ExecutionBackgroundResponse"
+                    }
+                  ],
+                  "title": "Response Create Execution Api Executions Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "执行策略校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionPolicyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "预演范围已变化，需重新确认",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "执行并发已达上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/executions/preview": {
+      "post": {
+        "summary": "Preview Execution",
+        "description": "只读预演；提交时仍重新筛选，带摘要可防止确认范围悄悄变化。",
+        "operationId": "preview_execution_api_executions_preview_post",
+        "parameters": [
+          {
+            "name": "include_diagnostics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Diagnostics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "执行策略校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionPolicyError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "清单失效或构建不一致",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/executions/{execution_id}": {
+      "get": {
+        "summary": "Get Execution",
+        "description": "执行详情。加固批次：results 支持服务端分页与状态过滤（size=0 兼容旧行为=全量）。\n\n轮询进度用 `size=1` 只取总数（total_results），详情页按页拉取，避免大批次全量扫描+大 JSON。",
+        "operationId": "get_execution_api_executions__execution_id__get",
+        "parameters": [
+          {
+            "name": "execution_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Execution Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Size"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "include_diagnostics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Diagnostics"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "结果状态筛选不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "执行不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/executions/{execution_id}/cancel": {
+      "post": {
+        "summary": "Cancel Execution",
+        "description": "docs/plans/24 C1：批次取消——终止 pytest 进程组；已结束的执行不可取消。",
+        "operationId": "cancel_execution_api_executions__execution_id__cancel_post",
+        "parameters": [
+          {
+            "name": "execution_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Execution Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionCancelResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "执行不存在、已结束或取消失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionSimpleError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CandidateObservation": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "title": "Plan Id"
+          },
+          "build": {
+            "type": "string",
+            "title": "Build"
+          },
+          "source": {
+            "type": "string",
+            "const": "manual",
+            "title": "Source"
+          },
+          "observed_at": {
+            "type": "string",
+            "title": "Observed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "build",
+          "source",
+          "observed_at"
+        ],
+        "title": "CandidateObservation"
+      },
+      "ExecutionBackgroundResponse": {
+        "properties": {
+          "execution_id": {
+            "type": "integer",
+            "title": "Execution Id"
+          },
+          "status": {
+            "type": "string",
+            "const": "running",
+            "title": "Status"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skipped_stale": {
+            "type": "integer",
+            "title": "Skipped Stale"
+          },
+          "skipped_conflict": {
+            "type": "integer",
+            "title": "Skipped Conflict"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "title": "Timeout Seconds"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "execution_id",
+          "status",
+          "total",
+          "skipped_stale",
+          "skipped_conflict",
+          "timeout_seconds"
+        ],
+        "title": "ExecutionBackgroundResponse",
+        "description": "后台执行（wait=false）立即返回结构（6 键）。"
+      },
+      "ExecutionBrief": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "allure_dir": {
+            "type": "string",
+            "title": "Allure Dir"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "sequence"
+            ],
+            "title": "Execution Mode"
+          },
+          "case_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Case Ids"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "return_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Code"
+          },
+          "error_summary": {
+            "type": "string",
+            "title": "Error Summary"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "skipped_stale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Stale"
+          },
+          "skipped_conflict": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Conflict"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Warning"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "total",
+          "passed",
+          "failed",
+          "allure_dir",
+          "execution_mode",
+          "case_ids",
+          "error_code",
+          "return_code",
+          "error_summary",
+          "timeout_seconds",
+          "skipped_stale",
+          "skipped_conflict",
+          "project_id",
+          "project_name"
+        ],
+        "title": "ExecutionBrief",
+        "description": "GET /api/executions/{id} 的 execution 对象（16 个必需字段，清单执行另含人工观察）。"
+      },
+      "ExecutionCancelResponse": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean",
+            "const": true,
+            "title": "Cancelled"
+          },
+          "execution_id": {
+            "type": "integer",
+            "title": "Execution Id"
+          },
+          "status": {
+            "type": "string",
+            "const": "cancelled",
+            "title": "Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "cancelled",
+          "execution_id",
+          "status"
+        ],
+        "title": "ExecutionCancelResponse",
+        "description": "成功取消执行（200）响应；不存在/已终态/状态变化由 409 表示。"
+      },
+      "ExecutionDetail": {
+        "properties": {
+          "execution": {
+            "$ref": "#/components/schemas/ExecutionBrief"
+          },
+          "total_results": {
+            "type": "integer",
+            "title": "Total Results"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "first_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionFailureSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "execution",
+          "total_results",
+          "results"
+        ],
+        "title": "ExecutionDetail"
+      },
+      "ExecutionFailureSummary": {
+        "properties": {
+          "result_id": {
+            "type": "integer",
+            "title": "Result Id"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "diagnostics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagnostics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "result_id",
+          "case_id",
+          "page",
+          "diagnostics"
+        ],
+        "title": "ExecutionFailureSummary"
+      },
+      "ExecutionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "title": "ExecutionPage"
+      },
+      "ExecutionPolicyError": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/ExecutionPolicyErrorDetail"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ExecutionPolicyError",
+        "description": "预演/创建 400 策略错误：detail 可为字符串或 `{message, errors}` 对象。"
+      },
+      "ExecutionPolicyErrorDetail": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "message",
+          "errors"
+        ],
+        "title": "ExecutionPolicyErrorDetail",
+        "description": "精确选例整批阻断等策略错误的 detail 对象结构（既有 `{message, errors}`）。"
+      },
+      "ExecutionPreview": {
+        "properties": {
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "sequence"
+            ],
+            "title": "Execution Mode"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "skipped_stale": {
+            "type": "integer",
+            "title": "Skipped Stale"
+          },
+          "skipped_conflict": {
+            "type": "integer",
+            "title": "Skipped Conflict"
+          },
+          "selection_digest": {
+            "type": "string",
+            "title": "Selection Digest"
+          },
+          "selection_mode": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "filtered"
+            ],
+            "title": "Selection Mode"
+          },
+          "case_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Case Ids"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionPreviewCase"
+            },
+            "type": "array",
+            "title": "Cases"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "environment_name": {
+            "type": "string",
+            "title": "Environment Name"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "candidate_plan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Plan Id"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "allow_writes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Writes"
+          },
+          "write_positions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Positions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "execution_mode",
+          "project_id",
+          "total",
+          "skipped_stale",
+          "skipped_conflict",
+          "selection_digest",
+          "selection_mode",
+          "case_ids",
+          "cases",
+          "project_name",
+          "environment_name",
+          "base_url"
+        ],
+        "title": "ExecutionPreview",
+        "description": "POST /api/executions/preview 响应（12 个必需字段，清单预演另含编号）。"
+      },
+      "ExecutionPreviewCase": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "outcome_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Warning"
+          },
+          "assertion_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assertion Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "level"
+        ],
+        "title": "ExecutionPreviewCase"
+      },
+      "ExecutionResult": {
+        "properties": {
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms"
+          },
+          "error_message": {
+            "type": "string",
+            "title": "Error Message"
+          },
+          "request_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Request Snapshot"
+          },
+          "response_snapshot": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Response Snapshot"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "case_id",
+          "status",
+          "level",
+          "source",
+          "duration_ms",
+          "error_message",
+          "request_snapshot",
+          "response_snapshot"
+        ],
+        "title": "ExecutionResult",
+        "description": "执行详情 results 项；snapshot 为动态脱敏对象，任意键原样保留。"
+      },
+      "ExecutionSimpleError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ExecutionSimpleError",
+        "description": "404/409/429 以及详情 400 的字符串 detail 错误结构。"
+      },
+      "ExecutionSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
+          },
+          "environment_name": {
+            "type": "string",
+            "title": "Environment Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "project_status": {
+            "type": "string",
+            "title": "Project Status"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "allure_dir": {
+            "type": "string",
+            "title": "Allure Dir"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "sequence"
+            ],
+            "title": "Execution Mode"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code"
+          },
+          "error_summary": {
+            "type": "string",
+            "title": "Error Summary"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "skipped_stale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Stale"
+          },
+          "skipped_conflict": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Conflict"
+          },
+          "outcome_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Warning"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "environment_id",
+          "environment_name",
+          "project_id",
+          "project_name",
+          "project_status",
+          "status",
+          "total",
+          "passed",
+          "failed",
+          "started_at",
+          "finished_at",
+          "allure_dir",
+          "execution_mode",
+          "error_code",
+          "error_summary",
+          "timeout_seconds",
+          "skipped_stale",
+          "skipped_conflict"
+        ],
+        "title": "ExecutionSummary",
+        "description": "GET /api/executions 列表项（20 键，顺序同现响应）。"
+      },
+      "ExecutionSyncResponse": {
+        "properties": {
+          "execution_id": {
+            "type": "integer",
+            "title": "Execution Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "default": "completed"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "allure_dir": {
+            "type": "string",
+            "title": "Allure Dir"
+          },
+          "error_code": {
+            "type": "string",
+            "title": "Error Code",
+            "default": ""
+          },
+          "returncode": {
+            "type": "integer",
+            "title": "Returncode"
+          },
+          "stdout": {
+            "type": "string",
+            "title": "Stdout"
+          },
+          "skipped_stale": {
+            "type": "integer",
+            "title": "Skipped Stale"
+          },
+          "skipped_conflict": {
+            "type": "integer",
+            "title": "Skipped Conflict"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "title": "Timeout Seconds"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "execution_id",
+          "total",
+          "passed",
+          "failed",
+          "allure_dir",
+          "returncode",
+          "stdout",
+          "skipped_stale",
+          "skipped_conflict",
+          "timeout_seconds"
+        ],
+        "title": "ExecutionSyncResponse",
+        "description": "同步执行（wait=true）响应。\n\n同步非空返回 12 键；零用例返回 10 键（无 status/error_code）。\n`status`/`error_code` 的默认值仅用于让 Pydantic 接受缺省输入并在校验后保持\n`model_fields_set` 不含它们；路由配合 `response_model_exclude_unset=True` 输出时省略。\n`status` 仅允许同步终态，与后台分支的 `running` 互斥，便于联合判别。"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

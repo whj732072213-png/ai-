@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>卡片嵌套页</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    .cards { display: flex; gap: 16px; flex-wrap: wrap; }
+    .card { border: 1px solid #99c; border-radius: 8px; padding: 16px; width: 280px; }
+    .card h3 { margin-top: 0; }
+    .card .result { color: #2672d9; font-size: 13px; min-height: 20px; }
+    input { width: 200px; margin-bottom: 8px; }
+  </style>
+  <h1>卡片嵌套页</h1>
+  <p>三张卡片内有相同的输入框（placeholder「卡片内输入」）与「提交」按钮——同名元素跨卡片作用域。</p>
+  <div class="cards">
+    <div class="card" aria-label="卡片 1">
+      <h3>卡片 1</h3>
+      <input type="text" placeholder="卡片内输入" />
+      <button onclick="submitCard(this)">提交</button>
+      <div class="result"></div>
+    </div>
+    <div class="card" aria-label="卡片 2">
+      <h3>卡片 2</h3>
+      <input type="text" placeholder="卡片内输入" />
+      <button onclick="submitCard(this)">提交</button>
+      <div class="result"></div>
+    </div>
+    <div class="card" aria-label="卡片 3">
+      <h3>卡片 3</h3>
+      <input type="text" placeholder="卡片内输入" />
+      <button onclick="submitCard(this)">提交</button>
+      <div class="result"></div>
+    </div>
+  </div>
+  <script>
+    function submitCard(button) {
+      const card = button.closest(".card");
+      const value = card.querySelector("input").value || "（空）";
+      card.querySelector(".result").textContent = `已提交：${value}`;
+    }
+  </script>
+</html>

@@ -1,10 +1,13 @@
 import hashlib
 import json
+import logging
 
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
 from app.models import LlmCache
+
+logger = logging.getLogger(__name__)
 
 
 def sha256(text: str) -> str:
@@ -62,8 +65,7 @@ def set_cached(key: str, response: str) -> None:
                 existing.response = response
             db.commit()
     except Exception:  # noqa: BLE001
-        # 缓存写入失败不影响主链路
-        pass
+        logger.warning("模型缓存未写入，相同请求可能再次调用模型")
 
 
 def invalidate_cached(key: str) -> None:

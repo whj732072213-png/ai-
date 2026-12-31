@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>表单页</title>
+  <h1>新增员工</h1>
+  <form id="employee-form">
+    <label for="name">员工姓名</label><input id="name" />
+    <label for="department">部门</label>
+    <select id="department"><option value="研发部">研发部</option><option value="销售部">销售部</option></select>
+    <button type="submit">保存</button>
+  </form>
+  <p role="status" id="toast"></p>
+  <script>
+    document.querySelector("#employee-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const employee = { name: document.querySelector("#name").value, department: document.querySelector("#department").value };
+      const fault = new URLSearchParams(location.search).get("fault");
+      if (fault !== "toast-no-save") {
+        const employees = JSON.parse(localStorage.getItem("employees") || "[]");
+        employees.push(employee);
+        localStorage.setItem("employees", JSON.stringify(employees));
+      }
+      document.querySelector("#toast").textContent = "保存成功";
+    });
+  </script>
+</html>

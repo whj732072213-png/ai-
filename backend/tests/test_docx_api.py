@@ -117,11 +117,17 @@ def test_docx_interface_generates_non_empty_points_and_cases():
 
     case_stats = generate_cases_and_store(db, document, use_llm=False)
     assert case_stats["to_insert"] > 0
-    assert case_stats["needs_review"] == 0
+    # DEF-023（2026-12-10 语义变化）：含路径参数占位值的用例标 needs_review，
+    # 提示人工填写真实样本（员工编号无样本，原默认值会稳定 404 假失败）
+    assert case_stats["needs_review"] == 1
     cases = db.query(TestCase).filter(TestCase.project_id == project.id, TestCase.case_type == "api").all()
     assert cases
     assert all(case.request for case in cases)
     assert all(case.assertions for case in cases)
+    placeholder_cases = [case for case in cases if case.status == "needs_review"]
+    assert len(placeholder_cases) == 1
+    assert placeholder_cases[0].review_reason == "path_param_placeholder"
+    assert placeholder_cases[0].request.get("path_params")
     positive = next(case for case in cases if case.name.endswith("正向主流程调用"))
     assert positive.request["path"] == "/v1/employees/E001" or "{employeeNo}" not in positive.request["path"]
     assert positive.request["query"]["asOfDate"] == "2026-01-15"

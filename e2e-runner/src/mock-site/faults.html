@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>故障注入页</title>
+  <h1>故障注入</h1>
+  <ul>
+    <li><a href="/status?fault=click-noop">点击无效</a></li>
+    <li><a href="/status?fault=disabled">按钮不可点击</a></li>
+    <li><a href="/status?fault=hidden">元素不可见（步骤超时）</a></li>
+    <li><a href="/form?fault=toast-no-save">提示成功但不保存</a></li>
+    <li><a href="/list?fault=lost-on-reload">刷新后数据丢失</a></li>
+    <li><a href="/js-error">页面 JS 异常</a></li>
+    <li><a href="/api-fetch">接口返回 500</a></li>
+    <li><a href="/hang">页面跳转失败（永不响应）</a></li>
+    <li><a href="/redirect-evil">重定向到未授权域名</a></li>
+  </ul>
+</html>

@@ -119,3 +119,4 @@ def test_export_excludes_softdeleted_point_title():
     sheet = workbook["测试用例"]
     # 列「关联测试点」为第 6 列
     assert sheet.cell(row=2, column=6).value in ("", None)
+    pathlib.Path(result["output"]).unlink(missing_ok=True)

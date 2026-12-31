@@ -6,21 +6,9 @@ from app.casegen import assertion_guard, contract_guard
 from app.core import fingerprint
 from app.core.cache import sha256
 from app.core.llm_client import LLMGenerationError, LLMUnavailableError, call_structured
-from app.core.prompt import case_prompt, get_prompt_version
+from app.core.prompt import api_spec_payload, case_prompt, get_prompt_version
 from app.models import ApiSpec, TestPoint
 from app.schemas import LLMCaseList, TestCaseModel
-
-
-def _spec_payload(api: ApiSpec) -> dict:
-    return {
-        "method": api.method,
-        "path": api.path,
-        "summary": api.summary,
-        "parameters": api.params_schema,
-        "request_body": api.request_body_schema,
-        "responses": api.response_schema,
-        "auth_required": api.auth_required,
-    }
 
 
 def _to_row(point: TestPoint, model: TestCaseModel, status: str) -> dict:
@@ -79,12 +67,18 @@ def _from_structured_point(point: TestPoint) -> list[dict]:
         model = TestCaseModel.model_validate(payload)
     except ValidationError:
         return [] if getattr(point, "api_spec_id", None) else [_needs_review_case(point)]
-    return [_to_row(point, model, "draft")]
+    row = _to_row(point, model, "draft")
+    # DEF-023：规则路径合成的路径参数占位值（如整数默认 1）无真实样本，
+    # 直接审核执行会稳定 404 假失败 → 标 needs_review 提示人工填写真实值
+    if (row.get("request") or {}).get("path_params"):
+        row["status"] = "needs_review"
+        row["review_reason"] = "path_param_placeholder"
+    return [row]
 
 
 def _from_llm_point(point: TestPoint, api: ApiSpec, status_out: dict | None = None) -> list[dict]:
     system, user = case_prompt(
-        json.dumps(_spec_payload(api), ensure_ascii=False),
+        json.dumps(api_spec_payload(api), ensure_ascii=False),
         f"{point.title}\n{point.description}",
     )
     # 缓存键必须含 prompt 内容指纹：同 id 测试点内容更新后不得命中旧缓存
@@ -96,6 +90,7 @@ def _from_llm_point(point: TestPoint, api: ApiSpec, status_out: dict | None = No
             LLMCaseList,
             spec_hash=api.spec_hash,
             operation_id=f"{api.operation_id}:case:{content_fp}:{point.id}",
+            task_type="case_gen",
         )
     except LLMUnavailableError as exc:
         if status_out is not None:

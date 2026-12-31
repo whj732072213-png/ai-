@@ -1,0 +1,98 @@
+{
+  "project": {
+    "id": 15,
+    "name": "业务链路E2E-20261215",
+    "reused": true
+  },
+  "projectId": 15,
+  "upload": {
+    "url": "http://127.0.0.1:8100/requirements?project_id=15&document_id=23&review_status=needs_review",
+    "docId": 23
+  },
+  "document": {
+    "id": 23,
+    "name": "prd-business-e2e.md",
+    "doc_type": "markdown",
+    "version": 1,
+    "specs": 0,
+    "diagnosis": {
+      "line_count": 19,
+      "section_count": 4
+    },
+    "size_bytes": 879,
+    "created_at": "2026-12-15T13:04:49.633906",
+    "project_id": 15,
+    "project_name": "业务链路E2E-20261215",
+    "requirement_count": 17
+  },
+  "analysis": {
+    "before": 17,
+    "after": 17,
+    "statusSummary": {
+      "needs_review/unknown": 2,
+      "draft/explicit": 14,
+      "approved/explicit": 1
+    }
+  },
+  "review": {
+    "pick": {
+      "id": 4064,
+      "title": "入职日期必须在一个月以内",
+      "before": "draft",
+      "reasoning": "explicit"
+    },
+    "remainingNeedsReview": [
+      {
+        "id": 4070,
+        "title": "通知渠道、发送时机与文案未定义",
+        "reasoning": "unknown"
+      },
+      {
+        "id": 4054,
+        "title": "文档未包含可抽取的业务需求内容",
+        "reasoning": "unknown"
+      }
+    ],
+    "detail": {
+      "title": "入职日期必须在一个月以内",
+      "status": "draft",
+      "evidence_count": 1,
+      "rule_count": 1,
+      "clarification_count": 0,
+      "titleInput": "入职日期必须在一个月以内"
+    },
+    "confirmText": "复核需求 #4064 确认通过该需求？通过后将锁定，重新分析不会覆盖该需求。 取消 确认通过",
+    "after": {
+      "status": "approved",
+      "locked": true,
+      "manual_reviewed": false
+    },
+    "reviewRecords": [
+      {
+        "id": 2799,
+        "action": "approve",
+        "reviewer": "ui",
+        "created_at": "2026-12-15T13:05:54.250894"
+      }
+    ],
+    "rowText": " 4064 入职申请 入职日期必须在一个月以内 prd-business-e2e.md 原文明确 已通过 测试点 0 · 用例 0 P0 详情 生成测试点 已通过 驳回 删除"
+  },
+  "forNextChains": {
+    "projectId": 15,
+    "docId": 23,
+    "approvedRequirementId": 4064,
+    "approvedRequirementTitle": "入职日期必须在一个月以内",
+    "needsReviewRequirements": [
+      {
+        "id": 4070,
+        "title": "通知渠道、发送时机与文案未定义",
+        "reasoning": "unknown"
+      },
+      {
+        "id": 4054,
+        "title": "文档未包含可抽取的业务需求内容",
+        "reasoning": "unknown"
+      }
+    ]
+  }
+}

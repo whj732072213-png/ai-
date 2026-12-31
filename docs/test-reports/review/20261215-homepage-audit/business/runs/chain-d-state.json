@@ -1,0 +1,998 @@
+{
+  "projectId": 15,
+  "target": {
+    "requirementId": 4054,
+    "title": "文档未包含可抽取的业务需求内容"
+  },
+  "before": {
+    "url": "/",
+    "nowBadge": "当前未解决异常",
+    "nowTitle": "Web 执行 #139 有 5 个失败待定位",
+    "nowText": "NOW · 现在最该处理 当前未解决异常 Web 执行 #139 有 5 个失败待定位 通过 8 · 失败 5 / 2 分钟前 / 平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件 尚未出现后续通过执行；失败未定位前，回归结论不可信。 查看失败报告 Web 执行记录 当前未解决异常 33 项 最近 8 次 · 旧→新 1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "queueHint": "12 项 · 按风险排序",
+    "qTabs": [
+      "全部 12",
+      "执行 1",
+      "复核/审核 4",
+      "质疑点 5",
+      "恢复/回溯 2"
+    ],
+    "qRows": [
+      {
+        "kind": "exec",
+        "name": "执行失败",
+        "count": "当前 33 项",
+        "meta": "Web 执行 #139「平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件」 · 历史失败不计入待办",
+        "action": "查看报告",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核需求",
+        "count": "114 条",
+        "meta": "未复核通过将阻断下游测试设计，通过后锁定基线",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核用例",
+        "count": "217 条",
+        "meta": "未复核用例不参与执行与导出，影响验证闭环",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核测试点",
+        "count": "5 条",
+        "meta": "未确认测试点不会生成功能用例，影响测试设计覆盖",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待审核 Web 场景",
+        "count": "13 个",
+        "meta": "未审核场景不能加入套件执行，影响 Web 回归覆盖",
+        "action": "去审核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "gov",
+        "name": "开放质疑点",
+        "count": "5 类",
+        "meta": "总量 2,999 条（≠ 待办数）· 当前可处理 209 条",
+        "action": "",
+        "visible": true,
+        "cls": "q-row governance-row"
+      },
+      {
+        "kind": "recover",
+        "name": "已失效资产待恢复",
+        "count": "1043 条",
+        "meta": "失效资产不参与生成/执行/导出，需先恢复再复核",
+        "action": "去恢复",
+        "visible": false,
+        "cls": "q-row wide-only"
+      },
+      {
+        "kind": "recover",
+        "name": "已通过需求待回溯",
+        "count": "开放质疑点 132 条",
+        "meta": "开放质疑点位于 81 条已通过需求上，需逐条确认是否回溯，避免基线漂移",
+        "action": "去核实 81 条需求",
+        "visible": false,
+        "cls": "q-row wide-only"
+      }
+    ],
+    "assetChips": [
+      "待复核 114",
+      "已失效 28",
+      "待复核 5",
+      "已失效 1015",
+      "待复核 217",
+      "已通过 1476"
+    ],
+    "assetNote": "积压集中在 需求待复核 114 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「通知渠道、发送时机与文案未定义」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史",
+    "resumeVisible": true,
+    "execRows": [
+      {
+        "text": "Web 执行 #139 执行失败 当前 通过 8 · 失败 5 2 分钟前",
+        "aria": "Web 执行 #139，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+        "aria": "Web 执行 #127，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #125，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #123，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      }
+    ],
+    "opRows": [],
+    "sigBars": [
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #132 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #133 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #135 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #136 · 执行失败（历史失败，未被后续通过覆盖） · 通过 6 / 失败 7 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #137 · 执行失败（历史失败，未被后续通过覆盖） · 通过 9 / 失败 4 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #138 · 执行失败（历史失败，未被后续通过覆盖） · 通过 10 / 失败 3 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar fail",
+        "title": "Web 执行 #139 · 执行失败（当前未解决） · 通过 8 / 失败 5 · 点击打开报告"
+      }
+    ],
+    "signalLegend": "1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过",
+    "rpills": [
+      {
+        "text": "最近失败 Web #139 当前",
+        "title": "打开当前未解决异常：Web 执行 #139",
+        "cls": "rpill red"
+      },
+      {
+        "text": "最近成功 Web #135",
+        "title": "打开最近成功记录：Web 执行 #135",
+        "cls": "rpill green"
+      }
+    ],
+    "pipeline": "资产链路 按资产类型独立统计 · 一眼看积压 待复核资产 336 已失效需求 28 草稿用例 56 全部状态 项目 14 文档 16 需求 积压 3793 待复核 114 已失效 28 测试点 1884 待复核 5 已失效 1015 用例 积压 1749 待复核 217 已通过 1476 积压集中在 需求待复核 114 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "summary": {
+      "req_needs_review": 114,
+      "req_approved": 161,
+      "req_draft": 3490,
+      "tp_needs_review": 5,
+      "tc_needs_review": 217,
+      "tc_approved": 1476,
+      "web_unresolved_ids": [
+        139,
+        127,
+        125,
+        123,
+        121,
+        119,
+        117,
+        115,
+        113,
+        111,
+        109,
+        107,
+        105,
+        101,
+        99,
+        96,
+        82,
+        81,
+        79,
+        67,
+        57,
+        52,
+        46,
+        45,
+        43,
+        42,
+        41,
+        40,
+        38,
+        37,
+        34,
+        20,
+        2
+      ],
+      "web_covered_ids": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        28,
+        32,
+        48,
+        134
+      ],
+      "web_latest_failed": {
+        "id": 139,
+        "status": "failed",
+        "started_at": "2026-12-15T13:31:21.997342+00:00",
+        "passed_count": 8,
+        "failed_count": 5,
+        "error_count": 0,
+        "blocked_count": 0,
+        "skipped_count": 0,
+        "error_summary": "文本断言失败，预期包含「查看失败记录 #138」，实际为「查看失败报告 Web 执行记录 当前未解决异常 33 项」",
+        "project_id": 16,
+        "project_name": "平台自测（工作台 UI 自检）",
+        "suite_id": 45,
+        "suite_name": "工作台首页 2.0 冒烟套件",
+        "covered": false
+      },
+      "api_unresolved_ids": [],
+      "api_latest_failed": null,
+      "projects_total": 16,
+      "has_anomalies_field": true,
+      "clar_pending": 2757,
+      "clar_general_open": 242,
+      "clar_actionable": 28,
+      "clar_by_scope": {
+        "on_needs_review": 28,
+        "on_draft": 2599,
+        "on_approved": 120,
+        "on_stale": 10
+      },
+      "clar_general_by_scope": {
+        "on_needs_review": 181,
+        "on_draft": 19,
+        "on_approved": 12,
+        "on_stale": 30
+      },
+      "clar_by_scope_requirements": {
+        "on_needs_review": 114,
+        "on_draft": 1476,
+        "on_approved": 81,
+        "on_stale": 26
+      },
+      "errors": []
+    }
+  },
+  "beforeNum": {
+    "req_needs_review": 114,
+    "req_approved": 161,
+    "tp_needs_review": 5,
+    "tc_needs_review": 217,
+    "queue_req": 114,
+    "now": "Web 执行 #139 有 5 个失败待定位",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「通知渠道、发送时机与文案未定义」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史"
+  },
+  "targetClarifications": {
+    "total_open": 2,
+    "five_kind": 0,
+    "general": 2,
+    "kinds": [
+      "general/open",
+      "general/open"
+    ]
+  },
+  "governanceBefore": {
+    "meta": "总量 2,999 条（≠ 待办数）· 当前可处理 209 条",
+    "recoverCount": "开放质疑点 132 条",
+    "recoverAction": "去核实 81 条需求"
+  },
+  "pipelineBefore": "资产链路 按资产类型独立统计 · 一眼看积压 待复核资产 336 已失效需求 28 草稿用例 56 全部状态 项目 14 文档 16 需求 积压 3793 待复核 114 已失效 28 测试点 1884 待复核 5 已失效 1015 用例 积压 1749 待复核 217 已通过 1476 积压集中在 需求待复核 114 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+  "landing": {
+    "url": "http://127.0.0.1:8100/requirements?review_status=needs_review&stale=0&project_id=0",
+    "actionLabel": "去复核",
+    "review_status": "needs_review",
+    "stale": "0",
+    "project_id": "0"
+  },
+  "requirementRowBefore": " 4054 员工入职管理 文档未包含可抽取的业务需求内容 待澄清 2 prd-business-e2e.md 待复核 待复核 测试点 0 · 用例 0 P2 详情 生成测试点 通过并锁定 驳回 删除",
+  "drawerBefore": "需求详情 AI 评审需求 通过并锁定 驳回 拆得更细 查看测试点（0） 查看用例（0） 来源文档 prd-business-e2e.md 依据 依据不足 复核 待复核 下游测试点 0 下游用例 0 锁定 否 Prompt 版本 v1 可信度：待复核 · 需求证据 2 条 · 规则 0/0 有原文引文 打开详情复核，或批量通过/驳回 标题 模块 优先级 P2 描述 保存修改 业务规则 规则 类型 明确 待确认 证据 暂无数据 需求证据 员工入职管理需求说明（业务链路 E2E 验证专用） 员工入职管理需求说明（业务链路 E2E 验证专用） 第-页 说明：本文件为 2026-12-15 核心业务链路 A–E 真实 E2E 验证在沙箱 8100 使用的自有测试 PRD（非生产业务文档），内容为虚构示例。 员工入职管理需求说明（业务链路 E2E 验证专用） 第-页 衍生 Web 场景 （0） 查看全部 去创建 Web 场景 尚无关联 Web 场景：在「自动化测试 · Web UI 自动化」里创建场景并关联本需求，即可在此追溯 去创建 待澄清 / 质疑点 类型 问题 为什么质疑 状态 操作 信息不",
+  "reqBefore": {
+    "review_status": "needs_review",
+    "locked": false
+  },
+  "confirmText": "复核需求 #4054 确认通过该需求？通过后将锁定，重新分析不会覆盖该需求。 取消 确认通过",
+  "reqAfter": {
+    "review_status": "approved",
+    "locked": true
+  },
+  "reviewRecords": [
+    {
+      "id": 2921,
+      "action": "approve",
+      "reviewer": "ui",
+      "created_at": "2026-12-15T13:33:54.479823"
+    }
+  ],
+  "after": {
+    "url": "/",
+    "nowBadge": "当前未解决异常",
+    "nowTitle": "Web 执行 #139 有 5 个失败待定位",
+    "nowText": "NOW · 现在最该处理 当前未解决异常 Web 执行 #139 有 5 个失败待定位 通过 8 · 失败 5 / 2 分钟前 / 平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件 尚未出现后续通过执行；失败未定位前，回归结论不可信。 查看失败报告 Web 执行记录 当前未解决异常 33 项 最近 8 次 · 旧→新 1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "queueHint": "12 项 · 按风险排序",
+    "qTabs": [
+      "全部 12",
+      "执行 1",
+      "复核/审核 4",
+      "质疑点 5",
+      "恢复/回溯 2"
+    ],
+    "qRows": [
+      {
+        "kind": "exec",
+        "name": "执行失败",
+        "count": "当前 33 项",
+        "meta": "Web 执行 #139「平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件」 · 历史失败不计入待办",
+        "action": "查看报告",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核需求",
+        "count": "113 条",
+        "meta": "未复核通过将阻断下游测试设计，通过后锁定基线",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核用例",
+        "count": "217 条",
+        "meta": "未复核用例不参与执行与导出，影响验证闭环",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核测试点",
+        "count": "5 条",
+        "meta": "未确认测试点不会生成功能用例，影响测试设计覆盖",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待审核 Web 场景",
+        "count": "13 个",
+        "meta": "未审核场景不能加入套件执行，影响 Web 回归覆盖",
+        "action": "去审核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "gov",
+        "name": "开放质疑点",
+        "count": "5 类",
+        "meta": "总量 2,999 条（≠ 待办数）· 当前可处理 207 条",
+        "action": "",
+        "visible": true,
+        "cls": "q-row governance-row"
+      },
+      {
+        "kind": "recover",
+        "name": "已失效资产待恢复",
+        "count": "1043 条",
+        "meta": "失效资产不参与生成/执行/导出，需先恢复再复核",
+        "action": "去恢复",
+        "visible": false,
+        "cls": "q-row wide-only"
+      },
+      {
+        "kind": "recover",
+        "name": "已通过需求待回溯",
+        "count": "开放质疑点 134 条",
+        "meta": "开放质疑点位于 82 条已通过需求上，需逐条确认是否回溯，避免基线漂移",
+        "action": "去核实 82 条需求",
+        "visible": false,
+        "cls": "q-row wide-only"
+      }
+    ],
+    "assetChips": [
+      "待复核 113",
+      "已失效 28",
+      "待复核 5",
+      "已失效 1015",
+      "待复核 217",
+      "已通过 1476"
+    ],
+    "assetNote": "积压集中在 需求待复核 113 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「文档未包含可抽取的业务需求内容」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史",
+    "resumeVisible": true,
+    "execRows": [
+      {
+        "text": "Web 执行 #139 执行失败 当前 通过 8 · 失败 5 2 分钟前",
+        "aria": "Web 执行 #139，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+        "aria": "Web 执行 #127，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #125，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #123，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      }
+    ],
+    "opRows": [],
+    "sigBars": [
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #132 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #133 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #135 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #136 · 执行失败（历史失败，未被后续通过覆盖） · 通过 6 / 失败 7 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #137 · 执行失败（历史失败，未被后续通过覆盖） · 通过 9 / 失败 4 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #138 · 执行失败（历史失败，未被后续通过覆盖） · 通过 10 / 失败 3 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar fail",
+        "title": "Web 执行 #139 · 执行失败（当前未解决） · 通过 8 / 失败 5 · 点击打开报告"
+      }
+    ],
+    "signalLegend": "1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过",
+    "rpills": [
+      {
+        "text": "最近失败 Web #139 当前",
+        "title": "打开当前未解决异常：Web 执行 #139",
+        "cls": "rpill red"
+      },
+      {
+        "text": "最近成功 Web #135",
+        "title": "打开最近成功记录：Web 执行 #135",
+        "cls": "rpill green"
+      }
+    ],
+    "pipeline": "资产链路 按资产类型独立统计 · 一眼看积压 待复核资产 335 已失效需求 28 草稿用例 56 全部状态 项目 14 文档 16 需求 积压 3793 待复核 113 已失效 28 测试点 1884 待复核 5 已失效 1015 用例 积压 1749 待复核 217 已通过 1476 积压集中在 需求待复核 113 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "summary": {
+      "req_needs_review": 113,
+      "req_approved": 162,
+      "req_draft": 3490,
+      "tp_needs_review": 5,
+      "tc_needs_review": 217,
+      "tc_approved": 1476,
+      "web_unresolved_ids": [
+        139,
+        127,
+        125,
+        123,
+        121,
+        119,
+        117,
+        115,
+        113,
+        111,
+        109,
+        107,
+        105,
+        101,
+        99,
+        96,
+        82,
+        81,
+        79,
+        67,
+        57,
+        52,
+        46,
+        45,
+        43,
+        42,
+        41,
+        40,
+        38,
+        37,
+        34,
+        20,
+        2
+      ],
+      "web_covered_ids": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        28,
+        32,
+        48,
+        134
+      ],
+      "web_latest_failed": {
+        "id": 139,
+        "status": "failed",
+        "started_at": "2026-12-15T13:31:21.997342+00:00",
+        "passed_count": 8,
+        "failed_count": 5,
+        "error_count": 0,
+        "blocked_count": 0,
+        "skipped_count": 0,
+        "error_summary": "文本断言失败，预期包含「查看失败记录 #138」，实际为「查看失败报告 Web 执行记录 当前未解决异常 33 项」",
+        "project_id": 16,
+        "project_name": "平台自测（工作台 UI 自检）",
+        "suite_id": 45,
+        "suite_name": "工作台首页 2.0 冒烟套件",
+        "covered": false
+      },
+      "api_unresolved_ids": [],
+      "api_latest_failed": null,
+      "projects_total": 16,
+      "has_anomalies_field": true,
+      "clar_pending": 2757,
+      "clar_general_open": 242,
+      "clar_actionable": 28,
+      "clar_by_scope": {
+        "on_needs_review": 28,
+        "on_draft": 2599,
+        "on_approved": 120,
+        "on_stale": 10
+      },
+      "clar_general_by_scope": {
+        "on_needs_review": 179,
+        "on_draft": 19,
+        "on_approved": 14,
+        "on_stale": 30
+      },
+      "clar_by_scope_requirements": {
+        "on_needs_review": 113,
+        "on_draft": 1476,
+        "on_approved": 82,
+        "on_stale": 26
+      },
+      "errors": []
+    }
+  },
+  "afterNum": {
+    "req_needs_review": 113,
+    "req_approved": 162,
+    "tp_needs_review": 5,
+    "tc_needs_review": 217,
+    "queue_req": 113,
+    "queue_tc": 217,
+    "queue_tp": 5,
+    "now": "Web 执行 #139 有 5 个失败待定位",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「文档未包含可抽取的业务需求内容」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史",
+    "workHint": "12 项 · 按风险排序"
+  },
+  "governanceAfter": {
+    "meta": "总量 2,999 条（≠ 待办数）· 当前可处理 207 条",
+    "recoverCount": "开放质疑点 134 条",
+    "recoverAction": "去核实 82 条需求"
+  },
+  "clarBefore": {
+    "actionable": 28,
+    "by_scope": {
+      "on_needs_review": 28,
+      "on_draft": 2599,
+      "on_approved": 120,
+      "on_stale": 10
+    },
+    "general_by_scope": {
+      "on_needs_review": 181,
+      "on_draft": 19,
+      "on_approved": 12,
+      "on_stale": 30
+    },
+    "by_scope_requirements": {
+      "on_needs_review": 114,
+      "on_draft": 1476,
+      "on_approved": 81,
+      "on_stale": 26
+    }
+  },
+  "clarAfter": {
+    "actionable": 28,
+    "by_scope": {
+      "on_needs_review": 28,
+      "on_draft": 2599,
+      "on_approved": 120,
+      "on_stale": 10
+    },
+    "general_by_scope": {
+      "on_needs_review": 179,
+      "on_draft": 19,
+      "on_approved": 14,
+      "on_stale": 30
+    },
+    "by_scope_requirements": {
+      "on_needs_review": 113,
+      "on_draft": 1476,
+      "on_approved": 82,
+      "on_stale": 26
+    }
+  },
+  "assetChipsBefore": [
+    "待复核 114",
+    "已失效 28",
+    "待复核 5",
+    "已失效 1015",
+    "待复核 217",
+    "已通过 1476"
+  ],
+  "assetChipsAfter": [
+    "待复核 113",
+    "已失效 28",
+    "待复核 5",
+    "已失效 1015",
+    "待复核 217",
+    "已通过 1476"
+  ],
+  "opsRows": [
+    {
+      "text": "通过需求「文档未包含可抽取的业务需求内容」 刚刚",
+      "aria": "通过需求「文档未包含可抽取的业务需求内容」，刚刚"
+    },
+    {
+      "text": "通过需求「通知渠道、发送时机与文案未定义」 1 分钟前",
+      "aria": "通过需求「通知渠道、发送时机与文案未定义」，1 分钟前"
+    },
+    {
+      "text": "编辑测试套件「工作台首页 2.0 冒烟套件」 2 分钟前",
+      "aria": "编辑测试套件「工作台首页 2.0 冒烟套件」，2 分钟前"
+    },
+    {
+      "text": "通过测试场景「首页-AI 连接真实检测与正常态无错误条」 · 2 次操作 2 分钟前",
+      "aria": "通过测试场景「首页-AI 连接真实检测与正常态无错误条」，合并 2 次操作，2 分钟前"
+    },
+    {
+      "text": "通过测试场景「首页-状态带、运行中任务抽屉与刷新」 · 2 次操作 2 分钟前",
+      "aria": "通过测试场景「首页-状态带、运行中任务抽屉与刷新」，合并 2 次操作，2 分钟前"
+    }
+  ],
+  "afterRefresh": {
+    "url": "/",
+    "nowBadge": "当前未解决异常",
+    "nowTitle": "Web 执行 #139 有 5 个失败待定位",
+    "nowText": "NOW · 现在最该处理 当前未解决异常 Web 执行 #139 有 5 个失败待定位 通过 8 · 失败 5 / 2 分钟前 / 平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件 尚未出现后续通过执行；失败未定位前，回归结论不可信。 查看失败报告 Web 执行记录 当前未解决异常 33 项 最近 8 次 · 旧→新 1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过 真实执行 · 点击看报告 快捷启动 上传文档 AI 需求分析 Web 自动化 需求覆盖报告 AI 评测中心",
+    "queueHint": "12 项 · 按风险排序",
+    "qTabs": [
+      "全部 12",
+      "执行 1",
+      "复核/审核 4",
+      "质疑点 5",
+      "恢复/回溯 2"
+    ],
+    "qRows": [
+      {
+        "kind": "exec",
+        "name": "执行失败",
+        "count": "当前 33 项",
+        "meta": "Web 执行 #139「平台自测（工作台 UI 自检） · 工作台首页 2.0 冒烟套件」 · 历史失败不计入待办",
+        "action": "查看报告",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核需求",
+        "count": "113 条",
+        "meta": "未复核通过将阻断下游测试设计，通过后锁定基线",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核用例",
+        "count": "217 条",
+        "meta": "未复核用例不参与执行与导出，影响验证闭环",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待复核测试点",
+        "count": "5 条",
+        "meta": "未确认测试点不会生成功能用例，影响测试设计覆盖",
+        "action": "去复核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "review",
+        "name": "待审核 Web 场景",
+        "count": "13 个",
+        "meta": "未审核场景不能加入套件执行，影响 Web 回归覆盖",
+        "action": "去审核",
+        "visible": true,
+        "cls": "q-row"
+      },
+      {
+        "kind": "gov",
+        "name": "开放质疑点",
+        "count": "5 类",
+        "meta": "总量 2,999 条（≠ 待办数）· 当前可处理 207 条",
+        "action": "",
+        "visible": true,
+        "cls": "q-row governance-row"
+      },
+      {
+        "kind": "recover",
+        "name": "已失效资产待恢复",
+        "count": "1043 条",
+        "meta": "失效资产不参与生成/执行/导出，需先恢复再复核",
+        "action": "去恢复",
+        "visible": false,
+        "cls": "q-row wide-only"
+      },
+      {
+        "kind": "recover",
+        "name": "已通过需求待回溯",
+        "count": "开放质疑点 134 条",
+        "meta": "开放质疑点位于 82 条已通过需求上，需逐条确认是否回溯，避免基线漂移",
+        "action": "去核实 82 条需求",
+        "visible": false,
+        "cls": "q-row wide-only"
+      }
+    ],
+    "assetChips": [
+      "待复核 113",
+      "已失效 28",
+      "待复核 5",
+      "已失效 1015",
+      "待复核 217",
+      "已通过 1476"
+    ],
+    "assetNote": "积压集中在 需求待复核 113 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「文档未包含可抽取的业务需求内容」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史",
+    "resumeVisible": true,
+    "execRows": [
+      {
+        "text": "Web 执行 #139 执行失败 当前 通过 8 · 失败 5 2 分钟前",
+        "aria": "Web 执行 #139，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #127 执行失败 当前 通过 2 · 失败 1 5 天前",
+        "aria": "Web 执行 #127，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #125 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #125，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      },
+      {
+        "text": "Web 执行 #123 执行失败 当前 通过 0 · 失败 3 5 天前",
+        "aria": "Web 执行 #123，执行失败，当前未解决，打开记录",
+        "cls": "exec-row"
+      }
+    ],
+    "opRows": [],
+    "sigBars": [
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #132 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #133 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar hist",
+        "title": "Web 执行 #134 · 执行失败（已覆盖：同组后续已通过） · 通过 0 / 失败 1 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar ok",
+        "title": "Web 执行 #135 · 全部通过 · 通过 1 / 失败 0 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #136 · 执行失败（历史失败，未被后续通过覆盖） · 通过 6 / 失败 7 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #137 · 执行失败（历史失败，未被后续通过覆盖） · 通过 9 / 失败 4 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar old",
+        "title": "Web 执行 #138 · 执行失败（历史失败，未被后续通过覆盖） · 通过 10 / 失败 3 · 点击打开报告"
+      },
+      {
+        "cls": "sig-bar fail",
+        "title": "Web 执行 #139 · 执行失败（当前未解决） · 通过 8 / 失败 5 · 点击打开报告"
+      }
+    ],
+    "signalLegend": "1 当前失败 · 1 历史失败（已覆盖） · 3 历史失败（未覆盖） · 3 通过",
+    "rpills": [
+      {
+        "text": "最近失败 Web #139 当前",
+        "title": "打开当前未解决异常：Web 执行 #139",
+        "cls": "rpill red"
+      },
+      {
+        "text": "最近成功 Web #135",
+        "title": "打开最近成功记录：Web 执行 #135",
+        "cls": "rpill green"
+      }
+    ],
+    "pipeline": "资产链路 按资产类型独立统计 · 一眼看积压 待复核资产 335 已失效需求 28 草稿用例 56 全部状态 项目 14 文档 16 需求 积压 3793 待复核 113 已失效 28 测试点 1884 待复核 5 已失效 1015 用例 积压 1749 待复核 217 已通过 1476 积压集中在 需求待复核 113 与 用例待复核 217；已失效需求 28 需先恢复再复核。各节点独立统计，不代表上下游数量相等或一一对应；点击数字/状态进入对应筛选。",
+    "summary": {
+      "req_needs_review": 113,
+      "req_approved": 162,
+      "req_draft": 3490,
+      "tp_needs_review": 5,
+      "tc_needs_review": 217,
+      "tc_approved": 1476,
+      "web_unresolved_ids": [
+        139,
+        127,
+        125,
+        123,
+        121,
+        119,
+        117,
+        115,
+        113,
+        111,
+        109,
+        107,
+        105,
+        101,
+        99,
+        96,
+        82,
+        81,
+        79,
+        67,
+        57,
+        52,
+        46,
+        45,
+        43,
+        42,
+        41,
+        40,
+        38,
+        37,
+        34,
+        20,
+        2
+      ],
+      "web_covered_ids": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        28,
+        32,
+        48,
+        134
+      ],
+      "web_latest_failed": {
+        "id": 139,
+        "status": "failed",
+        "started_at": "2026-12-15T13:31:21.997342+00:00",
+        "passed_count": 8,
+        "failed_count": 5,
+        "error_count": 0,
+        "blocked_count": 0,
+        "skipped_count": 0,
+        "error_summary": "文本断言失败，预期包含「查看失败记录 #138」，实际为「查看失败报告 Web 执行记录 当前未解决异常 33 项」",
+        "project_id": 16,
+        "project_name": "平台自测（工作台 UI 自检）",
+        "suite_id": 45,
+        "suite_name": "工作台首页 2.0 冒烟套件",
+        "covered": false
+      },
+      "api_unresolved_ids": [],
+      "api_latest_failed": null,
+      "projects_total": 16,
+      "has_anomalies_field": true,
+      "clar_pending": 2757,
+      "clar_general_open": 242,
+      "clar_actionable": 28,
+      "clar_by_scope": {
+        "on_needs_review": 28,
+        "on_draft": 2599,
+        "on_approved": 120,
+        "on_stale": 10
+      },
+      "clar_general_by_scope": {
+        "on_needs_review": 179,
+        "on_draft": 19,
+        "on_approved": 14,
+        "on_stale": 30
+      },
+      "clar_by_scope_requirements": {
+        "on_needs_review": 113,
+        "on_draft": 1476,
+        "on_approved": 82,
+        "on_stale": 26
+      },
+      "errors": []
+    }
+  },
+  "refreshNum": {
+    "req_needs_review": 113,
+    "req_approved": 162,
+    "queue_req": 113,
+    "now": "Web 执行 #139 有 5 个失败待定位",
+    "resume": "最近处理 最近审核/编辑记录 通过需求「文档未包含可抽取的业务需求内容」 继续处理 刚刚 · 最近审核/编辑记录，非浏览历史"
+  },
+  "resumeJump": {
+    "url": "http://127.0.0.1:8100/requirements?review_status=all&project_id=0&requirement_id=4054",
+    "drawerTitle": "文档未包含可抽取的业务需求内容",
+    "drawerText": "需求详情 AI 评审需求 驳回 重新开放并拆分 查看测试点（0） 查看用例（0） 来源文档 prd-business-e2e.md 依据 依据不足 复核 已通过 下游测试点 0 下游用例 0 锁定 是（重新分析不覆盖） Prompt 版本 v1 可信度：依据不足 · 需求证据 2 条 · 规则 0/0 有原文引文 建议驳回或补充需求信息后重新生成 标题 模块 优先级 P2 描述 保存修改 业务规则 规则 类型 明确 待确认 证据 暂无数据 需求证据 员工入职管理需求说明（业务链路 E2E 验证专用） 员工入职管理需求说明（业务链路 E2E 验证专用） 第-页 说明：本文件为 2026-12-1"
+  },
+  "queueOtherEntries": {
+    "recoverRow": {
+      "name": "已失效资产待恢复",
+      "count": "1043 条",
+      "meta": "失效资产不参与生成/执行/导出，需先恢复再复核",
+      "action": "去恢复",
+      "visible": true,
+      "titleAttr": "已失效资产 1043 条（测试点 1015、需求 28）；失效覆盖全部原状态、不重复计入其它状态；不参与生成/执行/导出，需先恢复再复核；默认打开数量最多的测试点（1015 条）；操作：去恢复"
+    },
+    "backtrackRow": {
+      "name": "已通过需求待回溯",
+      "count": "开放质疑点 134 条",
+      "meta": "开放质疑点位于 82 条已通过需求上，需逐条确认是否回溯，避免基线漂移",
+      "action": "去核实 82 条需求",
+      "visible": true,
+      "titleAttr": "已通过需求待回溯：开放质疑点 134 条（5 类 + 信息不足/待确认，位于已通过需求），涉及 82 条已通过需求；目标页为「已通过 + 生效中 + 存在开放质疑点」的 82 条需求（clarification_status=open），需逐条核实是否需要回溯；开放质疑点不是待办数；操作：去核实 82 条需求"
+    }
+  },
+  "recoverLanding": {
+    "url": "http://127.0.0.1:8100/testpoints?review_status=all&stale=1&project_id=0",
+    "api_total": 1015,
+    "rows": 20
+  },
+  "backtrackLanding": {
+    "url": "http://127.0.0.1:8100/requirements?review_status=approved&stale=0&clarification_status=open&project_id=0",
+    "action": "去核实 82 条需求",
+    "expectedReqs": 82,
+    "api_total": 82,
+    "checkbox_checked": true,
+    "rows": 20
+  },
+  "done": true,
+  "doneAt": "2026-12-15T13:34:12.419Z",
+  "error": "自有项目 #15 没有待复核需求可用于链路 D（若已处理请使用 state.done 复核模式）"
+}

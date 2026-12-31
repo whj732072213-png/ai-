@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>动态列表页</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; }
+    ul { padding-left: 20px; }
+    li { margin: 6px 0; }
+    .code { font-family: monospace; background: #eef; padding: 2px 6px; }
+  </style>
+  <h1>动态列表页</h1>
+  <p>列表项延迟 600ms 异步渲染（wait_for 基准）；顶部动态编号可被断言提取为变量（T1.1 提取闭环基准）。</p>
+  <div>动态编号：<span class="code" data-testid="dynamic-code" id="dynamic-code">加载中…</span></div>
+  <ul id="items" aria-label="动态列表"></ul>
+  <div id="echo" aria-label="查询回显"></div>
+  <script>
+    const code = "DYN-" + Date.now().toString().slice(-6);
+    setTimeout(() => {
+      document.querySelector("#dynamic-code").textContent = code;
+      const items = document.querySelector("#items");
+      for (let i = 1; i <= 3; i += 1) {
+        const li = document.createElement("li");
+        li.dataset.testid = `item-${i}`;
+        li.textContent = `动态项 ${i}`;
+        items.appendChild(li);
+      }
+    }, 600);
+    // 查询表单：输入编号后回显，供「创建→查询同值」闭环验证
+    window.echo = (input) => {
+      const value = input.value.trim();
+      document.querySelector("#echo").textContent = value === code ? `命中：${value}` : `未命中：${value}`;
+    };
+  </script>
+</html>

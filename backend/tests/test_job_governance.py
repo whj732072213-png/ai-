@@ -303,6 +303,26 @@ def test_retry_on_stalled_running_job_marks_failed_first(monkeypatch):
         app.dependency_overrides.clear()
 
 
+def test_is_cancelled_sees_latest_commit_despite_identity_map():
+    """P0-01：runner 已加载过 AiJob 后，取消端点提交的标志必须立即可见。"""
+    session_factory = _session_factory()
+    runner_db = session_factory()
+    canceller_db = session_factory()
+    job = AiJob(type="point_gen", status="running", params={"document_id": 1})
+    runner_db.add(job)
+    runner_db.commit()
+    # 模拟 runner 启动时加载同一行（expire_on_commit=False 会把它留在 identity map）
+    assert runner_db.get(AiJob, job.id).cancel_requested_at is None
+
+    other = canceller_db.get(AiJob, job.id)
+    other.cancel_requested_at = datetime.utcnow()
+    canceller_db.commit()
+
+    assert job_governance.is_cancelled(runner_db, job.id) is True
+    runner_db.close()
+    canceller_db.close()
+
+
 def test_runner_honors_cancel_cooperatively(monkeypatch):
     """runner 在条目边界响应取消：已提交的取消请求 → 任务落 cancelled（协作式语义）。"""
     from app.parsers.openapi import parse_document

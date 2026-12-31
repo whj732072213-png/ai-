@@ -778,7 +778,17 @@ def extract_docx(data: bytes) -> dict:
                         cells.append((cell.text or "").replace("\n", " ").strip())
                 rows.append(cells)
             ordered_blocks.append({"type": "table", "rows": rows})
+    # 下游本机起草只识别正文段落和简单单元格。不要把未展开的修订、嵌套表或图片
+    # 误作已核对的完整权限表。结构复杂的原文仍保留，普通文档分析可继续使用。
+    unsupported = {qn("w:" + name) for name in (
+        "ins", "del", "moveFrom", "moveTo", "sdt", "txbxContent", "drawing", "object", "pict",
+        "fldChar", "fldSimple", "vanish", "footnoteReference", "endnoteReference", "altChunk",
+        "vMerge", "hMerge", "gridSpan", "gridBefore", "gridAfter",
+    )}
+    incomplete = (any(node.tag in unsupported for node in document.element.body.iter())
+                  or sum(1 for _ in document.element.body.iter(qn("w:tbl"))) != len(tables))
     return {
+        **({"unrepresented_body": True} if incomplete else {}),
         "paragraphs": paragraphs,
         "sections": sections,
         "tables": tables,

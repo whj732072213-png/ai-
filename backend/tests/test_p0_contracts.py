@@ -262,7 +262,9 @@ def test_execution_skips_stale_cases(client, monkeypatch):
 
     api, session_factory = client
     db = session_factory()
-    _, _, point_id, case_id = _seed(db)
+    # No environment now selects only unassigned assets; this test isolates
+    # stale filtering while retaining its original assertions.
+    _, _, point_id, case_id = _seed(db, project_id=None)
     db.get(TestCase, case_id).stale = True
     db.commit()
     db.close()

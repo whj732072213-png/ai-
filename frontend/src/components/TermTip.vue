@@ -41,9 +41,9 @@ const tooltip = computed(() =>
   height: 14px;
   margin-left: 2px;
   border-radius: 50%;
-  background: var(--el-color-info-light-7, #e9e9eb);
-  color: var(--el-text-color-secondary, #909399);
-  font-size: 11px;
+  background: var(--el-color-info-light-7);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
   line-height: 1;
 }
 </style>

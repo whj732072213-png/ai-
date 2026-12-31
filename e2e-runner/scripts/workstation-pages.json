@@ -1,0 +1,155 @@
+[
+  [
+    "/",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "查看运行统计口径",
+      "exact": true
+    }
+  ],
+  [
+    "/projects",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "新建项目",
+      "exact": true
+    }
+  ],
+  [
+    "/documents",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "上传文档",
+      "exact": true
+    }
+  ],
+  [
+    "/requirements",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "刷新",
+      "exact": true
+    }
+  ],
+  [
+    "/testpoints",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "刷新",
+      "exact": true
+    }
+  ],
+  [
+    "/testcases",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "刷新",
+      "exact": true
+    }
+  ],
+  [
+    "/evaluations",
+    {
+      "type": "role",
+      "role": "tab",
+      "name": "评测记录",
+      "exact": true
+    }
+  ],
+  [
+    "/e2e/environments",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "新建测试环境",
+      "exact": true
+    }
+  ],
+  [
+    "/e2e/scenarios",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "新建测试场景",
+      "exact": true
+    }
+  ],
+  [
+    "/e2e/source",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "刷新候选",
+      "exact": true
+    }
+  ],
+  [
+    "/e2e/suites",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "新建业务链",
+      "exact": true
+    }
+  ],
+  [
+    "/e2e/runs",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "执行套件",
+      "exact": true
+    }
+  ],
+  [
+    "/executions",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "开始执行",
+      "exact": true
+    }
+  ],
+  [
+    "/reports",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "刷新",
+      "exact": true
+    }
+  ],
+  [
+    "/quality",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "执行质量检查",
+      "exact": true
+    }
+  ],
+  [
+    "/environments",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "新建环境",
+      "exact": true
+    }
+  ],
+  [
+    "/ai-config",
+    {
+      "type": "role",
+      "role": "button",
+      "name": "保存配置",
+      "exact": true
+    }
+  ]
+]

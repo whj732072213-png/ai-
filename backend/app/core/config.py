@@ -1,4 +1,6 @@
 from functools import lru_cache
+from typing import Any
+from pydantic import Field
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,9 +50,15 @@ class Settings(BaseSettings):
     # docs/plans/16 Q3：全局大纲确定性注入（默认关；开启后抽取 user 提示追加章节树+术语表，仅作上下文）
     analysis_outline_enabled: bool = False
     analysis_outline_max_chars: int = 800
+    # Server-side explicit safe scalar declarations; default deny.
+    assertion_diagnostics_safe_fields: list[dict[str, Any]] = Field(default_factory=list)
     request_timeout: float = 30.0
     allow_private_networks: bool = False
     allure_results_dir: str = str(BACKEND_ROOT / "storage" / "allure-results")
+    # Web E2E（docs/plans/33/34/35）：证据保留天数（先到先删；清理跳过 active run）
+    e2e_artifact_retention_days: int = 30
+    # Web E2E 证据根目录（生产默认；沙箱用 ATP_E2E_RUNS_ROOT 指向独立目录，防 run_id 撞目录）
+    e2e_runs_root: str = str(BACKEND_ROOT / "storage" / "e2e" / "runs")
 
 
 @lru_cache

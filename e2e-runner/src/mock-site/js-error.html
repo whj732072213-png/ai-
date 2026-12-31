@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>JS 异常页</title>
+  <h1>JS 异常注入</h1>
+  <p id="marker">页面已加载</p>
+  <script>
+    setTimeout(() => {
+      throw new Error("mock-js-boom");
+    }, 0);
+  </script>
+</html>

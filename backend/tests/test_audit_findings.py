@@ -561,18 +561,23 @@ def test_schemathesis_request_path_consistent_with_rule():
     schema = _build_schema(spec)
     operation = _find_operation(schema, "get", "/users/{uid}")
     assert operation is not None
-    case = operation.as_strategy().example()
+    from hypothesis import given, settings
 
-    api = ApiSpec(method="GET", path="/users/{uid}", operation_id="op")
-    request = _case_to_request(case, api)
-    assert request is not None
-    assert request["path_template"] == "/users/{uid}"
-    assert not request["path"].startswith("/v1"), "fuzz 用例路径不应包含 server 前缀"
-    assert "uid" in request["path_params"]
-    rendered = executor._render_path(request)
-    assert rendered.startswith("/users/")
-    assert not rendered.startswith("/v1/")
-    assert "{" not in rendered
+    @settings(max_examples=12, derandomize=True, deadline=None)
+    @given(operation.as_strategy())
+    def check_path(case):
+        api = ApiSpec(method="GET", path="/users/{uid}", operation_id="op")
+        request = _case_to_request(case, api)
+        assert request is not None
+        assert request["path_template"] == "/users/{uid}"
+        assert not request["path"].startswith("/v1"), "fuzz 用例路径不应包含 server 前缀"
+        assert "uid" in request["path_params"]
+        rendered = executor._render_path(request)
+        assert rendered.startswith("/users/")
+        assert not rendered.startswith("/v1/")
+        assert "{" not in rendered
+
+    check_path()
 
 
 # ---------------------------------------------------------------- chunker

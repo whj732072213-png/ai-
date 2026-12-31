@@ -137,7 +137,7 @@ def _llm_result(points):
     return RequirementPointList(points=points)
 
 
-def test_llm_point_rule_refs_exact_match_only(monkeypatch):
+def test_llm_title_only_never_creates_verified_rule_refs(monkeypatch):
     from app.requirement.extractor import ExtractedRequirement, RequirementExtractionResult
 
     db = _session()
@@ -174,7 +174,8 @@ def test_llm_point_rule_refs_exact_match_only(monkeypatch):
     points, llm_status = requirement_rules._llm_points(requirement, [long_rule, short_rule, dup_a, dup_b])
     assert llm_status["status"] == "ok"
     by_title = {p["title"]: p for p in points}
-    assert [ref["rule_id"] for ref in by_title["审批通过后才能创建账号的正向流程"]["rule_refs"]] == [long_rule.id]
+    assert by_title["审批通过后才能创建账号的正向流程"]["rule_refs"] == []
+    assert by_title["审批通过后才能创建账号的正向流程"]["review_status"] == "needs_review"
     assert by_title["权限校验场景"]["rule_refs"] == [], "短规则名/子串匹配不得首命中错挂"
     assert by_title["与重复规则相关的检查"]["rule_refs"] == [], "多同名规则歧义时保持空关联"
     assert by_title["权限校验场景"]["review_status"] == "needs_review", "预期结果缺失必须待复核"
